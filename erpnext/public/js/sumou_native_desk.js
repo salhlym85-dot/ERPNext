@@ -39,11 +39,11 @@
       const b=$("<button type='button'>").addClass("sumou-native-flow-step").appendTo(steps);
       $("<span>").addClass("sumou-native-flow-num").text(String(i+1).padStart(2,"0")).appendTo(b);
       $("<span>").text(label(type)).appendTo(b);
-      if(type===dt){b.attr("aria-current","step");b.on("click",()=>frappe.set_route("List",type));}
-      else b.on("click",()=>{
+      if(type===dt)b.attr("aria-current","step");
+      b.on("click",()=>{
         const filters={};if(type==="Payment Entry"&&key!=="accounts")filters.payment_type=key==="selling"?"Receive":"Pay";
         if(type==="Material Request"&&key==="buying")filters.material_request_type="Purchase";
-        if(Object.keys(filters).length)frappe.route_options=filters;
+        frappe.route_options=Object.keys(filters).length?filters:null;
         // Use the existing router, list/form controllers and server permission checks.
         frappe.set_route("List",type);
       });
@@ -55,7 +55,7 @@
   function list(){
     const route=frappe.get_route?.()||[];
     if(route[0]!=="List")return;
-    const view=frappe.views?.list_view?.[route[1]]||window.cur_list;
+    const view=window.cur_list;
     if(!view||view.doctype!==route[1])return;
     // Put the strip outside the virtual list results so pagination and row heights are untouched.
     const parent=view.page?.main?.parent();

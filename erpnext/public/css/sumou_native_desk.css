@@ -51,3 +51,11 @@ body.sumou-native-desk .indicator-pill {font-weight:600;}
 .sumou-native-flow-num {font-size:10px;color:var(--sumou-muted,var(--text-muted));font-weight:700;}
 .sumou-native-flow-help {margin:8px 0 0;color:var(--sumou-muted,var(--text-muted));font-size:11px;}
 @media(max-width:760px){.sumou-native-flow{padding:10px}.sumou-native-flow-step{padding:7px 9px}}
+
+body.sumou-native-desk .sidebar-items .sidebar-item-label {font-weight:550;}
+body.sumou-native-desk .sidebar-items .active-sidebar {background:var(--sumou-soft,var(--subtle-fg));color:var(--sumou-accent,var(--text-color));border-radius:8px;}
+body.sumou-native-desk .sidebar-items .active-sidebar .sidebar-item-label {font-weight:750;color:var(--sumou-accent,var(--text-color));}
+body.sumou-native-desk .page-head .page-actions .btn {box-shadow:none;}
+body.sumou-native-desk .std-form-layout .control-label {font-size:12px;font-weight:650;color:var(--sumou-muted,var(--text-muted));}
+body.sumou-native-desk .std-form-layout .section-head {font-weight:700;}
+body.sumou-native-desk .std-form-layout .form-control:not(:disabled):not([readonly]) {border:1px solid var(--sumou-line,var(--border-color));}
