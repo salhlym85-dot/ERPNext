@@ -59,11 +59,15 @@ $dockerExe=(Get-Command docker.exe -ErrorAction Stop).Source
 "STARTED $([DateTime]::Now.ToString('o')) image=$image" | Set-Content -LiteralPath $statusFile -Encoding UTF8
 Write-Host "Persistent test logs: $reportDir"
 # Test-only image. The production/preview image remains untouched.
-$testImage="sumou-erp-test:$($revision)-deps1"
+$testImage="sumou-erp-test:$($revision)-deps2"
 $buildDir=Join-Path $reportDir 'image'
 New-Item -ItemType Directory -Path $buildDir -Force | Out-Null
 $dockerfile=@"
 FROM $image
+USER root
+RUN apt-get update && apt-get install -y --no-install-recommends chromium-headless-shell fonts-noto-core fonts-liberation && rm -rf /var/lib/apt/lists/*
+USER frappe
+RUN /usr/bin/chromium-headless-shell --version
 RUN if /home/frappe/frappe-bench/env/bin/python -m pip --version >/dev/null 2>&1; then /home/frappe/frappe-bench/env/bin/python -m pip install --disable-pip-version-check --no-cache-dir freezegun==1.5.5; else uv pip install --python /home/frappe/frappe-bench/env/bin/python freezegun==1.5.5; fi
 RUN /home/frappe/frappe-bench/env/bin/python -c 'import freezegun; print(freezegun.__version__)'
 "@
@@ -99,6 +103,11 @@ try {
     Assert-Native 'Verify email campaign retirement on fresh site'
     docker compose -p $project -f $compose run --rm --no-deps backend bench --site frontend set-config allow_tests True --parse
     Assert-Native 'Enable tests on disposable site only'
+    # Configure the supported Frappe bench-level path instead of downloading a browser during a PDF request.
+    docker compose -p $project -f $compose run --rm --no-deps backend bench set-config -g chromium_path /usr/bin/chromium-headless-shell
+    Assert-Native 'Configure isolated PDF renderer'
+    docker compose -p $project -f $compose run --rm --no-deps backend bench --site frontend execute frappe.utils.print_utils.setup_chromium
+    Assert-Native 'Verify Frappe resolves installed Chromium'
     $failed=@()
     $index=0
     foreach($dt in $Suites) {
