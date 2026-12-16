@@ -1,6 +1,7 @@
 # Fresh, private test stack: never run accounting fixtures on preview or original data.
 [CmdletBinding()]
-param([string]$DockerDirectory='D:\ERPNext-Docker',[ValidatePattern('^[a-z0-9]{1,12}$')][string]$RunId='first')
+param([string]$DockerDirectory='D:\ERPNext-Docker',[ValidatePattern('^[a-z0-9]{1,12}$')][string]$RunId='first',
+    [ValidateSet('Target Detail','Quotation','Sales Order','Sales Invoice','Purchase Order','Purchase Receipt','Purchase Invoice','Payment Entry','Journal Entry','Stock Entry')][string[]]$Suites=@('Target Detail','Quotation','Sales Order','Sales Invoice','Purchase Order','Purchase Receipt','Purchase Invoice','Payment Entry','Journal Entry','Stock Entry'))
 $ErrorActionPreference='Stop'
 function Assert-Native([string]$Task) {
     if ($LASTEXITCODE -ne 0) { throw "$Task failed (exit $LASTEXITCODE)." }
@@ -49,6 +50,14 @@ Assert-Native 'Check existing test containers'
 $volumes=@(docker volume ls -q --filter "label=com.docker.compose.project=$project")
 Assert-Native 'Check existing test volumes'
 if ($containers.Count -or $volumes.Count) { throw "Test project exists; choose another -RunId. Existing data is not deleted: $project" }
+$reportDir=Join-Path (Split-Path -Parent $repo) ("ERPNext-Custom-audit\regression\"+$project)
+if(Test-Path -LiteralPath $reportDir) { throw "Report directory already exists: $reportDir" }
+New-Item -ItemType Directory -Path $reportDir -Force | Out-Null
+$summaryFile=Join-Path $reportDir 'results.csv'
+$statusFile=Join-Path $reportDir 'status.txt'
+$dockerExe=(Get-Command docker.exe -ErrorAction Stop).Source
+"STARTED $([DateTime]::Now.ToString('o')) image=$image" | Set-Content -LiteralPath $statusFile -Encoding UTF8
+Write-Host "Persistent test logs: $reportDir"
 Write-Host "Isolated project: $project. No web port is started."
 try {
     docker compose -p $project -f $compose up -d db redis-cache redis-queue configurator create-site
@@ -69,16 +78,41 @@ try {
     Assert-Native 'Verify three target removals on fresh site'
     docker compose -p $project -f $compose run --rm --no-deps backend bench --site frontend set-config allow_tests True --parse
     Assert-Native 'Enable tests on disposable site only'
-    $suites=@('Target Detail','Quotation','Sales Order','Sales Invoice','Purchase Order','Purchase Receipt','Purchase Invoice','Payment Entry','Journal Entry','Stock Entry')
     $failed=@()
-    foreach($dt in $suites) {
+    $index=0
+    foreach($dt in $Suites) {
+        $index++
+        $slug=('{0:D2}-' -f $index)+$dt.Replace(' ','-').ToLowerInvariant()
+        $stdout=Join-Path $reportDir ($slug+'.stdout.txt')
+        $stderr=Join-Path $reportDir ($slug+'.stderr.txt')
+        $started=[DateTime]::Now
+        "START $($started.ToString('o')) $dt" | Add-Content -LiteralPath $statusFile -Encoding UTF8
         Write-Host "=== Regression suite: $dt ==="
-        docker compose -p $project -f $compose run --rm --no-deps backend bench --site frontend run-tests --app erpnext --doctype $dt
-        $rc=$LASTEXITCODE
-        if($rc -ne 0) { $failed+=$dt; Write-Warning "Suite returned exit $rc : $dt" }
+        # Persist native stdout and stderr outside Docker, even if the container
+        # disappears. Explicitly quote the Compose file and DocType for Windows.
+        $argLine='compose -p '+$project+' -f "'+$compose+'" run --rm --no-deps -T backend bench --site frontend run-tests --app erpnext --doctype "'+$dt+'"'
+        $proc=Start-Process -FilePath $dockerExe -ArgumentList $argLine -NoNewWindow -PassThru -Wait -RedirectStandardOutput $stdout -RedirectStandardError $stderr
+        $rc=$proc.ExitCode
+        $output=([IO.File]::ReadAllText($stdout))+[Environment]::NewLine+([IO.File]::ReadAllText($stderr))
+        $testCounts=@([regex]::Matches($output,'(?im)\bRan\s+(\d+)\s+tests?\b') | ForEach-Object {[int]$_.Groups[1].Value})
+        $count=0
+        if($testCounts.Count) { $count=($testCounts | Measure-Object -Sum).Sum }
+        $state='PASS'
+        if($rc -ne 0) { $state='FAIL' }
+        elseif($count -le 0 -or $output -notmatch '(?m)^\s*OK\b' -or $output -match '(?im)^\s*(FAILED\b|Traceback \(most recent call last\))') { $state='UNVERIFIED' }
+        if($state -ne 'PASS') { $failed+=$dt }
+        [pscustomobject]@{Suite=$dt;State=$state;ExitCode=$rc;TestsReported=$count;Started=$started.ToString('o');Finished=[DateTime]::Now.ToString('o');Stdout=$stdout;Stderr=$stderr} | Export-Csv -LiteralPath $summaryFile -NoTypeInformation -Append -Encoding UTF8
+        "END $([DateTime]::Now.ToString('o')) $dt state=$state exit=$rc tests=$count" | Add-Content -LiteralPath $statusFile -Encoding UTF8
+        Write-Host "$dt : $state (exit $rc, reported tests $count)"
+        Get-Content -LiteralPath $stdout -Tail 20
+        Get-Content -LiteralPath $stderr -Tail 30
     }
-    if($failed.Count) { throw "Suites with errors: $($failed -join ', ')" }
-    Write-Host 'All selected suite commands returned zero. Review actual test counts, skipped tests and assertions before approving.'
+    if($failed.Count) { throw "Failed or unverified suites: $($failed -join ', '). See $reportDir" }
+    Write-Host 'All selected suites reported tests and OK. Review skipped cases and full logs before release.'
+    "COMPLETED $([DateTime]::Now.ToString('o'))" | Add-Content -LiteralPath $statusFile -Encoding UTF8
+} catch {
+    "ERROR $([DateTime]::Now.ToString('o')) $($_.Exception.Message)" | Add-Content -LiteralPath $statusFile -Encoding UTF8
+    throw
 } finally {
     docker compose -p $project -f $compose stop
     Write-Host "Test containers stopped; isolated data retained: $project"
