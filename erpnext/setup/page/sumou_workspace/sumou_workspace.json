@@ -1,0 +1,19 @@
+{
+ "doctype": "Page",
+ "name": "sumou-workspace",
+ "page_name": "sumou-workspace",
+ "title": "SUMOU ERP",
+ "module": "Setup",
+ "standard": "Yes",
+ "system_page": 1,
+ "roles": [
+  {
+   "role": "Desk User"
+  }
+ ],
+ "creation": "2026-12-16 12:00:00.000000",
+ "modified": "2026-12-16 12:00:00.000000",
+ "modified_by": "Administrator",
+ "owner": "Administrator",
+ "docstatus": 0
+}
