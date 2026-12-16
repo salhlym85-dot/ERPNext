@@ -24,6 +24,11 @@ add_to_apps_screen = [
 
 # Modules that are only accessible via code and not via the UI. These modules are not shown in the sidebar or in the modules list.
 code_only_modules = {
+	# SUMOU: keep shared engines and document validation; remove separate navigation shells.
+	"Manufacturing": ["Stock"],
+	"Quality Management": ["Stock"],
+	"Support": ["Setup"],
+	"Portal": ["Setup"],
 	# Integrations and Utilities are a handful of settings and tools each, so they sit in the Setup
 	# sidebar with the rest of the configuration rather than taking two places in the dock.
 	"ERPNext Integrations": ["Setup"],
@@ -36,19 +41,19 @@ code_only_modules = {
 	"Bulk Transaction": ["Setup"],
 	# Subcontracting is sending work out to be manufactured, so its orders and receipts live in the
 	# Manufacturing sidebar.
-	"Subcontracting": ["Manufacturing"],
+	"Subcontracting": ["Buying"],
 	# Its records are country-specific tax settings and returns, so they sit with the rest of the
 	# tax setup and reports in Accounts.
 	"Regional": ["Accounts"],
 	# Maintenance schedules and visits are after-sales upkeep of what was sold, so they live in a
 	# Maintenance section of the Quality sidebar.
-	"Maintenance": ["Quality Management"],
+	"Maintenance": ["Assets", "CRM"],
 }
 
 develop_version = "15.x.x-develop"
 
-app_include_js = "erpnext.bundle.js"
-app_include_css = "erpnext.bundle.css"
+app_include_js = ["erpnext.bundle.js", "/assets/erpnext/js/sumou_native_desk.js"]
+app_include_css = ["erpnext.bundle.css", "/assets/erpnext/css/sumou_native_desk.css"]
 web_include_css = "erpnext-web.bundle.css"
 email_css = "email_erpnext.bundle.css"
 
