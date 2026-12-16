@@ -349,7 +349,7 @@
    "type": "Link"
   }
  ],
- "modified": "2026-12-16 10:43:00.000000",
+ "modified": "2026-12-16 15:00:00.000000",
  "modified_by": "Administrator",
  "module": "Selling",
  "module_onboarding": "Selling Onboarding",
@@ -1093,34 +1093,8 @@
    "default_workspace": 0,
    "indent": 0,
    "keep_closed": 0,
-   "label": "Sales Funnel",
-   "link_to": "sales-funnel",
-   "link_type": "Page",
-   "open_in_new_tab": 0,
-   "show_arrow": 0,
-   "type": "Link"
-  },
-  {
-   "child": 1,
-   "collapsible": 1,
-   "default_workspace": 0,
-   "indent": 0,
-   "keep_closed": 0,
    "label": "Sales Order Analysis",
    "link_to": "Sales Order Analysis",
-   "link_type": "Report",
-   "open_in_new_tab": 0,
-   "show_arrow": 0,
-   "type": "Link"
-  },
-  {
-   "child": 1,
-   "collapsible": 1,
-   "default_workspace": 0,
-   "indent": 0,
-   "keep_closed": 0,
-   "label": "Customer Acquisition and Loyalty",
-   "link_to": "Customer Acquisition and Loyalty",
    "link_type": "Report",
    "open_in_new_tab": 0,
    "show_arrow": 0,

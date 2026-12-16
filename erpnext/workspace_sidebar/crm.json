@@ -115,30 +115,8 @@
    "collapsible": 1,
    "indent": 0,
    "keep_closed": 0,
-   "label": "Prospects Engaged But Not Converted",
-   "link_to": "Prospects Engaged But Not Converted",
-   "link_type": "Report",
-   "show_arrow": 0,
-   "type": "Link"
-  },
-  {
-   "child": 1,
-   "collapsible": 1,
-   "indent": 0,
-   "keep_closed": 0,
    "label": "First Response Time for Opportunity",
    "link_to": "First Response Time for Opportunity",
-   "link_type": "Report",
-   "show_arrow": 0,
-   "type": "Link"
-  },
-  {
-   "child": 1,
-   "collapsible": 1,
-   "indent": 0,
-   "keep_closed": 0,
-   "label": "Lead Owner Efficiency",
-   "link_to": "Lead Owner Efficiency",
    "link_type": "Report",
    "show_arrow": 0,
    "type": "Link"
@@ -364,7 +342,7 @@
    "type": "Link"
   }
  ],
- "modified": "2026-12-16 10:43:00.000000",
+ "modified": "2026-12-16 15:00:00.000000",
  "modified_by": "Administrator",
  "module": "CRM",
  "name": "CRM",

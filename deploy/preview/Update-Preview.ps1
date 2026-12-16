@@ -28,10 +28,24 @@ $oldImage=$tags[0]
 if ($oldImage -eq $image) { Write-Host 'Preview configuration already targets this revision. Check service status.'; exit 0 }
 docker compose -p $project -f $compose exec -T backend bench --site $Site list-apps
 Assert-Native 'Check existing preview site'
-$changes=@(git -C $repo diff --name-status $base HEAD -- erpnext/)
+$changes=@(git -C $repo diff --no-renames --name-status $base HEAD -- erpnext/)
 Assert-Native 'List changed source files'
 $paths=@()
+$deleteDirs=@(
+    'erpnext/accounts/report/pos_register',
+    'erpnext/crm/report/campaign_efficiency',
+    'erpnext/crm/report/lead_owner_efficiency',
+    'erpnext/crm/report/prospects_engaged_but_not_converted',
+    'erpnext/selling/page/sales_funnel',
+    'erpnext/selling/report/customer_acquisition_and_loyalty'
+)
 foreach($line in $changes) {
+    if($line -match '^D\t(erpnext/[A-Za-z0-9_/-]+\.[A-Za-z0-9]+)$') {
+        $deleted=$Matches[1]
+        $allowed=@($deleteDirs | Where-Object { $deleted.StartsWith($_+'/') })
+        if($allowed.Count -ne 1) { throw "Unapproved source deletion: $deleted" }
+        continue
+    }
     if($line -notmatch '^[AM]\t(erpnext/[A-Za-z0-9_/-]+\.(json|js|css|py|txt))$') {
         throw "Unsupported source change: $line"
     }
@@ -41,11 +55,13 @@ foreach($line in $changes) {
         'erpnext/patches.txt',
         'erpnext/public/js/sumou_native_desk.js',
         'erpnext/public/css/sumou_native_desk.css',
-        'erpnext/patches/v16_0/remove_sumou_preview_page.py'
-    )) {
-        throw "Source requires full app rebuild: $path"
-    }
+        'erpnext/patches/v16_0/remove_sumou_preview_page.py',
+        'erpnext/patches/v16_0/remove_sumou_secondary_analytics.py'
+    )) { throw "Source requires full app rebuild: $path" }
     $paths += $path
+}
+foreach($dir in $deleteDirs) {
+    if(Test-Path -LiteralPath (Join-Path $repo $dir)) { throw "Retired source directory still exists: $dir" }
 }
 if ($paths.Count -eq 0) { throw 'No changed app files found.' }
 docker image inspect $baseImage --format '{{.Id}}'
@@ -63,6 +79,9 @@ try {
         Copy-Item -LiteralPath $src -Destination $dst
     }
     $dockerfile="FROM $baseImage"+[Environment]::NewLine+"COPY --chown=frappe:frappe overlay/ /home/frappe/frappe-bench/apps/erpnext/"+[Environment]::NewLine
+    $linuxDirs=@($deleteDirs | ForEach-Object { '/home/frappe/frappe-bench/apps/erpnext/'+$_ })
+    $dockerfile += 'RUN rm -rf -- '+($linuxDirs -join ' ') + [Environment]::NewLine
+    foreach($dir in $linuxDirs) { $dockerfile += 'RUN test ! -e '+$dir+[Environment]::NewLine }
     [IO.File]::WriteAllText((Join-Path $context 'Dockerfile'),$dockerfile,$utf8)
     docker build --tag $image --label "org.opencontainers.image.revision=$commit" $context
     Assert-Native 'Build new preview image'
@@ -93,6 +112,8 @@ if($LASTEXITCODE -ne 0) {
 }
 docker compose -p $project -f $candidate run --rm --no-deps backend bench --site $Site clear-cache
 Assert-Native 'Clear preview site cache'
+docker compose -p $project -f $candidate run --rm --no-deps backend bench --site $Site execute erpnext.patches.v16_0.remove_sumou_secondary_analytics.verify
+Assert-Native 'Verify retired source and metadata'
 # Verify or copy the two direct Desk assets into the shared assets directory.
 # Fixed Linux paths have no spaces; avoid embedded quotes in Windows PowerShell 5.1 native arguments.
 $assetSync='set -e; for p in js/sumou_native_desk.js css/sumou_native_desk.css; do src=apps/erpnext/erpnext/public/$p; dst=sites/assets/erpnext/$p; test -f $src; mkdir -p $(dirname $dst); if ! test $src -ef $dst; then cp $src $dst; fi; test -s $dst; done'
