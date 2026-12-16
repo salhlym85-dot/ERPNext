@@ -40,13 +40,22 @@ $deleteDirs=@(
     'erpnext/selling/report/customer_acquisition_and_loyalty',
     'erpnext/selling/report/sales_partner_target_variance_based_on_item_group',
     'erpnext/selling/report/sales_person_target_variance_based_on_item_group',
-    'erpnext/selling/report/territory_target_variance_based_on_item_group'
+    'erpnext/selling/report/territory_target_variance_based_on_item_group',
+    'erpnext/crm/doctype/appointment',
+    'erpnext/crm/doctype/appointment_booking_settings',
+    'erpnext/crm/doctype/appointment_booking_slots',
+    'erpnext/crm/doctype/availability_of_slots',
+    'erpnext/www/book_appointment'
+)
+$deleteFiles=@(
+    'erpnext/templates/emails/appointment_confirmed.html',
+    'erpnext/templates/emails/confirm_appointment.html'
 )
 foreach($line in $changes) {
     if($line -match '^D\t(erpnext/[A-Za-z0-9_/-]+\.[A-Za-z0-9]+)$') {
         $deleted=$Matches[1]
         $allowed=@($deleteDirs | Where-Object { $deleted.StartsWith($_+'/') })
-        if($allowed.Count -ne 1) { throw "Unapproved source deletion: $deleted" }
+        if($allowed.Count -ne 1 -and $deleted -notin $deleteFiles) { throw "Unapproved source deletion: $deleted" }
         continue
     }
     if($line -notmatch '^[AM]\t(erpnext/[A-Za-z0-9_/-]+\.(json|js|css|py|txt))$') {
@@ -61,12 +70,14 @@ foreach($line in $changes) {
         'erpnext/patches/v16_0/remove_sumou_preview_page.py',
         'erpnext/patches/v16_0/remove_sumou_secondary_analytics.py',
         'erpnext/patches/v16_0/remove_sumou_target_reports.py',
-        'erpnext/setup/doctype/target_detail/test_target_detail.py'
+        'erpnext/setup/doctype/target_detail/test_target_detail.py',
+        'erpnext/patches/v16_0/remove_sumou_appointment_booking.py',
+        'erpnext/patches/v16_0/share_assigned_appointments_with_agents.py'
     )) { throw "Source requires full app rebuild: $path" }
     $paths += $path
 }
-foreach($dir in $deleteDirs) {
-    if(Test-Path -LiteralPath (Join-Path $repo $dir)) { throw "Retired source directory still exists: $dir" }
+foreach($dir in @($deleteDirs+$deleteFiles)) {
+    if(Test-Path -LiteralPath (Join-Path $repo $dir)) { throw "Retired source path still exists: $dir" }
 }
 if ($paths.Count -eq 0) { throw 'No changed app files found.' }
 docker image inspect $baseImage --format '{{.Id}}'
@@ -86,7 +97,9 @@ try {
     $dockerfile="FROM $baseImage"+[Environment]::NewLine+"COPY --chown=frappe:frappe overlay/ /home/frappe/frappe-bench/apps/erpnext/"+[Environment]::NewLine
     $linuxDirs=@($deleteDirs | ForEach-Object { '/home/frappe/frappe-bench/apps/erpnext/'+$_ })
     $dockerfile += 'RUN rm -rf -- '+($linuxDirs -join ' ') + [Environment]::NewLine
-    foreach($dir in $linuxDirs) { $dockerfile += 'RUN test ! -e '+$dir+[Environment]::NewLine }
+    $linuxFiles=@($deleteFiles | ForEach-Object { '/home/frappe/frappe-bench/apps/erpnext/'+$_ })
+    $dockerfile += 'RUN rm -f -- '+($linuxFiles -join ' ')+[Environment]::NewLine
+    foreach($dir in @($linuxDirs+$linuxFiles)) { $dockerfile += 'RUN test ! -e '+$dir+[Environment]::NewLine }
     [IO.File]::WriteAllText((Join-Path $context 'Dockerfile'),$dockerfile,$utf8)
     docker build --tag $image --label "org.opencontainers.image.revision=$commit" $context
     Assert-Native 'Build new preview image'
@@ -110,7 +123,12 @@ try {
 Copy-Item -LiteralPath $compose -Destination $backup -Force
 docker compose -p $project -f $compose stop backend
 Assert-Native 'Stop preview backend'
-# Leave database and Redis running. Migrate from the new image, not the old container.
+ # Leave database and Redis running. Check retirement before migration.
+docker compose -p $project -f $candidate run --rm --no-deps backend bench --site $Site execute erpnext.patches.v16_0.remove_sumou_appointment_booking.preflight
+if($LASTEXITCODE -ne 0) {
+    docker compose -p $project -f $compose up -d --no-deps @services
+    throw 'Appointment retirement blocked before migration. Existing preview restarted; review preflight output.'
+}
 docker compose -p $project -f $candidate run --rm --no-deps backend bench --site $Site migrate
 if($LASTEXITCODE -ne 0) {
     throw "Migration failed. Preview web/worker services remain stopped; original 8080 is unchanged. Preserve the database and send the migration error. Candidate: $candidate"
@@ -121,6 +139,8 @@ docker compose -p $project -f $candidate run --rm --no-deps backend bench --site
 Assert-Native 'Verify retired source and metadata'
 docker compose -p $project -f $candidate run --rm --no-deps backend bench --site $Site execute erpnext.patches.v16_0.remove_sumou_target_reports.verify
 Assert-Native 'Verify removed target reports and retained Target Detail'
+docker compose -p $project -f $candidate run --rm --no-deps backend bench --site $Site execute erpnext.patches.v16_0.remove_sumou_appointment_booking.verify
+Assert-Native 'Verify retired appointment feature and retained CRM'
 # Verify or copy the two direct Desk assets into the shared assets directory.
 # Fixed Linux paths have no spaces; avoid embedded quotes in Windows PowerShell 5.1 native arguments.
 $assetSync='set -e; for p in js/sumou_native_desk.js css/sumou_native_desk.css; do src=apps/erpnext/erpnext/public/$p; dst=sites/assets/erpnext/$p; test -f $src; mkdir -p $(dirname $dst); if ! test $src -ef $dst; then cp $src $dst; fi; test -s $dst; done'

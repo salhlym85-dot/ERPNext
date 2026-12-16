@@ -1,0 +1,5 @@
+# Phase 3A — appointment booking retirement
+
+Operator audit at 24b277daad4f: 130 definitions, 8,348 external matching lines (overlapping, not unique dependencies); appointment group: 4 definitions, 29 matching lines, 24 files. Removed 24 feature files plus two appointment-only email templates. Removed portal menu and scheduler registration, two workspace links; guarded historical sharing patch. Retained normal Frappe Events, CRM Lead, Opportunity, Customer and CRM Settings. Preflight blocks retirement if existing appointment records, slot rows, agent settings, enabled scheduling, or external field links exist. No explicit business-table drop. Frappe standard DocType metadata retirement is used only after the preflight. Source and metadata verification runs on preview and fresh site. Existing preview is backed up before migration. Added CRM suites Lead, Opportunity, Customer to the core test gate.
+
+Remaining feature groups are not removed: POS, manufacturing, support, marketing, telephony have shared dependencies. No styling changes. Runtime tests and migration of this commit are pending.

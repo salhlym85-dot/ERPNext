@@ -1,7 +1,7 @@
 # Fresh, private test stack: never run accounting fixtures on preview or original data.
 [CmdletBinding()]
 param([string]$DockerDirectory='D:\ERPNext-Docker',[ValidatePattern('^[a-z0-9]{1,12}$')][string]$RunId='first',
-    [ValidateSet('Target Detail','Quotation','Sales Order','Sales Invoice','Purchase Order','Purchase Receipt','Purchase Invoice','Payment Entry','Journal Entry','Stock Entry')][string[]]$Suites=@('Target Detail','Quotation','Sales Order','Sales Invoice','Purchase Order','Purchase Receipt','Purchase Invoice','Payment Entry','Journal Entry','Stock Entry'))
+    [ValidateSet('Target Detail','Quotation','Sales Order','Sales Invoice','Purchase Order','Purchase Receipt','Purchase Invoice','Payment Entry','Journal Entry','Stock Entry','Lead','Opportunity','Customer')][string[]]$Suites=@('Target Detail','Quotation','Sales Order','Sales Invoice','Purchase Order','Purchase Receipt','Purchase Invoice','Payment Entry','Journal Entry','Stock Entry','Lead','Opportunity','Customer'))
 $ErrorActionPreference='Stop'
 function Assert-Native([string]$Task) {
     if ($LASTEXITCODE -ne 0) { throw "$Task failed (exit $LASTEXITCODE)." }
@@ -93,6 +93,8 @@ try {
     Assert-Native 'Verify first six removals on fresh site'
     docker compose -p $project -f $compose run --rm --no-deps backend bench --site frontend execute erpnext.patches.v16_0.remove_sumou_target_reports.verify
     Assert-Native 'Verify three target removals on fresh site'
+    docker compose -p $project -f $compose run --rm --no-deps backend bench --site frontend execute erpnext.patches.v16_0.remove_sumou_appointment_booking.verify
+    Assert-Native 'Verify appointment retirement on fresh site'
     docker compose -p $project -f $compose run --rm --no-deps backend bench --site frontend set-config allow_tests True --parse
     Assert-Native 'Enable tests on disposable site only'
     $failed=@()

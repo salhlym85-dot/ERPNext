@@ -577,3 +577,4 @@ erpnext.patches.v16_0.add_item_code_warehouse_creation_index_to_serial_no
 erpnext.patches.v16_0.remove_sumou_preview_page
 erpnext.patches.v16_0.remove_sumou_secondary_analytics
 erpnext.patches.v16_0.remove_sumou_target_reports
+erpnext.patches.v16_0.remove_sumou_appointment_booking
