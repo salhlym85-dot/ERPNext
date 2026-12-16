@@ -45,7 +45,9 @@ $deleteDirs=@(
     'erpnext/crm/doctype/appointment_booking_settings',
     'erpnext/crm/doctype/appointment_booking_slots',
     'erpnext/crm/doctype/availability_of_slots',
-    'erpnext/www/book_appointment'
+    'erpnext/www/book_appointment',
+    'erpnext/crm/doctype/email_campaign',
+    'erpnext/crm/doctype/campaign_email_schedule'
 )
 $deleteFiles=@(
     'erpnext/templates/emails/appointment_confirmed.html',
@@ -72,7 +74,9 @@ foreach($line in $changes) {
         'erpnext/patches/v16_0/remove_sumou_target_reports.py',
         'erpnext/setup/doctype/target_detail/test_target_detail.py',
         'erpnext/patches/v16_0/remove_sumou_appointment_booking.py',
-        'erpnext/patches/v16_0/share_assigned_appointments_with_agents.py'
+        'erpnext/patches/v16_0/share_assigned_appointments_with_agents.py',
+        'erpnext/patches/v16_0/remove_sumou_email_campaign.py',
+        'erpnext/crm/doctype/campaign/campaign.py'
     )) { throw "Source requires full app rebuild: $path" }
     $paths += $path
 }
@@ -129,6 +133,11 @@ if($LASTEXITCODE -ne 0) {
     docker compose -p $project -f $compose up -d --no-deps @services
     throw 'Appointment retirement blocked before migration. Existing preview restarted; review preflight output.'
 }
+docker compose -p $project -f $candidate run --rm --no-deps backend bench --site $Site execute erpnext.patches.v16_0.remove_sumou_email_campaign.preflight
+if($LASTEXITCODE -ne 0) {
+    docker compose -p $project -f $compose up -d --no-deps @services
+    throw 'Email campaign retirement blocked before migration. Existing preview restarted; review preflight output.'
+}
 docker compose -p $project -f $candidate run --rm --no-deps backend bench --site $Site migrate
 if($LASTEXITCODE -ne 0) {
     throw "Migration failed. Preview web/worker services remain stopped; original 8080 is unchanged. Preserve the database and send the migration error. Candidate: $candidate"
@@ -141,6 +150,8 @@ docker compose -p $project -f $candidate run --rm --no-deps backend bench --site
 Assert-Native 'Verify removed target reports and retained Target Detail'
 docker compose -p $project -f $candidate run --rm --no-deps backend bench --site $Site execute erpnext.patches.v16_0.remove_sumou_appointment_booking.verify
 Assert-Native 'Verify retired appointment feature and retained CRM'
+docker compose -p $project -f $candidate run --rm --no-deps backend bench --site $Site execute erpnext.patches.v16_0.remove_sumou_email_campaign.verify
+Assert-Native 'Verify retired email campaign feature'
 # Verify or copy the two direct Desk assets into the shared assets directory.
 # Fixed Linux paths have no spaces; avoid embedded quotes in Windows PowerShell 5.1 native arguments.
 $assetSync='set -e; for p in js/sumou_native_desk.js css/sumou_native_desk.css; do src=apps/erpnext/erpnext/public/$p; dst=sites/assets/erpnext/$p; test -f $src; mkdir -p $(dirname $dst); if ! test $src -ef $dst; then cp $src $dst; fi; test -s $dst; done'

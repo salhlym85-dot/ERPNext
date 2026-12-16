@@ -15,12 +15,7 @@ class Campaign(Document):
 	if TYPE_CHECKING:
 		from frappe.types import DF
 
-		from erpnext.crm.doctype.campaign_email_schedule.campaign_email_schedule import (
-			CampaignEmailSchedule,
-		)
-
 		campaign_name: DF.Data
-		campaign_schedules: DF.Table[CampaignEmailSchedule]
 		description: DF.Text | None
 		naming_series: DF.Literal["SAL-CAM-.YYYY.-"]
 	# end: auto-generated types
