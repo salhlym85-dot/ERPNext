@@ -101,6 +101,8 @@ try {
     Assert-Native 'Verify appointment retirement on fresh site'
     docker compose -p $project -f $compose run --rm --no-deps backend bench --site frontend execute erpnext.patches.v16_0.remove_sumou_email_campaign.verify
     Assert-Native 'Verify email campaign retirement on fresh site'
+    docker compose -p $project -f $compose run --rm --no-deps backend bench --site frontend execute erpnext.patches.v16_0.remove_sumou_telephony.verify
+    Assert-Native 'Verify telephony retirement and rebuilt assets on fresh site'
     docker compose -p $project -f $compose run --rm --no-deps backend bench --site frontend set-config allow_tests True --parse
     Assert-Native 'Enable tests on disposable site only'
     # Configure the supported Frappe bench-level path instead of downloading a browser during a PDF request.

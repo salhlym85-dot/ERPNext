@@ -47,11 +47,16 @@ $deleteDirs=@(
     'erpnext/crm/doctype/availability_of_slots',
     'erpnext/www/book_appointment',
     'erpnext/crm/doctype/email_campaign',
-    'erpnext/crm/doctype/campaign_email_schedule'
+    'erpnext/crm/doctype/campaign_email_schedule',
+    'erpnext/telephony',
+    'erpnext/public/js/call_popup'
 )
 $deleteFiles=@(
     'erpnext/templates/emails/appointment_confirmed.html',
-    'erpnext/templates/emails/confirm_appointment.html'
+    'erpnext/templates/emails/confirm_appointment.html',
+    'erpnext/public/js/telephony.js',
+    'erpnext/public/js/templates/call_link.html',
+    'erpnext/public/scss/call_popup.scss'
 )
 foreach($line in $changes) {
     if($line -match '^D\t(erpnext/[A-Za-z0-9_/-]+\.[A-Za-z0-9]+)$') {
@@ -60,7 +65,7 @@ foreach($line in $changes) {
         if($allowed.Count -ne 1 -and $deleted -notin $deleteFiles) { throw "Unapproved source deletion: $deleted" }
         continue
     }
-    if($line -notmatch '^[AM]\t(erpnext/[A-Za-z0-9_/-]+\.(json|js|css|py|txt))$') {
+    if($line -notmatch '^[AM]\t(erpnext/[A-Za-z0-9_/-]+\.(json|js|css|scss|py|txt))$') {
         throw "Unsupported source change: $line"
     }
     $path=$Matches[1]
@@ -76,7 +81,15 @@ foreach($line in $changes) {
         'erpnext/patches/v16_0/remove_sumou_appointment_booking.py',
         'erpnext/patches/v16_0/share_assigned_appointments_with_agents.py',
         'erpnext/patches/v16_0/remove_sumou_email_campaign.py',
-        'erpnext/crm/doctype/campaign/campaign.py'
+        'erpnext/crm/doctype/campaign/campaign.py',
+        'erpnext/modules.txt',
+        'erpnext/crm/utils.py',
+        'erpnext/public/js/erpnext.bundle.js',
+        'erpnext/public/scss/erpnext.bundle.scss',
+        'erpnext/patches/v16_0/update_corrected_cancelled_status.py',
+        'erpnext/patches/v16_0/scope_voice_call_settings_to_desk_users.py',
+        'erpnext/tests/test_whitelisted_methods_post_only.py',
+        'erpnext/patches/v16_0/remove_sumou_telephony.py'
     )) { throw "Source requires full app rebuild: $path" }
     $paths += $path
 }
@@ -84,6 +97,10 @@ foreach($dir in @($deleteDirs+$deleteFiles)) {
     if(Test-Path -LiteralPath (Join-Path $repo $dir)) { throw "Retired source path still exists: $dir" }
 }
 if ($paths.Count -eq 0) { throw 'No changed app files found.' }
+# Exact runtime references must be gone before building the candidate.
+$callRefs=@(git -C $repo grep -n -I -F -e 'erpnext.telephony.' -e 'link_existing_conversations_of_lead' -e 'show_call_popup' -e './call_popup' -e './telephony' -e 'call_link.html' -e 'frappe.templates.call_link' HEAD -- erpnext/ ':(exclude)erpnext/locale/**' ':(exclude)erpnext/change_log/**' ':(exclude)erpnext/patches/**' ':(exclude)erpnext/public/dist/**')
+if($LASTEXITCODE -gt 1) { throw 'Telephony reference check failed.' }
+if($callRefs.Count) { $callRefs | Write-Output; throw 'Unexpected remaining telephony references; preview unchanged.' }
 docker image inspect $baseImage --format '{{.Id}}'
 Assert-Native 'Check base image'
 $context=Join-Path ([IO.Path]::GetTempPath()) ("sumou-update-"+[Guid]::NewGuid().ToString('N'))
@@ -98,12 +115,21 @@ try {
         New-Item -ItemType Directory -Path (Split-Path -Parent $dst) -Force | Out-Null
         Copy-Item -LiteralPath $src -Destination $dst
     }
-    $dockerfile="FROM $baseImage"+[Environment]::NewLine+"COPY --chown=frappe:frappe overlay/ /home/frappe/frappe-bench/apps/erpnext/"+[Environment]::NewLine
+    $dockerfile="FROM $baseImage"+[Environment]::NewLine
+    $dockerfile += 'USER root'+[Environment]::NewLine
+    $dockerfile += 'RUN apt-get update && apt-get install -y --no-install-recommends chromium-headless-shell fonts-noto-core fonts-liberation && rm -rf /var/lib/apt/lists/*'+[Environment]::NewLine
+    $dockerfile += 'USER frappe'+[Environment]::NewLine
+    $dockerfile += 'RUN /usr/bin/chromium-headless-shell --version'+[Environment]::NewLine
+    $dockerfile += 'COPY --chown=frappe:frappe overlay/ /home/frappe/frappe-bench/apps/erpnext/'+[Environment]::NewLine
     $linuxDirs=@($deleteDirs | ForEach-Object { '/home/frappe/frappe-bench/apps/erpnext/'+$_ })
     $dockerfile += 'RUN rm -rf -- '+($linuxDirs -join ' ') + [Environment]::NewLine
     $linuxFiles=@($deleteFiles | ForEach-Object { '/home/frappe/frappe-bench/apps/erpnext/'+$_ })
     $dockerfile += 'RUN rm -f -- '+($linuxFiles -join ' ')+[Environment]::NewLine
     foreach($dir in @($linuxDirs+$linuxFiles)) { $dockerfile += 'RUN test ! -e '+$dir+[Environment]::NewLine }
+    # The official image entrypoint links sites/assets to baked assets at runtime.
+    # Rebuild into that same baked directory before stopping existing services.
+    $dockerfile += 'RUN set -e; if [ ! -e sites/assets ] && [ ! -L sites/assets ]; then ln -s /home/frappe/frappe-bench/assets sites/assets; fi; test "$(readlink -f sites/assets)" = /home/frappe/frappe-bench/assets; bench build --app erpnext --production --force'+[Environment]::NewLine
+    $dockerfile += 'RUN set -e; bundle=$(jq -er ''.["erpnext.bundle.js"]'' assets/assets.json); test -s "sites$bundle"; ! grep -Eq ''erpnext[.]telephony[.]|show_call_popup'' "sites$bundle"'+[Environment]::NewLine
     [IO.File]::WriteAllText((Join-Path $context 'Dockerfile'),$dockerfile,$utf8)
     docker build --tag $image --label "org.opencontainers.image.revision=$commit" $context
     Assert-Native 'Build new preview image'
@@ -138,6 +164,11 @@ if($LASTEXITCODE -ne 0) {
     docker compose -p $project -f $compose up -d --no-deps @services
     throw 'Email campaign retirement blocked before migration. Existing preview restarted; review preflight output.'
 }
+docker compose -p $project -f $candidate run --rm --no-deps backend bench --site $Site execute erpnext.patches.v16_0.remove_sumou_telephony.preflight
+if($LASTEXITCODE -ne 0) {
+    docker compose -p $project -f $compose up -d --no-deps @services
+    throw 'Telephony retirement blocked before migration. Existing preview restarted; review preflight output.'
+}
 docker compose -p $project -f $candidate run --rm --no-deps backend bench --site $Site migrate
 if($LASTEXITCODE -ne 0) {
     throw "Migration failed. Preview web/worker services remain stopped; original 8080 is unchanged. Preserve the database and send the migration error. Candidate: $candidate"
@@ -152,6 +183,12 @@ docker compose -p $project -f $candidate run --rm --no-deps backend bench --site
 Assert-Native 'Verify retired appointment feature and retained CRM'
 docker compose -p $project -f $candidate run --rm --no-deps backend bench --site $Site execute erpnext.patches.v16_0.remove_sumou_email_campaign.verify
 Assert-Native 'Verify retired email campaign feature'
+docker compose -p $project -f $candidate run --rm --no-deps backend bench --site $Site execute erpnext.patches.v16_0.remove_sumou_telephony.verify
+Assert-Native 'Verify telephony retirement and rebuilt Desk assets'
+docker compose -p $project -f $candidate run --rm --no-deps backend bench set-config -g chromium_path /usr/bin/chromium-headless-shell
+Assert-Native 'Configure preview PDF renderer'
+docker compose -p $project -f $candidate run --rm --no-deps backend bench --site $Site execute frappe.utils.print_utils.setup_chromium
+Assert-Native 'Verify preview PDF renderer'
 # Verify or copy the two direct Desk assets into the shared assets directory.
 # Fixed Linux paths have no spaces; avoid embedded quotes in Windows PowerShell 5.1 native arguments.
 $assetSync='set -e; for p in js/sumou_native_desk.js css/sumou_native_desk.css; do src=apps/erpnext/erpnext/public/$p; dst=sites/assets/erpnext/$p; test -f $src; mkdir -p $(dirname $dst); if ! test $src -ef $dst; then cp $src $dst; fi; test -s $dst; done'

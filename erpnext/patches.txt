@@ -579,3 +579,4 @@ erpnext.patches.v16_0.remove_sumou_secondary_analytics
 erpnext.patches.v16_0.remove_sumou_target_reports
 erpnext.patches.v16_0.remove_sumou_appointment_booking
 erpnext.patches.v16_0.remove_sumou_email_campaign
+erpnext.patches.v16_0.remove_sumou_telephony

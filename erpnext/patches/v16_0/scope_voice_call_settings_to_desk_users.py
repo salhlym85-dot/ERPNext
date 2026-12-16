@@ -11,6 +11,8 @@ DESK_USER_PTYPES = ("read", "write", "create", "report", "export", "print", "ema
 
 def execute():
 	"""Keep each user's Voice Call Settings to that user and move customised sites to `Desk User`."""
+	if not frappe.db.exists("DocType", DOCTYPE):
+		return
 	remove_shares()
 	if DOCTYPE in get_doctypes_with_custom_docperms():
 		move_customised_rules()
