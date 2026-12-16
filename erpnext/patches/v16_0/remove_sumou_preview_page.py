@@ -4,4 +4,4 @@ import frappe
 def execute():
     name = "sumou-workspace"
     if frappe.db.exists("Page", name):
-        frappe.delete_doc("Page", name, ignore_permissions=True)
+        frappe.delete_doc("Page", name, force=True, ignore_permissions=True)
