@@ -15,10 +15,10 @@
  "hide_custom": 0,
  "icon": "headset",
  "idx": 0,
- "is_hidden": 0,
+ "is_hidden": 1,
  "label": "Support",
  "links": [],
- "modified": "2026-08-26 18:34:03.000000",
+ "modified": "2026-12-16 10:43:00.000000",
  "modified_by": "Administrator",
  "module": "Support",
  "name": "Support",
@@ -42,7 +42,7 @@
  "quick_lists": [],
  "restrict_to_domain": "",
  "roles": [],
- "sequence_id": 12.0,
+ "sequence_id": 12,
  "shortcuts": [],
  "sidebar_items": [
   {
