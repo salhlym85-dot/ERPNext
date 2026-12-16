@@ -58,6 +58,23 @@ $statusFile=Join-Path $reportDir 'status.txt'
 $dockerExe=(Get-Command docker.exe -ErrorAction Stop).Source
 "STARTED $([DateTime]::Now.ToString('o')) image=$image" | Set-Content -LiteralPath $statusFile -Encoding UTF8
 Write-Host "Persistent test logs: $reportDir"
+# Test-only image. The production/preview image remains untouched.
+$testImage="sumou-erp-test:$($revision)-deps1"
+$buildDir=Join-Path $reportDir 'image'
+New-Item -ItemType Directory -Path $buildDir -Force | Out-Null
+$dockerfile=@"
+FROM $image
+RUN if /home/frappe/frappe-bench/env/bin/python -m pip --version >/dev/null 2>&1; then /home/frappe/frappe-bench/env/bin/python -m pip install --disable-pip-version-check --no-cache-dir freezegun==1.5.5; else uv pip install --python /home/frappe/frappe-bench/env/bin/python freezegun==1.5.5; fi
+RUN /home/frappe/frappe-bench/env/bin/python -c 'import freezegun; print(freezegun.__version__)'
+"@
+[IO.File]::WriteAllText((Join-Path $buildDir 'Dockerfile'),$dockerfile,(New-Object System.Text.UTF8Encoding($false)))
+docker build -t $testImage $buildDir
+Assert-Native 'Build test-only dependencies'
+$testCompose=Join-Path $reportDir 'test-compose.yml'
+[IO.File]::WriteAllText($testCompose,$yaml.Replace($image,$testImage),(New-Object System.Text.UTF8Encoding($false)))
+$compose=$testCompose
+docker compose -p $project -f $compose config --quiet
+Assert-Native 'Validate test-only compose'
 Write-Host "Isolated project: $project. No web port is started."
 try {
     docker compose -p $project -f $compose up -d db redis-cache redis-queue configurator create-site
