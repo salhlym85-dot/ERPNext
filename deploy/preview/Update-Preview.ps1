@@ -37,7 +37,10 @@ $deleteDirs=@(
     'erpnext/crm/report/lead_owner_efficiency',
     'erpnext/crm/report/prospects_engaged_but_not_converted',
     'erpnext/selling/page/sales_funnel',
-    'erpnext/selling/report/customer_acquisition_and_loyalty'
+    'erpnext/selling/report/customer_acquisition_and_loyalty',
+    'erpnext/selling/report/sales_partner_target_variance_based_on_item_group',
+    'erpnext/selling/report/sales_person_target_variance_based_on_item_group',
+    'erpnext/selling/report/territory_target_variance_based_on_item_group'
 )
 foreach($line in $changes) {
     if($line -match '^D\t(erpnext/[A-Za-z0-9_/-]+\.[A-Za-z0-9]+)$') {
@@ -56,7 +59,9 @@ foreach($line in $changes) {
         'erpnext/public/js/sumou_native_desk.js',
         'erpnext/public/css/sumou_native_desk.css',
         'erpnext/patches/v16_0/remove_sumou_preview_page.py',
-        'erpnext/patches/v16_0/remove_sumou_secondary_analytics.py'
+        'erpnext/patches/v16_0/remove_sumou_secondary_analytics.py',
+        'erpnext/patches/v16_0/remove_sumou_target_reports.py',
+        'erpnext/setup/doctype/target_detail/test_target_detail.py'
     )) { throw "Source requires full app rebuild: $path" }
     $paths += $path
 }
@@ -114,6 +119,8 @@ docker compose -p $project -f $candidate run --rm --no-deps backend bench --site
 Assert-Native 'Clear preview site cache'
 docker compose -p $project -f $candidate run --rm --no-deps backend bench --site $Site execute erpnext.patches.v16_0.remove_sumou_secondary_analytics.verify
 Assert-Native 'Verify retired source and metadata'
+docker compose -p $project -f $candidate run --rm --no-deps backend bench --site $Site execute erpnext.patches.v16_0.remove_sumou_target_reports.verify
+Assert-Native 'Verify removed target reports and retained Target Detail'
 # Verify or copy the two direct Desk assets into the shared assets directory.
 # Fixed Linux paths have no spaces; avoid embedded quotes in Windows PowerShell 5.1 native arguments.
 $assetSync='set -e; for p in js/sumou_native_desk.js css/sumou_native_desk.css; do src=apps/erpnext/erpnext/public/$p; dst=sites/assets/erpnext/$p; test -f $src; mkdir -p $(dirname $dst); if ! test $src -ef $dst; then cp $src $dst; fi; test -s $dst; done'
