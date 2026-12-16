@@ -59,13 +59,13 @@ $deleteFiles=@(
     'erpnext/public/scss/call_popup.scss'
 )
 foreach($line in $changes) {
-    if($line -match '^D\t(erpnext/[A-Za-z0-9_/-]+\.[A-Za-z0-9]+)$') {
+    if($line -match '^D\t(erpnext/(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*\.[A-Za-z0-9]+)$') {
         $deleted=$Matches[1]
         $allowed=@($deleteDirs | Where-Object { $deleted.StartsWith($_+'/') })
         if($allowed.Count -ne 1 -and $deleted -notin $deleteFiles) { throw "Unapproved source deletion: $deleted" }
         continue
     }
-    if($line -notmatch '^[AM]\t(erpnext/[A-Za-z0-9_/-]+\.(json|js|css|scss|py|txt))$') {
+    if($line -notmatch '^[AM]\t(erpnext/(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*\.(json|js|css|scss|py|txt))$') {
         throw "Unsupported source change: $line"
     }
     $path=$Matches[1]
