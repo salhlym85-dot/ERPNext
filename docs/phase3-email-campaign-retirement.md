@@ -1,0 +1,5 @@
+# Phase 3B — automated email marketing retirement
+
+Fourth isolated test run, image 38c9a2a9b0ff: 13 suites, 1256 reported cases, all PASS, exit 0. Fresh installation verified 9 earlier retired reports/pages and 4 appointment DocTypes. Operator console output dated 2026-12-16. This is regression evidence, not comprehensive end-to-end validation.
+
+Remove Email Campaign and Campaign Email Schedule (9 files), remove scheduler and Email Unsubscribe hook specific to this feature, remove Campaign schedule table from retained Campaign, preserve UTM campaign attribution, regular email, email templates, communications, quotations and invoices. Preflight rejects data or external schema links before migrating; no physical table drops. Verify source, metadata, scheduler and retained DocTypes. Add Campaign, Material Request, RFQ, Supplier Quotation, Delivery Note tests to complete coverage of additional transaction boundaries. Telephony remains because its frontend is imported by erpnext.bundle.js; removing it properly needs an asset rebuild. No CSS or new page changes. Runtime verification pending.

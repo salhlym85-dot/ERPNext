@@ -170,50 +170,6 @@
    "type": "Link"
   },
   {
-   "child": 1,
-   "collapsible": 1,
-   "indent": 0,
-   "keep_closed": 0,
-   "label": "Supplier Scorecard",
-   "link_to": "Supplier Scorecard",
-   "link_type": "DocType",
-   "show_arrow": 0,
-   "type": "Link"
-  },
-  {
-   "child": 1,
-   "collapsible": 1,
-   "indent": 0,
-   "keep_closed": 0,
-   "label": "Supplier Scorecard Criteria",
-   "link_to": "Supplier Scorecard Criteria",
-   "link_type": "DocType",
-   "show_arrow": 0,
-   "type": "Link"
-  },
-  {
-   "child": 1,
-   "collapsible": 1,
-   "indent": 0,
-   "keep_closed": 0,
-   "label": "Supplier Scorecard Variable",
-   "link_to": "Supplier Scorecard Variable",
-   "link_type": "DocType",
-   "show_arrow": 0,
-   "type": "Link"
-  },
-  {
-   "child": 1,
-   "collapsible": 1,
-   "indent": 0,
-   "keep_closed": 0,
-   "label": "Supplier Scorecard Standing",
-   "link_to": "Supplier Scorecard Standing",
-   "link_type": "DocType",
-   "show_arrow": 0,
-   "type": "Link"
-  },
-  {
    "child": 0,
    "collapsible": 1,
    "icon": "sheet",
@@ -369,7 +325,7 @@
    "type": "Link"
   }
  ],
- "modified": "2026-07-03 15:19:47.010810",
+ "modified": "2026-12-16 10:43:00.000000",
  "modified_by": "Administrator",
  "module": "Buying",
  "module_onboarding": "Buying Onboarding",

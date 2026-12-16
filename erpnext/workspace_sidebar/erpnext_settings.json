@@ -48,19 +48,6 @@
   {
    "child": 0,
    "collapsible": 1,
-   "icon": "computer",
-   "indent": 0,
-   "keep_closed": 0,
-   "label": "POS Settings",
-   "link_to": "POS Settings",
-   "link_type": "DocType",
-   "open_in_new_tab": 0,
-   "show_arrow": 0,
-   "type": "Link"
-  },
-  {
-   "child": 0,
-   "collapsible": 1,
    "icon": "store",
    "indent": 0,
    "keep_closed": 0,
@@ -100,19 +87,6 @@
   {
    "child": 0,
    "collapsible": 1,
-   "icon": "building-complex",
-   "indent": 0,
-   "keep_closed": 0,
-   "label": "Manufacturing Settings",
-   "link_to": "Manufacturing Settings",
-   "link_type": "DocType",
-   "open_in_new_tab": 0,
-   "show_arrow": 0,
-   "type": "Link"
-  },
-  {
-   "child": 0,
-   "collapsible": 1,
    "icon": "folder-kanban",
    "indent": 0,
    "keep_closed": 0,
@@ -131,19 +105,6 @@
    "keep_closed": 0,
    "label": "CRM Settings",
    "link_to": "CRM Settings",
-   "link_type": "DocType",
-   "open_in_new_tab": 0,
-   "show_arrow": 0,
-   "type": "Link"
-  },
-  {
-   "child": 0,
-   "collapsible": 1,
-   "icon": "headset",
-   "indent": 0,
-   "keep_closed": 0,
-   "label": "Support Settings",
-   "link_to": "Support Settings",
    "link_type": "DocType",
    "open_in_new_tab": 0,
    "show_arrow": 0,
@@ -214,18 +175,6 @@
    "collapsible": 1,
    "indent": 0,
    "keep_closed": 0,
-   "label": "Appointment Booking Settings",
-   "link_to": "Appointment Booking Settings",
-   "link_type": "DocType",
-   "open_in_new_tab": 0,
-   "show_arrow": 0,
-   "type": "Link"
-  },
-  {
-   "child": 1,
-   "collapsible": 1,
-   "indent": 0,
-   "keep_closed": 0,
    "label": "Stock Reposting Settings",
    "link_to": "Stock Reposting Settings",
    "link_type": "DocType",
@@ -234,7 +183,7 @@
    "type": "Link"
   }
  ],
- "modified": "2026-09-21 14:51:11.333051",
+ "modified": "2026-12-16 10:43:00.000000",
  "modified_by": "Administrator",
  "module": "Setup",
  "name": "ERPNext Settings",

@@ -15,7 +15,7 @@
  "hide_custom": 0,
  "icon": "building-complex",
  "idx": 1,
- "is_hidden": 0,
+ "is_hidden": 1,
  "label": "Manufacturing",
  "links": [
   {
@@ -347,7 +347,7 @@
    "type": "Link"
   }
  ],
- "modified": "2026-10-04 23:00:00.000000",
+ "modified": "2026-12-16 10:43:00.000000",
  "modified_by": "Administrator",
  "module": "Manufacturing",
  "module_onboarding": "Manufacturing Onboarding",
@@ -372,7 +372,7 @@
  "quick_lists": [],
  "restrict_to_domain": "",
  "roles": [],
- "sequence_id": 8.0,
+ "sequence_id": 8,
  "shortcuts": [],
  "sidebar_items": [
   {

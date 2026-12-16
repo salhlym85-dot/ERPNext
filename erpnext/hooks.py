@@ -24,6 +24,11 @@ add_to_apps_screen = [
 
 # Modules that are only accessible via code and not via the UI. These modules are not shown in the sidebar or in the modules list.
 code_only_modules = {
+	# SUMOU: keep shared engines and document validation; remove separate navigation shells.
+	"Manufacturing": ["Stock"],
+	"Quality Management": ["Stock"],
+	"Support": ["Setup"],
+	"Portal": ["Setup"],
 	# Integrations and Utilities are a handful of settings and tools each, so they sit in the Setup
 	# sidebar with the rest of the configuration rather than taking two places in the dock.
 	"ERPNext Integrations": ["Setup"],
@@ -36,19 +41,19 @@ code_only_modules = {
 	"Bulk Transaction": ["Setup"],
 	# Subcontracting is sending work out to be manufactured, so its orders and receipts live in the
 	# Manufacturing sidebar.
-	"Subcontracting": ["Manufacturing"],
+	"Subcontracting": ["Buying"],
 	# Its records are country-specific tax settings and returns, so they sit with the rest of the
 	# tax setup and reports in Accounts.
 	"Regional": ["Accounts"],
 	# Maintenance schedules and visits are after-sales upkeep of what was sold, so they live in a
 	# Maintenance section of the Quality sidebar.
-	"Maintenance": ["Quality Management"],
+	"Maintenance": ["Assets", "CRM"],
 }
 
 develop_version = "15.x.x-develop"
 
-app_include_js = "erpnext.bundle.js"
-app_include_css = "erpnext.bundle.css"
+app_include_js = ["erpnext.bundle.js", "/assets/erpnext/js/sumou_native_desk.js"]
+app_include_css = ["erpnext.bundle.css", "/assets/erpnext/css/sumou_native_desk.css"]
 web_include_css = "erpnext-web.bundle.css"
 email_css = "email_erpnext.bundle.css"
 
@@ -336,7 +341,6 @@ standard_portal_menu_items = [
 		"reference_doctype": "Material Request",
 		"role": "Customer",
 	},
-	{"title": "Appointment Booking", "route": "/book_appointment"},
 ]
 
 sounds = [
@@ -504,9 +508,6 @@ doc_events = {
 	"Lead": {
 		"on_update": "erpnext.telephony.doctype.call_log.call_log.link_existing_conversations",
 	},
-	"Email Unsubscribe": {
-		"after_insert": "erpnext.crm.doctype.email_campaign.email_campaign.unsubscribe_recipient"
-	},
 	"Integration Request": {
 		"validate": "erpnext.accounts.doctype.payment_request.payment_request.validate_payment"
 	},
@@ -555,7 +556,6 @@ scheduler_events = {
 	],
 	"hourly_long": [],
 	"hourly_maintenance": [
-		"erpnext.crm.doctype.appointment.appointment.handle_expired_unverified_appointments",
 		"erpnext.stock.doctype.repost_item_valuation.repost_item_valuation.repost_entries",
 		"erpnext.utilities.bulk_transaction.retry",
 		"erpnext.projects.doctype.project.project.collect_project_status",
@@ -582,8 +582,6 @@ scheduler_events = {
 		"erpnext.projects.doctype.project.project.send_project_status_email_to_users",
 		"erpnext.quality_management.doctype.quality_review.quality_review.review",
 		"erpnext.support.doctype.service_level_agreement.service_level_agreement.check_agreement_status",
-		"erpnext.crm.doctype.email_campaign.email_campaign.send_email_to_leads_or_contacts",
-		"erpnext.crm.doctype.email_campaign.email_campaign.set_email_campaign_status",
 		"erpnext.selling.doctype.quotation.quotation.set_expired_status",
 		"erpnext.buying.doctype.supplier_quotation.supplier_quotation.set_expired_status",
 		"erpnext.accounts.doctype.process_statement_of_accounts.process_statement_of_accounts.send_auto_email",

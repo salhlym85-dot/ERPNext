@@ -5,10 +5,6 @@ import frappe
 from frappe.utils import nowdate
 
 from erpnext.accounts.utils import get_fiscal_year
-from erpnext.selling.report.sales_person_target_variance_based_on_item_group.test_sales_person_target_variance_based_on_item_group import (
-	create_sales_target_doc,
-	create_target_distribution,
-)
 from erpnext.tests.utils import ERPNextTestSuite
 
 
@@ -59,3 +55,30 @@ class TestTargetDetail(ERPNextTestSuite):
 					holder.targets[0].set(field, -1)
 					with self.assertRaisesRegex(frappe.ValidationError, "cannot be negative"):
 						holder.save()
+
+def create_target_distribution(fiscal_year):
+	distribution = frappe.new_doc("Monthly Distribution")
+	distribution.distribution_id = "Target Report Distribution"
+	distribution.fiscal_year = fiscal_year
+	distribution.get_months()
+	return distribution.insert()
+
+
+def create_sales_target_doc(
+	sales_field_dt, sales_field_name, sales_field_value, fiscal_year, distribution_id
+):
+	sales_target_doc = frappe.new_doc(sales_field_dt)
+	sales_target_doc.set(sales_field_name, sales_field_value)
+	sales_target_doc.territory = "_Test Territory"
+	sales_target_doc.append(
+		"targets",
+		{
+			"fiscal_year": fiscal_year,
+			"target_qty": 50,
+			"target_amount": 30000,
+			"distribution_id": distribution_id,
+		},
+	)
+	if sales_field_dt == "Sales Partner":
+		sales_target_doc.commission_rate = 5
+	return sales_target_doc.insert()

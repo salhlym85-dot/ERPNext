@@ -4,6 +4,8 @@ from frappe.share import add_docshare
 
 def execute():
 	"""Share assigned appointments with agents who could read them only before Employee access became owner-only."""
+	if not frappe.db.exists("DocType", "Appointment"):
+		return
 	users = set(frappe.get_all("User", pluck="name"))
 	# closed ToDos drop out of _assign, so read the agents from the ToDos themselves
 	assignments = frappe.get_all(
