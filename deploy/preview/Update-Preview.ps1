@@ -89,6 +89,7 @@ foreach($line in $changes) {
         'erpnext/patches/v16_0/update_corrected_cancelled_status.py',
         'erpnext/patches/v16_0/scope_voice_call_settings_to_desk_users.py',
         'erpnext/tests/test_whitelisted_methods_post_only.py',
+        'erpnext/tests/test_next_native_capabilities.py',
         'erpnext/patches/v16_0/remove_sumou_telephony.py'
     )) { throw "Source requires full app rebuild: $path" }
     $paths += $path

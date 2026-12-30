@@ -24,10 +24,8 @@ add_to_apps_screen = [
 
 # Modules that are only accessible via code and not via the UI. These modules are not shown in the sidebar or in the modules list.
 code_only_modules = {
-	# SUMOU: keep shared engines and document validation; remove separate navigation shells.
-	"Manufacturing": ["Stock"],
-	"Quality Management": ["Stock"],
-	"Support": ["Setup"],
+	# NEXT: retained Manufacturing, Quality and Support use their native workspaces.
+	# Portal remains a website capability, not a duplicate Desk workspace.
 	"Portal": ["Setup"],
 	# Integrations and Utilities are a handful of settings and tools each, so they sit in the Setup
 	# sidebar with the rest of the configuration rather than taking two places in the dock.

@@ -1,7 +1,7 @@
 # Fresh, private test stack: never run accounting fixtures on preview or original data.
 [CmdletBinding()]
 param([string]$DockerDirectory='D:\ERPNext-Docker',[ValidatePattern('^[a-z0-9]{1,12}$')][string]$RunId='first',
-    [ValidateSet('Target Detail','Quotation','Sales Order','Sales Invoice','Purchase Order','Purchase Receipt','Purchase Invoice','Payment Entry','Journal Entry','Stock Entry','Lead','Opportunity','Customer','Campaign','Material Request','Request for Quotation','Supplier Quotation','Delivery Note')][string[]]$Suites=@('Target Detail','Quotation','Sales Order','Sales Invoice','Purchase Order','Purchase Receipt','Purchase Invoice','Payment Entry','Journal Entry','Stock Entry','Lead','Opportunity','Customer','Campaign','Material Request','Request for Quotation','Supplier Quotation','Delivery Note'))
+    [ValidateSet('Target Detail','Quotation','Sales Order','Sales Invoice','Purchase Order','Purchase Receipt','Purchase Invoice','Payment Entry','Journal Entry','Stock Entry','Lead','Opportunity','Customer','Campaign','Material Request','Request for Quotation','Supplier Quotation','Delivery Note','Bank Transaction','Payment Reconciliation','Bank Reconciliation Tool','Bank Clearance','Stock Reconciliation','Landed Cost Voucher','Item','Warehouse','Asset','Asset Depreciation Schedule','Asset Maintenance','Asset Repair','Project','Timesheet','Subcontracting Order','Subcontracting Receipt','BOM','Work Order','Quality Inspection','Issue','Maintenance Schedule','Maintenance Visit','POS Invoice','POS Opening Entry','POS Closing Entry','Subscription','Budget','Period Closing Voucher','Sales Taxes and Charges Template','Purchase Taxes and Charges Template','Tax Withholding Category','Dunning','Supplier','Contract','Company','Accounting Dimension','Serial and Batch Bundle')][string[]]$Suites=@('Target Detail','Quotation','Sales Order','Sales Invoice','Purchase Order','Purchase Receipt','Purchase Invoice','Payment Entry','Journal Entry','Stock Entry','Lead','Opportunity','Customer','Campaign','Material Request','Request for Quotation','Supplier Quotation','Delivery Note','Bank Transaction','Payment Reconciliation','Bank Reconciliation Tool','Bank Clearance','Stock Reconciliation','Landed Cost Voucher','Item','Warehouse','Asset','Asset Depreciation Schedule','Asset Maintenance','Asset Repair','Project','Timesheet','Subcontracting Order','Subcontracting Receipt','BOM','Work Order','Quality Inspection','Issue','Maintenance Schedule','Maintenance Visit','POS Invoice','POS Opening Entry','POS Closing Entry','Subscription','Budget','Period Closing Voucher','Sales Taxes and Charges Template','Purchase Taxes and Charges Template','Tax Withholding Category','Dunning','Supplier','Contract','Company','Accounting Dimension','Serial and Batch Bundle'))
 $ErrorActionPreference='Stop'
 function Assert-Native([string]$Task) {
     if ($LASTEXITCODE -ne 0) { throw "$Task failed (exit $LASTEXITCODE)." }
@@ -112,7 +112,7 @@ try {
     Assert-Native 'Verify Frappe resolves installed Chromium'
     $failed=@()
     $index=0
-    foreach($dt in $Suites) {
+    foreach($dt in @('NEXT Native Capabilities') + $Suites) {
         $index++
         $slug=('{0:D2}-' -f $index)+$dt.Replace(' ','-').ToLowerInvariant()
         $stdout=Join-Path $reportDir ($slug+'.stdout.txt')
@@ -122,7 +122,9 @@ try {
         Write-Host "=== Regression suite: $dt ==="
         # Persist native stdout and stderr outside Docker, even if the container
         # disappears. Explicitly quote the Compose file and DocType for Windows.
-        $argLine='compose -p '+$project+' -f "'+$compose+'" run --rm --no-deps -T backend bench --site frontend run-tests --app erpnext --doctype "'+$dt+'"'
+        $selector='--doctype "'+$dt+'"'
+        if ($dt -eq 'NEXT Native Capabilities') { $selector='--module erpnext.tests.test_next_native_capabilities' }
+        $argLine='compose -p '+$project+' -f "'+$compose+'" run --rm --no-deps -T backend bench --site frontend run-tests --app erpnext '+$selector
         $proc=Start-Process -FilePath $dockerExe -ArgumentList $argLine -NoNewWindow -PassThru -Wait -RedirectStandardOutput $stdout -RedirectStandardError $stderr
         $rc=$proc.ExitCode
         $output=([IO.File]::ReadAllText($stdout))+[Environment]::NewLine+([IO.File]::ReadAllText($stderr))
