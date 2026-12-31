@@ -3,8 +3,9 @@
 // distinct from a refreshed view. A retry always uses the identical bytes.
 // No account credentials, backup phrases or keys enter this store.
 export const FISCAL_PATHS=new Set(['invoice','trade','trade-invoice','receipt','supplier-payment','return','fiscal-activate','fiscal-close']);
-export function submissionCoordinator({storage,login,post,refresh}){
- const storageKey='next.fiscal.pending.v1.'+login;let pending=null,running=false;
+export function submissionCoordinator({storage,login,tenant,post,refresh}){
+ if(typeof tenant!=='string'||!tenant||typeof login!=='string'||!login)throw Error('Missing workspace identity');
+ const storageKey='next.fiscal.pending.v2.'+tenant+'.'+login;let pending=null,running=false;
  const read=()=>{try{const s=storage.getItem(storageKey);if(!s)return null;const p=JSON.parse(s);if(!FISCAL_PATHS.has(p.path)||typeof p.input?.requestId!=='string'||!['uncertain','confirmed'].includes(p.phase))throw Error('Invalid pending command');return p;}catch(e){throw Error('تعذر قراءة سجل العملية المعلقة في هذا المتصفح.');}};
  const write=p=>{storage.setItem(storageKey,JSON.stringify(p));pending=p;};
  const clear=()=>{storage.removeItem(storageKey);pending=null;};

@@ -17,6 +17,7 @@ with sync_playwright() as pw:
   key=json.loads(os.environ['NEXT_LOCAL_FIXTURES'])[name]
   page.locator('#login').fill(name);page.locator('#key').fill(key);page.locator('#auth-submit').click();page.wait_for_url('**/desk',timeout=9000)
   return key
+ home_requests=[];page.on('request',lambda req:home_requests.append(req.url))
  key=login('browserowner')
  expect(page.get_by_role('heading',name='إعداد مساحة العمل')).to_be_visible()
  def fill(name,value,scope=page):scope.locator('input[name="'+name+'"]').fill(value)
@@ -32,7 +33,9 @@ with sync_playwright() as pw:
   assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'),f'launcher overflow at {width}'
   assert page.evaluate('Array.from(document.querySelectorAll(".orb img")).every(i=>i.complete && i.naturalWidth)') or page.wait_for_function('Array.from(document.querySelectorAll(".orb img")).every(i=>i.complete && i.naturalWidth)')
  page.screenshot(path='/tmp/next-operational-home.png',full_page=True)
- expect(page.locator('.home-metric')).to_have_count(4);expect(page.locator('.modulegrid [data-view=accounting]')).to_have_count(1)
+ expect(page.locator('.home-metric')).to_have_count(6);expect(page.locator('.modulegrid [data-view=accounting]')).to_have_count(1)
+ assert any(x.endswith('/api/home') for x in home_requests) and not any(x.endswith('/api/state') for x in home_requests),home_requests
+ page.route('**/api/state',lambda route:route.fulfill(status=503,content_type='application/json',body='{}'));page.locator('.modulegrid [data-view=sales]').click();expect(page.locator('#status')).to_contain_text('تعذر فتح');expect(page.get_by_role('heading',name='مساحة العمل',exact=True)).to_be_visible();page.unroute('**/api/state')
  # Search goes to the actual permitted module; hidden development links are not clickable.
  page.locator('#global-search').fill('المبيعات');expect(page.locator('#search-results button')).to_have_count(1);page.locator('#global-search').press('Enter');expect(page.get_by_role('heading',name='المبيعات',exact=True)).to_be_visible()
  page.locator('#global-search').fill('ليس موجود');expect(page.get_by_text('لا توجد وحدات مطابقة متاحة لحسابك')).to_be_visible();page.keyboard.press('Escape');expect(page.locator('#search-results')).to_be_hidden()
@@ -49,6 +52,7 @@ with sync_playwright() as pw:
   else:
    if page.locator('#menu').is_visible():page.locator('#menu').click()
    nav.locator('button[data-view="'+v+'"]').first.click()
+  expect(page.get_by_role('heading',name={'sales':'المبيعات','purchases':'المشتريات','contacts':'العملاء والموردون','inventory':'المخزون','payments':'المدفوعات','accounting':'المحاسبة','settings':'الإعدادات','quotes':'عروض الأسعار','salesOrders':'أوامر البيع','purchaseOrders':'أوامر الشراء'}[v],exact=True)).to_be_visible()
   expect(page.locator('.insights')).to_be_visible()
  go('contacts')
  form=page.locator('#screen form')
@@ -69,6 +73,13 @@ with sync_playwright() as pw:
  invoice('purchases','S1','10','40');invoice('sales','C1','2','60')
  page.screenshot(path='/tmp/next-operational-sales.png',full_page=True)
  row=page.locator('#screen tbody tr').first;invoice_id=row.locator('td').first.inner_text();row.get_by_role('button',name='فتح').click()
+ expect(page.get_by_text('القيود المرتبطة')).to_be_visible()
+ # Launcher filter and global search open the original record without guessing.
+ page.locator('.wordmark').click();expect(page.get_by_role('heading',name='مساحة العمل',exact=True)).to_be_visible()
+ expect(page.locator('.home-recent-row').filter(has_text=invoice_id)).to_be_visible()
+ page.locator('.home-dashboard select').select_option('today');expect(page.locator('.home-dashboard-head p')).to_contain_text(actual_date)
+ page.locator('.home-dashboard select').select_option('period');expect(page.locator('.home-recent-row').filter(has_text=invoice_id)).to_be_visible()
+ page.locator('#global-search').fill(invoice_id);expect(page.locator('.record-search').filter(has_text=invoice_id)).to_be_visible();page.locator('.record-search').filter(has_text=invoice_id).click()
  expect(page.get_by_text('القيود المرتبطة')).to_be_visible()
  with ctx.expect_page() as pop:page.get_by_role('button',name='معاينة وطباعة').click()
  printed=pop.value;printed.wait_for_load_state();expect(printed.get_by_text('INTERNAL DOCUMENT — NOT A TAX INVOICE',exact=False)).to_be_visible();printed.close()

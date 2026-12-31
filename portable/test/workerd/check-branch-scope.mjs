@@ -50,6 +50,8 @@ try{
  const es=()=>data('state',undefined,e,'GET'),ws=()=>data('state',undefined,w,'GET');
  const st=await es();assert.deepEqual(st.warehouses.map(x=>x.code),['EAST-W']);assert.equal(st.stocks.length,2);assert.ok(st.stocks.every(s=>s.warehouse==='EAST-W'&&s.value===null));assert.ok(st.documents.some(d=>d.id===eastInvoice.id));assert.ok(!st.documents.some(d=>[westInvoice.id,mainInvoice.id].includes(d.id)));assert.equal(st.items.find(i=>i.code==='A').warehouse,'');assert.equal(st.items.find(i=>i.code==='EITEM').warehouse,'EAST-W');assert.equal(st.ledger.length,0);
  assert.deepEqual((await ws()).warehouses.map(x=>x.code),['WEST-W']);
+ const eastHome=await data('home',{scope:'all'},e);assert.equal(eastHome.home.cards.find(x=>x.view==='sales').count,st.documents.filter(d=>d.kind==='Sales Invoice').length);assert.ok(eastHome.home.recent.some(d=>d.id===eastInvoice.id));assert.ok(!eastHome.home.recent.some(d=>[westInvoice.id,mainInvoice.id].includes(d.id)));assert.deepEqual((await data('home',{query:westInvoice.id},e)).results,[]);assert.equal((await data('home',{query:eastInvoice.id},e)).results[0].id,eastInvoice.id);
+
  assert.deepEqual((await data('branches',{},e)).warehouses.map(x=>x.code),['EAST-W']);
  assert.ok((await data('branch-stock',{},e)).rows.every(r=>r.branch==='EAST'&&r.valueMinor===null));
  assert.equal((await req('print/'+westInvoice.id,undefined,e,'GET')).status,403);assert.equal((await req('print/'+eastInvoice.id,undefined,e,'GET')).status,200);
