@@ -87,6 +87,20 @@ async function login(page){
         ['erpnext','hrms'].includes(m.app)&&m.items?.length&&frappe.app.sidebar.module_landing_route(shell)).map(([shell])=>shell).sort());
       assert.deepEqual(got,expected);
       assert.ok(got.length>5,'Expected real business modules');
+      const rail=await page.locator('.next-home-rail [data-next-rail-shell]:visible').evaluateAll(els=>els.map(e=>e.dataset.nextRailShell).sort());
+      assert.deepEqual(rail,expected);
+      await page.waitForFunction(()=>[...document.querySelectorAll('.next-module-icon img')].every(i=>i.complete&&i.naturalWidth>0),{},{timeout:15000});
+      const layout=await page.evaluate(()=>({
+        nav:document.querySelector('.next-reference-navbar').getBoundingClientRect().height,
+        rail:document.querySelector('.next-home-rail').getBoundingClientRect().width,
+        columns:getComputedStyle(document.querySelector('.next-module-grid')).gridTemplateColumns.split(' ').length,
+        icons:document.querySelectorAll('.next-module-icon img').length,
+        overflow:document.documentElement.scrollWidth-innerWidth,
+        logo:document.querySelector('.next-reference-navbar #brand-logo').getAttribute('src')
+      }));
+      assert.equal(Math.round(layout.nav),70);assert.equal(Math.round(layout.rail),230);assert.equal(layout.columns,4);assert.ok(layout.icons>=5);assert.ok(layout.overflow<=2);assert.match(layout.logo,/next-mark\.svg$/);
+      await page.locator('#search-widget-button:visible').click();await page.keyboard.press('Escape');
+      await page.screenshot({path:path.join(out,'reference-home-en.png')});
       const first=page.locator('.next-module-tile:visible').first();
       const shell=await first.getAttribute('data-next-shell');
       await first.click();
@@ -129,6 +143,14 @@ async function login(page){
       await page.locator('body.sumou-native-desk').waitFor({timeout:40000});
       await page.waitForFunction(()=>document.documentElement.lang.startsWith('ar')||document.documentElement.dir==='rtl'||document.body.dir==='rtl',{},{timeout:30000});
     });
+    await check(page,'reference-home-arabic',async()=>{
+      await page.evaluate(()=>frappe.set_route(''));
+      await page.locator('.next-module-launcher:visible').waitFor({timeout:20000});
+      await page.locator('.next-home-pagehead h1').getByText('مساحة العمل',{exact:true}).waitFor({timeout:10000});
+      assert.ok(await page.locator('.next-home-rail:visible').isVisible());
+      await page.waitForFunction(()=>[...document.querySelectorAll('.next-module-icon img')].every(i=>i.complete&&i.naturalWidth>0));
+      await page.screenshot({path:path.join(out,'reference-home-ar.png')});
+    });
     for(const [section,types] of Object.entries(routes)) {
       await check(page,'ar-desktop-'+section,async()=>{
         await routeList(page,types[0]);
@@ -136,6 +158,13 @@ async function login(page){
       });
     }
     await page.setViewportSize({width:390,height:844});
+    await check(page,'reference-home-mobile',async()=>{
+      await page.evaluate(()=>frappe.set_route(''));
+      await page.locator('.next-module-launcher:visible').waitFor({timeout:20000});
+      const dimensions=await page.evaluate(()=>({columns:getComputedStyle(document.querySelector('.next-module-grid')).gridTemplateColumns.split(' ').length,rail:getComputedStyle(document.querySelector('.next-home-rail')).display,width:document.documentElement.scrollWidth,viewport:innerWidth,nav:document.querySelector('.next-reference-navbar').getBoundingClientRect().height}));
+      assert.equal(dimensions.columns,2);assert.equal(dimensions.rail,'none');assert.ok(dimensions.width<=dimensions.viewport+2);assert.equal(Math.round(dimensions.nav),64);
+      await page.screenshot({path:path.join(out,'reference-home-mobile.png')});
+    });
     for(const [section,types] of Object.entries(routes)) {
       await check(page,'ar-mobile-'+section,async()=>{
         await routeList(page,types[0]);

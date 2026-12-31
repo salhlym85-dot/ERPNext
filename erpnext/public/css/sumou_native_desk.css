@@ -196,3 +196,176 @@ body.sumou-native-desk .next-module-grid {grid-template-columns:repeat(auto-fit,
 body.sumou-native-desk .page-head .primary-action-menu {background:var(--next-accent);border-color:var(--next-accent);color:white;}
 body.sumou-native-desk .page-head .primary-action-menu:hover {background:var(--next-accent-hover);}
 html[data-theme="dark"] body.sumou-native-desk .page-head .primary-action-menu {color:#2c1f17;}
+/* NEXT ERP V02 Beige Source / 01_home.html and style.css.
+   Home-only presentation. Native app links, search, notifications, profile,
+   Frappe router and permission-filtered shell entries remain intact. */
+body.sumou-native-desk .desktop-wrapper:has(>.next-home-rail) {
+  --home-ink:#372a24;--home-muted:#755e50;--home-line:#88573129;
+  --home-glass:linear-gradient(134deg,#fffdf5d9,#fff2ded1);
+  --home-shadow:0 7px 21px #6034110c,inset 0 1px 0 #fff9;
+  display:grid;grid-template-columns:230px minmax(0,1fr);
+  grid-template-rows:70px minmax(calc(100dvh - 70px),auto);
+  grid-template-areas:"rail top" "rail main";
+  position:relative;width:100%;min-height:100dvh;height:auto;gap:0;
+  color:var(--home-ink);
+}
+html:not([data-theme="dark"]) body.sumou-native-desk .desktop-wrapper:has(>.next-home-rail) {
+  background:linear-gradient(#fff2dd27,#fff1dd80),url("/assets/erpnext/images/next-theme/dunes.svg") center/100% 100%,radial-gradient(ellipse at 12% 48%,#fff6d9,transparent 42%),linear-gradient(155deg,#e7d4be,#fff0dc 53%,#ecbd8f);
+  background-attachment:fixed;
+}
+html[data-theme="dark"] body.sumou-native-desk .desktop-wrapper:has(>.next-home-rail) {
+  --home-ink:var(--next-ink);--home-muted:var(--next-muted);--home-line:var(--next-line);
+  --home-glass:linear-gradient(134deg,#3b2b24,#30241e);--home-shadow:0 7px 21px #0002;background:var(--next-bg);
+}
+body.sumou-native-desk .desktop-wrapper>.next-home-rail {
+  grid-area:rail;min-width:0;position:sticky;top:0;align-self:start;height:100dvh;overflow:auto;scrollbar-width:thin;
+  display:flex;flex-direction:column;gap:3px;padding:19px 15px 12px;
+  color:#ebd7c0;background:linear-gradient(165deg,#50392ffc,#35221bf7);box-shadow:-4px 0 22px #5a331216;z-index:2;
+}
+body.sumou-native-desk .next-home-brand {display:flex;align-items:center;gap:10px;padding:1px 7px 15px;color:#fff;min-width:0;}
+body.sumou-native-desk .next-home-brand img {width:42px;height:42px;border-radius:12px;flex:none;box-shadow:0 8px 19px #071a244b;}
+body.sumou-native-desk .next-brand-type {min-width:0;}
+body.sumou-native-desk .next-brand-type strong {display:block;font:800 20px/1.1 Arial,sans-serif;letter-spacing:.01em;white-space:nowrap;}
+body.sumou-native-desk .next-brand-type strong span {font-size:11px;color:#ebd7c0;letter-spacing:.05em;}
+body.sumou-native-desk .next-brand-type small {display:block;font-size:10px;color:#dbb284;line-height:1.6;margin-top:4px;}
+body.sumou-native-desk .next-rail-caption {font-size:10px;color:#d8af7b;padding:10px 8px 3px;font-weight:600;}
+body.sumou-native-desk .next-rail-entry {display:flex;align-items:center;text-align:start;gap:9px;border:0;border-radius:11px;padding:9px 11px;min-height:34px;background:transparent;color:#ebd7c0;font:inherit;font-size:12px;font-weight:600;white-space:normal;cursor:pointer;}
+body.sumou-native-desk .next-rail-entry:hover {background:#ffda9c19;color:#fff8ea;}
+body.sumou-native-desk .next-rail-home {background:linear-gradient(95deg,#fbc99020,#ffda9c39);box-shadow:inset 0 0 0 1px #ffefc61c;color:white;cursor:default;}
+body.sumou-native-desk .next-rail-glyph {width:20px;min-width:20px;display:grid;place-items:center;color:#efd0a3;}
+body.sumou-native-desk .next-rail-glyph svg {width:18px;height:18px;color:inherit;stroke:currentColor;}
+body.sumou-native-desk .next-rail-entry:focus-visible {outline:2px solid #f0bd6e;outline-offset:2px;}
+body.sumou-native-desk .next-rail-footer {margin-top:auto;border-top:1px solid #fff2;padding:13px 8px 3px;color:#fff9ee;line-height:1.6;}
+body.sumou-native-desk .next-rail-footer span {display:block;font-size:11px;font-weight:700;}
+body.sumou-native-desk .next-rail-footer small {font-size:10px;color:#dbb284;}
+
+body.sumou-native-desk .desktop-wrapper>.next-reference-navbar {
+  grid-area:top;position:relative;inset:auto;display:grid;grid-template-columns:auto minmax(110px,1fr) minmax(200px,420px) auto;
+  align-items:center;justify-content:space-between;gap:18px;height:70px;width:auto;min-width:0;padding:0 28px;
+  border-bottom:1px solid #fffc;background:#fff6e8aa;backdrop-filter:blur(22px);box-shadow:0 1px 0 #fff7;
+}
+body.sumou-native-desk .next-reference-navbar .navbar-home {width:42px;height:42px;display:grid;place-items:center;flex:none;}
+body.sumou-native-desk .next-reference-navbar #brand-logo {width:42px;height:42px;max-width:none;border-radius:12px;box-shadow:0 3px 8px #45160022;}
+body.sumou-native-desk .next-reference-navbar .desktop-navbar-title.next-home-nav-title {display:flex;align-items:center;gap:10px;min-width:0;position:static;transform:none;padding:0;margin:0;color:var(--home-muted);white-space:nowrap;overflow:hidden;font-size:12px;}
+body.sumou-native-desk .next-home-nav-title strong {display:block;color:var(--home-ink);font-weight:800;font-size:14px;flex:none;}
+body.sumou-native-desk .next-home-company {border-inline-start:1px solid var(--home-line);padding-inline-start:10px;overflow:hidden;text-overflow:ellipsis;}
+body.sumou-native-desk .next-reference-navbar .search-widget-wrapper {position:static;transform:none;justify-self:stretch;width:100%;min-width:0;max-width:none;margin:0;}
+body.sumou-native-desk .next-reference-navbar .search-widget-button {display:flex;width:100%;min-height:43px;padding:9px 12px;border:1px solid var(--home-line);border-radius:10px;background:#fffaf0cf;color:var(--home-muted);align-items:center;justify-content:space-between;gap:12px;}
+body.sumou-native-desk .next-reference-navbar .search-widget-icon {display:flex;align-items:center;gap:9px;min-width:0;}
+body.sumou-native-desk .next-reference-navbar .search-widget-icon .icon {width:19px;height:19px;flex:none;color:#896f5e;stroke:currentColor;}
+body.sumou-native-desk .next-search-label {font-size:11.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:start;}
+body.sumou-native-desk .next-reference-navbar .search-widget-shortcut {font-size:10px;padding:3px 5px;border:1px solid var(--home-line);border-radius:4px;background:#fff9f0;direction:ltr;flex:none;}
+body.sumou-native-desk .next-reference-navbar>.flex {gap:14px!important;}
+body.sumou-native-desk .next-reference-navbar .desktop-notification-icon,
+body.sumou-native-desk .next-reference-navbar .desktop-cloud-settings:not(.hidden) {display:grid;place-items:center;width:38px;height:38px;border:1px solid var(--home-line);border-radius:11px;background:#fffaf0cf;color:#513726;position:relative;}
+body.sumou-native-desk .next-reference-navbar .desktop-notification-icon svg,
+body.sumou-native-desk .next-reference-navbar .desktop-cloud-settings svg {width:21px;height:21px;color:inherit;stroke:currentColor;}
+body.sumou-native-desk .next-reference-navbar .desktop-avatar {width:38px;height:38px;display:grid;place-items:center;border-radius:50%;box-shadow:0 3px 8px #45160022;}
+body.sumou-native-desk .next-reference-navbar .desktop-avatar .avatar {width:38px;height:38px;}
+body.sumou-native-desk .next-reference-navbar .desktop-avatar .avatar-frame {border-radius:50%;}
+body.sumou-native-desk .next-reference-navbar .desktop-avatar .avatar-empty {background:linear-gradient(145deg,#cd9056,#8c4829);color:white;}
+html[data-theme="dark"] body.sumou-native-desk .desktop-wrapper>.next-reference-navbar {background:#3b2b24d9;border-color:var(--home-line);}
+html[data-theme="dark"] body.sumou-native-desk .next-reference-navbar :is(.search-widget-button,.desktop-notification-icon,.desktop-cloud-settings,.search-widget-shortcut) {background:var(--next-paper);color:var(--next-ink);}
+
+body.sumou-native-desk .desktop-wrapper:has(>.next-home-rail)>.desktop-container {
+  grid-area:main;min-width:0;min-height:0;height:auto;width:auto;padding:19px 28px;gap:12px;
+  display:flex;flex-direction:column;align-items:stretch;justify-content:flex-start;background:transparent;
+}
+body.sumou-native-desk .desktop-wrapper:has(>.next-home-rail) .next-module-launcher {
+  order:-1;flex:none;min-width:0;width:100%;max-width:1700px;padding:0;margin:0 auto;
+}
+body.sumou-native-desk .next-home-crumb {color:var(--home-muted);font-size:11px;margin-bottom:6px;}
+body.sumou-native-desk .next-home-pagehead {margin:0 0 15px;}
+body.sumou-native-desk .next-home-pagehead h1 {margin:0;font-size:27px;line-height:1.4;font-weight:800;color:var(--home-ink);}
+body.sumou-native-desk .next-home-pagehead p {margin:4px 0 0;color:var(--home-muted);font-size:12px;}
+body.sumou-native-desk .next-home-welcome {height:106px;position:relative;overflow:hidden;display:flex;align-items:center;justify-content:space-between;gap:16px;padding:20px 22px;margin:0 0 16px;
+  background:linear-gradient(90deg,#ffe9bc11,#fff0d3ec 68%),url("/assets/erpnext/images/next-theme/dunes.svg") left 73%/100% 270%,#fff3dc;
+  border:1px solid #fff9ed;border-radius:18px;box-shadow:var(--home-shadow);}
+body.sumou-native-desk .next-home-welcome>div {position:relative;z-index:1;}
+body.sumou-native-desk .next-home-eyebrow {display:block;color:#91491e;font-size:11px;font-weight:700;}
+body.sumou-native-desk .next-home-welcome h2 {font-size:24px;margin:1px 0;font-weight:800;color:#372a24;}
+body.sumou-native-desk .next-home-welcome p {margin:3px 0 0;color:#513726;font-size:12px;}
+body.sumou-native-desk .next-home-watermark {font:bold 110px/1 Arial,sans-serif;color:#b67f4b91;letter-spacing:-12px;display:flex;align-items:center;transform:translate(3px,10px);user-select:none;flex:none;}
+body.sumou-native-desk .next-home-watermark span {font-size:54px;color:#c58a38;letter-spacing:0;margin-inline:8px;}
+html[data-theme="dark"] body.sumou-native-desk .next-home-welcome {background:linear-gradient(120deg,#553722,#39281e);border-color:var(--home-line);}
+html[data-theme="dark"] body.sumou-native-desk .next-home-welcome :is(h2,p,small) {color:var(--next-ink);}
+body.sumou-native-desk .next-home-sectiontitle {display:flex;align-items:center;justify-content:space-between;gap:10px;margin:9px 0;}
+body.sumou-native-desk .next-home-sectiontitle h2 {font-size:16px;margin:0;font-weight:750;color:var(--home-ink);}
+body.sumou-native-desk .next-home-sectiontitle>span {color:var(--home-muted);font-size:11px;}
+body.sumou-native-desk .desktop-wrapper:has(>.next-home-rail) .next-module-grid {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin-bottom:15px;}
+body.sumou-native-desk .desktop-wrapper:has(>.next-home-rail) .next-module-tile {position:relative;display:flex;align-items:center;gap:10px;padding:12px 13px;min-width:0;min-height:78px;text-align:start;
+  background:linear-gradient(125deg,#fffaf0ad,#fff0d9a3);border:1px solid #fffdf6c7;border-radius:17px;backdrop-filter:blur(17px);
+  color:var(--home-ink);box-shadow:var(--home-shadow);transition:border-color .15s,box-shadow .15s,transform .15s;}
+body.sumou-native-desk .desktop-wrapper:has(>.next-home-rail) .next-module-tile:hover {background:var(--home-glass);border-color:#d9b592;box-shadow:0 7px 20px #60341118;transform:translateY(-1px);}
+body.sumou-native-desk .desktop-wrapper:has(>.next-home-rail) .next-module-tile:focus-visible {outline:2px solid #93501e;outline-offset:2px;}
+body.sumou-native-desk .desktop-wrapper:has(>.next-home-rail) .next-module-icon {width:52px;height:52px;border-radius:50%;display:grid;place-items:center;flex:none;background:linear-gradient(145deg,#fffdf2,#f3dfc7);border:1px solid #fffdf6eb;box-shadow:0 3px 7px #60341112;}
+body.sumou-native-desk .next-module-icon img {display:block;width:46px;height:46px;object-fit:contain;filter:drop-shadow(0 1px 1px #60341116);}
+body.sumou-native-desk .desktop-wrapper:has(>.next-home-rail) .next-module-icon-copper {background:linear-gradient(135deg,#d89b59,#9b4723);color:white;}
+body.sumou-native-desk .next-module-icon-copper svg {width:27px;height:27px;stroke:currentColor;color:inherit;}
+body.sumou-native-desk .next-module-copy {min-width:0;flex:1;text-align:start;}
+body.sumou-native-desk .next-module-copy .next-module-title {display:block;font-size:13px;line-height:1.45;font-weight:750;color:var(--home-ink);white-space:normal;overflow-wrap:anywhere;}
+body.sumou-native-desk .next-module-copy small {display:block;color:var(--home-muted);font-size:10.5px;line-height:1.6;margin-top:3px;overflow-wrap:anywhere;}
+body.sumou-native-desk .next-module-chevron {color:#896f5e;font:500 22px/1 Arial,sans-serif;flex:none;margin-inline-start:auto;}
+html[data-theme="dark"] body.sumou-native-desk .desktop-wrapper:has(>.next-home-rail) .next-module-tile {background:var(--home-glass);border-color:var(--home-line);}
+html[data-theme="dark"] body.sumou-native-desk .desktop-wrapper:has(>.next-home-rail) .next-module-icon:not(.next-module-icon-copper) {background:#5b4030;border-color:#79583d;}
+/* Keep the original installed-app access, but present it as a compact
+   secondary launcher rather than two oversized, detached app logos. */
+body.sumou-native-desk .desktop-wrapper:has(>.next-home-rail)>.desktop-container>.icons-container {width:100%;max-width:1700px;min-height:0;height:auto;padding:10px 13px;margin:0 auto 14px;align-self:stretch;background:var(--home-glass);border:1px solid #fffdf6c7;border-radius:17px;box-shadow:var(--home-shadow);}
+body.sumou-native-desk .desktop-wrapper:has(>.next-home-rail)>.desktop-container>.icons-container .icons {display:flex!important;flex-wrap:wrap;justify-content:flex-start;align-items:center;gap:18px;width:auto;margin:0;max-width:none;}
+body.sumou-native-desk .desktop-wrapper:has(>.next-home-rail)>.desktop-container>.icons-container .desktop-icon {width:90px;min-width:0;margin:0;padding:4px;}
+body.sumou-native-desk .desktop-wrapper:has(>.next-home-rail)>.desktop-container>.icons-container .desktop-icon .icon-container {width:40px;height:40px;border-radius:12px;}
+body.sumou-native-desk .desktop-wrapper:has(>.next-home-rail)>.desktop-container>.icons-container .desktop-icon .icon-title {font-size:11px;color:var(--home-ink);}
+@media(max-width:1100px){
+ body.sumou-native-desk .desktop-wrapper:has(>.next-home-rail) {grid-template-columns:192px minmax(0,1fr);}
+ body.sumou-native-desk .desktop-wrapper>.next-home-rail {padding:18px 10px 12px;}
+ body.sumou-native-desk .desktop-wrapper>.next-reference-navbar {padding:0 18px;gap:10px;grid-template-columns:auto minmax(0,1fr) minmax(145px,310px) auto;}
+ body.sumou-native-desk .next-home-company {display:none;}
+ body.sumou-native-desk .desktop-wrapper:has(>.next-home-rail)>.desktop-container {padding:15px 18px;}
+ body.sumou-native-desk .desktop-wrapper:has(>.next-home-rail) .next-module-grid {grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;}
+}
+@media(max-width:760px){
+ body.sumou-native-desk .desktop-wrapper:has(>.next-home-rail) {grid-template-columns:minmax(0,1fr);grid-template-rows:64px minmax(calc(100dvh - 64px),auto);grid-template-areas:"top" "main";}
+ body.sumou-native-desk .desktop-wrapper>.next-home-rail {display:none;}
+ body.sumou-native-desk .desktop-wrapper>.next-reference-navbar {height:64px;grid-template-columns:auto minmax(0,1fr) auto auto;padding:0 14px;gap:8px;}
+ body.sumou-native-desk .next-reference-navbar .navbar-home,body.sumou-native-desk .next-reference-navbar #brand-logo {width:34px;height:34px;}
+ body.sumou-native-desk .next-home-nav-title strong {font-size:12px;}
+ body.sumou-native-desk .next-reference-navbar .search-widget-button {width:36px;min-height:36px;padding:7px;justify-content:center;}
+ body.sumou-native-desk .next-reference-navbar .next-search-label,body.sumou-native-desk .next-reference-navbar .search-widget-shortcut {display:none;}
+ body.sumou-native-desk .next-reference-navbar>.flex {gap:8px!important;}
+ body.sumou-native-desk .next-reference-navbar :is(.desktop-notification-icon,.desktop-avatar,.desktop-avatar .avatar) {width:34px;height:34px;}
+ body.sumou-native-desk .desktop-wrapper:has(>.next-home-rail)>.desktop-container {padding:13px 14px;}
+ body.sumou-native-desk .next-home-pagehead h1 {font-size:22px;}
+ body.sumou-native-desk .next-home-welcome {height:105px;padding:13px;}
+ body.sumou-native-desk .next-home-welcome h2 {font-size:18px;}
+ body.sumou-native-desk .next-home-welcome p {font-size:10px;}
+ body.sumou-native-desk .next-home-watermark {font-size:70px;letter-spacing:-8px;}
+ body.sumou-native-desk .next-home-watermark span {font-size:38px;margin-inline:4px;}
+ body.sumou-native-desk .desktop-wrapper:has(>.next-home-rail) .next-module-grid {grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;}
+ body.sumou-native-desk .desktop-wrapper:has(>.next-home-rail) .next-module-tile {flex-direction:row;justify-content:flex-start;text-align:start;padding:10px 8px;gap:7px;min-height:76px;}
+ body.sumou-native-desk .desktop-wrapper:has(>.next-home-rail) .next-module-icon {width:38px;height:38px;}
+ body.sumou-native-desk .next-module-icon img {width:34px;height:34px;}
+ body.sumou-native-desk .next-module-icon-copper svg {width:22px;height:22px;}
+ body.sumou-native-desk .next-module-copy .next-module-title {font-size:11px;}
+ body.sumou-native-desk .next-module-copy small {font-size:9px;}
+ body.sumou-native-desk .next-module-chevron {display:none;}
+}
+@media(prefers-reduced-motion:reduce){body.sumou-native-desk .next-module-tile{transition:none;}}
+/* Final adjustments from 1440x1000 and 390x844 native-browser review. */
+body.sumou-native-desk .next-reference-navbar .search-widget-wrapper {align-self:center;height:43px;min-height:0;max-height:43px;}
+body.sumou-native-desk .next-reference-navbar .search-widget-button {height:43px;max-height:43px;}
+body.sumou-native-desk .desktop-wrapper:has(>.next-home-rail)>.desktop-container>.icons-container {
+ width:fit-content;max-width:100%;align-self:flex-start;display:flex;align-items:center;min-height:0!important;height:auto!important;gap:10px;
+ padding:8px 12px;margin:0 0 14px;
+}
+body.sumou-native-desk .desktop-wrapper:has(>.next-home-rail)>.desktop-container>.icons-container .icons {min-height:0!important;height:auto!important;padding:0!important;}
+body.sumou-native-desk .desktop-wrapper:has(>.next-home-rail)>.desktop-container>.icons-container .desktop-icon {min-height:0!important;height:auto!important;}
+body.sumou-native-desk .next-module-copy {flex:1 1 0;min-width:0;max-width:100%;overflow:hidden;}
+body.sumou-native-desk .desktop-wrapper:has(>.next-home-rail) .next-module-icon {box-sizing:border-box;overflow:hidden;}
+body.sumou-native-desk .desktop-wrapper:has(>.next-home-rail) .next-module-icon img {max-width:100%;max-height:100%;}
+@media(max-width:760px){
+ body.sumou-native-desk .next-reference-navbar .search-widget-wrapper {height:36px;max-height:36px;}
+ body.sumou-native-desk .next-reference-navbar .search-widget-button {height:36px;max-height:36px;}
+ body.sumou-native-desk .desktop-wrapper:has(>.next-home-rail) .next-module-icon {width:34px;height:34px;min-width:34px;}
+ body.sumou-native-desk .desktop-wrapper:has(>.next-home-rail) .next-module-icon img {width:30px;height:30px;}
+ body.sumou-native-desk .next-module-copy .next-module-title {white-space:normal;word-break:normal;overflow-wrap:anywhere;line-height:1.4;}
+}

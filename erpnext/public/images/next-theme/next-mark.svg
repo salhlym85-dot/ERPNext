@@ -1,5 +1,10 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="NEXT ERP">
-  <rect width="64" height="64" rx="15" fill="#93501e"/>
-  <path d="M13 13h10l23 32V13h10v39H46L23 20v32H13z" fill="#fff"/>
-  <circle cx="54" cy="13" r="4.5" fill="#f0bd6e"/>
+ <defs>
+  <linearGradient id="nextCopper" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#cd9056"/><stop offset="1" stop-color="#8c4829"/></linearGradient>
+  <linearGradient id="nextIvory" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#fffdf5"/><stop offset="1" stop-color="#f7e6ce"/></linearGradient>
+ </defs>
+ <rect x="1" y="1" width="62" height="62" rx="16" fill="url(#nextCopper)" stroke="#f2c494" stroke-opacity=".65"/>
+ <path d="M9 12h11l26 31V12h9v40H45L19 21v31H9z" fill="url(#nextIvory)"/>
+ <circle cx="54" cy="12" r="4.3" fill="#f0bd6e" stroke="#fff4d4" stroke-width="1"/>
+ <path d="M10 56h44" stroke="#f0bd6e" stroke-opacity=".45" stroke-width="1.1" stroke-linecap="round"/>
 </svg>

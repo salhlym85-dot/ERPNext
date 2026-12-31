@@ -33,7 +33,7 @@ async function setFields(values){
 }
 async function addItem(qty,rate){
  await page.evaluate(async ({item,qty,rate})=>{
-   const row=cur_frm.add_child('items');
+   const row=(cur_frm.doc.items||[]).find(r=>!r.item_code&&!r.item_name)||cur_frm.add_child('items');
    await frappe.model.set_value(row.doctype,row.name,'item_code',item);
    await frappe.model.set_value(row.doctype,row.name,'qty',qty);
    await frappe.model.set_value(row.doctype,row.name,'rate',rate);
