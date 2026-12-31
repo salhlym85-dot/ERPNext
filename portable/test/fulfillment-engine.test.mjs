@@ -124,7 +124,7 @@ test('workspace physical and invoice flow: partial procurement, reserved sale, e
   const si=issueFulfillment(db,owner,f('si',so,'Bill',[[0,4],[1,2]]));assert.equal(si.calculation.totalMinor,69000);assert.equal(si.stock,null);
   issueReceipt(db,owner,{requestId:'collect',invoice:si.id,amountMinor:9000,date});
   state=workspaceState(db,owner);assert.equal(state.stocks[0].qty,5);assert.equal(state.stocks[0].reserved,5);assert.equal(ledgerNet(state,'5101'),28000);assert.equal(ledgerNet(state,'4101'),-60000);assert.equal(state.documents.find(x=>x.id===si.id).outstanding,60000);assert.match(workspacePrint(db,owner,si.id),/Sales Invoice/);
-  const archive=workspaceExport(db,owner);assert.equal(archive.schemaVersion,10);
+  const archive=workspaceExport(db,owner);assert.equal(archive.schemaVersion,11);
   const bad=structuredClone(archive),bill=bad.data.w_fulfillment.find(x=>x.doc===pi1.id),result=JSON.parse(bill.result);result.allocations[0].links[0].quantity++;bill.result=JSON.stringify(result);
   assert.throws(()=>restoreWorkspace(db,recovery,bad),/Invalid archived fulfillment allocation/);assert.equal(workspaceState(db,recovery).company,null);
   const altered=structuredClone(archive);const consumed=altered.data.w_reservation.find(x=>x.invoice_doc===dn1.id);consumed.result=consumed.result.replace('"change":-4','"change":-3');
@@ -162,5 +162,27 @@ test('VAT on individual partial invoices is computed independently, without fict
   const bills=Array.from({length:10},(_,i)=>issueFulfillment(db,owner,f('pi-'+i,po,'Bill',[[0,1]])));
   assert.ok(bills.every(b=>b.calculation.netMinor===1&&b.calculation.taxMinor===0&&b.calculation.totalMinor===1));
   const state=workspaceState(db,owner);assert.equal(state.stocks[0].qty,10);assert.equal(state.stocks[0].value,10);assert.equal(ledgerNet(state,'219999999'),0);assert.equal(ledgerNet(state,'2101'),-10);
+ }finally{db.close();}
+});
+
+import {issueFulfillmentCredit} from '../app/workspace.mjs';
+test('workspace financial cancellation reopens linked billing without reopening delivered goods; protected access and reissue',()=>{
+ const db=nodeStore();try{
+  setupWorkspace(db);
+  const po=issueTrade(db,owner,orderInput('po','Purchase Order','S',[10],40)).id;
+  issueFulfillment(db,owner,f('recv',po,'Receive',[[0,10]]));const inv=issueFulfillment(db,owner,f('bill',po,'Bill',[[0,10]]));
+  const input={requestId:'credit',original:inv.id,date,lines:[{originalLineIndex:0,quantity:'3'}],reason:'Correct invoice'};
+  assert.throws(()=>issueFulfillmentCredit(db,{...owner,role:'purchasing'},input),/Permission denied/);
+  const n=issueFulfillmentCredit(db,owner,input);assert.equal(n.calculation.totalMinor,-13800);assert.equal(issueFulfillmentCredit(db,owner,input).replayed,true);
+  assert.throws(()=>issueFulfillment(db,owner,f('extra-recv',po,'Receive',[[0,1]])),/exceeds order/);
+  assert.throws(()=>issueFulfillment(db,owner,f('overbill',po,'Bill',[[0,4]])),/exceeds fulfilled/);
+  const replacement=issueFulfillment(db,owner,f('replacement',po,'Bill',[[0,3]]));assert.equal(replacement.calculation.totalMinor,13800);
+  assert.equal(ledgerNet(workspaceState(db,owner),'219999999'),0);assert.equal(workspaceState(db,owner).stocks[0].qty,10);
+  assert.equal(ledgerNet(workspaceState(db,owner),'2101'),-46000);
+  const archive=workspaceExport(db,owner);assert.equal(archive.schemaVersion,11);
+  const bad=structuredClone(archive),r=bad.data.w_fulfillment_credit[0],value=JSON.parse(r.result);value.allocations[0].links[0].quantity++;r.result=JSON.stringify(value);
+  assert.throws(()=>restoreWorkspace(db,recovery,bad),/Invalid archived fulfillment credit parity/);assert.equal(workspaceState(db,recovery).company,null);
+  assert.equal(restoreWorkspace(db,recovery,archive).restored,4);
+  assert.deepEqual(workspaceState(db,recovery).ledger,workspaceState(db,owner).ledger);assert.deepEqual(workspaceState(db,recovery).stocks,workspaceState(db,owner).stocks);
  }finally{db.close();}
 });

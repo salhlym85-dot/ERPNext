@@ -1,3 +1,4 @@
+import {planFulfillmentCredit} from './fulfillment-credit-engine.mjs';
 import {stepFifo} from "./fifo-valuation.mjs";
 import {calculateReferenceInvoice,calculateReferenceReturn} from './exact-invoice-calculation.mjs';
 // Bounded transactional Phase 4 differential proof, synthetic only. A trusted
@@ -30,7 +31,7 @@ const schemas=[
 // The early pilot used CREATE TRIGGER IF NOT EXISTS, which cannot upgrade an
 // already installed seal. Version this additive migration and replace the old
 // trigger transactionally. No existing financial row is rewritten or invented.
-const postingVersion=6;
+const postingVersion=7;
 const sealV1=schemas.find(s=>s.startsWith('CREATE TRIGGER IF NOT EXISTS p_doc_seal '));
 function validateLegacyPosting(db){
  const bad=db.rows(`SELECT d.tenant,d.id FROM p_doc d WHERE d.sealed<>1 OR json_valid(d.result)=0
@@ -176,6 +177,32 @@ const billedSeal=` OR (json_type(OLD.payload,'$.command.billingOrder') IS NOT NU
  ))`;
 const sealV6=sealV5.replace("WHEN OLD.kind='Stock Entry' THEN 0 ELSE 1 END","WHEN OLD.kind IN ('Stock Entry','Delivery Note','Purchase Receipt') THEN 0 ELSE 1 END").replace("OR (OLD.kind<>'Stock Entry' AND NOT EXISTS","OR (OLD.kind NOT IN ('Stock Entry','Delivery Note','Purchase Receipt') AND NOT EXISTS").replace(" BEGIN SELECT RAISE(ABORT,'Invalid journal seal'); END",physicalSeal+billedSeal+" BEGIN SELECT RAISE(ABORT,'Invalid journal seal'); END");
 OK(sealV6!==sealV5,'Physical fulfillment seal construction mismatch');
+const creditSeal=` OR (json_type(OLD.payload,'$.creditMode') IS NOT NULL AND (
+ json_extract(OLD.payload,'$.creditMode') IS NOT 'financial-cancel'
+ OR OLD.kind NOT IN ('Sales Return','Purchase Return')
+ OR json_extract(OLD.result,'$.creditMode') IS NOT 'financial-cancel'
+ OR json_array_length(${stocksSQL})<>0
+ OR json_extract(OLD.result,'$.original') IS NOT json_extract(OLD.payload,'$.original')
+ OR json_extract(OLD.result,'$.creditOrder') IS NOT json_extract(OLD.payload,'$.creditOrder')
+ OR json_array_length(OLD.payload,'$.creditAllocations') IS NOT json_array_length(OLD.result,'$.returnLink.lines')
+ OR json_extract(OLD.result,'$.ple.invoice') IS NOT OLD.id
+ OR json_extract(OLD.result,'$.ple.amountMinor') IS NOT json_extract(OLD.result,'$.calculation.totalMinor')
+ OR json_extract(OLD.result,'$.calculation.totalMinor')>=0
+ OR json_array_length(OLD.result,'$.gl') IS NOT CASE WHEN json_extract(OLD.result,'$.calculation.taxMinor')<0 THEN 3 ELSE 2 END
+ OR NOT EXISTS(SELECT 1 FROM p_doc o WHERE o.tenant=OLD.tenant AND o.id=json_extract(OLD.payload,'$.original') AND o.sealed=1 AND json_extract(o.payload,'$.command.billingOrder')=json_extract(OLD.payload,'$.creditOrder') AND ((OLD.kind='Sales Return' AND o.kind='Sales Invoice') OR (OLD.kind='Purchase Return' AND o.kind='Purchase Invoice')))
+ OR NOT EXISTS(SELECT 1 FROM p_gl g WHERE g.tenant=OLD.tenant AND g.id=OLD.id AND g.account=json_extract(OLD.payload,'$.policy.counterAccount') AND (CASE WHEN OLD.kind='Purchase Return' THEN g.debit-g.credit ELSE g.credit-g.debit END)=json_extract(OLD.result,'$.calculation.netMinor'))
+ OR NOT EXISTS(SELECT 1 FROM p_gl g WHERE g.tenant=OLD.tenant AND g.id=OLD.id AND g.account=json_extract(OLD.result,'$.ple.account') AND (CASE WHEN OLD.kind='Purchase Return' THEN g.credit-g.debit ELSE g.debit-g.credit END)=json_extract(OLD.result,'$.calculation.totalMinor'))
+ OR (json_extract(OLD.result,'$.calculation.taxMinor')<0 AND NOT EXISTS(SELECT 1 FROM p_gl g WHERE g.tenant=OLD.tenant AND g.id=OLD.id AND g.account=json_extract(OLD.payload,CASE WHEN OLD.kind='Purchase Return' THEN '$.policy.accounts.inputTax' ELSE '$.policy.accounts.outputTax' END) AND (CASE WHEN OLD.kind='Purchase Return' THEN g.debit-g.credit ELSE g.credit-g.debit END)=json_extract(OLD.result,'$.calculation.taxMinor')))
+ ))`;
+const sealV7=sealV6.replace(" BEGIN SELECT RAISE(ABORT,'Invalid journal seal'); END",creditSeal+" BEGIN SELECT RAISE(ABORT,'Invalid journal seal'); END");
+OK(sealV7!==sealV6,'Fulfillment credit seal construction mismatch');
+function migrateCreditSchema(db){
+ const predicate=sealV6.slice(sealV6.indexOf(' OR json_valid(OLD.result)'),sealV6.indexOf(' BEGIN SELECT RAISE')).replaceAll('OLD.','d.');
+ OK(db.rows(`SELECT d.id FROM p_doc d WHERE d.sealed<>1${predicate} LIMIT 1`).length===0,'Existing v6 posting snapshot failed migration integrity check');
+ for(const [table,parent,refs] of [['p_gl','p_doc','d.id=c.id'],['p_stock','p_doc','d.id=c.id'],['p_ple','p_doc','d.id=c.id'],['p_ple','p_doc','d.id=c.invoice'],['p_fifo','p_stock','d.id=c.id AND d.line_idx=c.line_idx'],['p_return','p_doc','d.id=c.id'],['p_return','p_doc','d.id=c.original'],['p_return_line','p_return','d.id=c.id']])
+  OK(db.rows(`SELECT 1 FROM ${table} c LEFT JOIN ${parent} d ON d.tenant=c.tenant AND ${refs} WHERE d.id IS NULL LIMIT 1`).length===0,'Orphan posting row');
+ db.run('DROP TRIGGER p_doc_seal');db.run(sealV7);
+}
 function migratePhysicalSchema(db){
  const predicate=sealV5.slice(sealV5.indexOf(' OR json_valid(OLD.result)'),sealV5.indexOf(' BEGIN SELECT RAISE')).replaceAll('OLD.','d.');
  OK(db.rows(`SELECT d.id FROM p_doc d WHERE d.sealed<>1${predicate} LIMIT 1`).length===0,'Existing v5 posting snapshot failed migration integrity check');
@@ -239,16 +266,17 @@ export function initializePosting(db){
  return db.transaction(()=>{
   db.run('CREATE TABLE IF NOT EXISTS p_schema_version(slot INTEGER PRIMARY KEY CHECK(slot=1),version INTEGER NOT NULL CHECK(version>0)) STRICT');
   const version=db.rows('SELECT version FROM p_schema_version WHERE slot=1')[0]?.version;
-  OK(version===undefined||version===1||version===2||version===3||version===4||version===5||version===postingVersion,'Unsupported posting schema version');
+  OK(version===undefined||version===1||version===2||version===3||version===4||version===5||version===6||version===postingVersion,'Unsupported posting schema version');
   const actual=()=>db.rows("SELECT sql FROM sqlite_master WHERE type='trigger' AND name='p_doc_seal'")[0]?.sql;
   if(version===postingVersion){
-   OK(actual()===sealV6,'Posting seal definition mismatch');
+   OK(actual()===sealV7,'Posting seal definition mismatch');
    return version;
   }
-  if(version===5){OK(actual()===sealV5,'Posting seal definition mismatch');migratePhysicalSchema(db);db.run('UPDATE p_schema_version SET version=? WHERE slot=1',postingVersion);return postingVersion;}
-  if(version===4){OK(actual()===sealV4,'Posting seal definition mismatch');migrateTransferSchema(db);migratePhysicalSchema(db);db.run('UPDATE p_schema_version SET version=? WHERE slot=1',postingVersion);return postingVersion;}
+  if(version===6){OK(actual()===sealV6,'Posting seal definition mismatch');migrateCreditSchema(db);db.run('UPDATE p_schema_version SET version=? WHERE slot=1',postingVersion);return postingVersion;}
+  if(version===5){OK(actual()===sealV5,'Posting seal definition mismatch');migratePhysicalSchema(db);migrateCreditSchema(db);db.run('UPDATE p_schema_version SET version=? WHERE slot=1',postingVersion);return postingVersion;}
+  if(version===4){OK(actual()===sealV4,'Posting seal definition mismatch');migrateTransferSchema(db);migratePhysicalSchema(db);migrateCreditSchema(db);db.run('UPDATE p_schema_version SET version=? WHERE slot=1',postingVersion);return postingVersion;}
   if(version===3){
-   OK(actual()===sealV3,'Posting seal definition mismatch');migrateStockEntrySchema(db);migrateTransferSchema(db);migratePhysicalSchema(db);db.run('UPDATE p_schema_version SET version=? WHERE slot=1',postingVersion);return postingVersion;
+   OK(actual()===sealV3,'Posting seal definition mismatch');migrateStockEntrySchema(db);migrateTransferSchema(db);migratePhysicalSchema(db);migrateCreditSchema(db);db.run('UPDATE p_schema_version SET version=? WHERE slot=1',postingVersion);return postingVersion;
   }
   if(version===2)OK(actual()===sealV2,'Posting seal definition mismatch');
   else{
@@ -257,7 +285,7 @@ export function initializePosting(db){
    validateLegacyPosting(db);
    migrateStockRows(db);
   }
-  migrateReturnRows(db);migrateStockEntrySchema(db);migrateTransferSchema(db);migratePhysicalSchema(db);
+  migrateReturnRows(db);migrateStockEntrySchema(db);migrateTransferSchema(db);migratePhysicalSchema(db);migrateCreditSchema(db);
   if(version!==undefined)db.run('UPDATE p_schema_version SET version=? WHERE slot=1',postingVersion);
   else db.run('INSERT INTO p_schema_version(slot,version) VALUES(1,?)',postingVersion);
   return postingVersion;
@@ -487,12 +515,47 @@ export function postReferenceFulfillmentBilling(db,a,command){
     const src=JSON.parse(sr.payload),row=src.command.lines.find(x=>x.lineIndex===alloc.lineIndex);
     OK(src.command.order===order&&row&&row.item===l.item&&row.warehouse===l.warehouse&&(!sales&&row.rateMinor===unit&&src.policy.counterAccount===counterAccount||sales),'Original fulfillment values differ');
     const used=db.rows(`SELECT COALESCE(SUM(CAST(json_extract(k.value,'$.quantity') AS INTEGER)),0) qty FROM p_doc d,json_each(d.payload,'$.command.allocations') a,json_each(a.value,'$.links') k WHERE d.tenant=? AND d.kind=? AND d.sealed=1 AND json_extract(d.payload,'$.command.billingOrder')=? AND json_extract(a.value,'$.lineIndex')=? AND json_extract(k.value,'$.doc')=?`,a.tenant,kind,order,alloc.lineIndex,link.doc)[0].qty;
-    OK(used>=0&&used+link.quantity<=Number(row.quantity),'Billing exceeds source fulfillment quantity');
+    const credited=db.rows(`SELECT COALESCE(SUM(CAST(json_extract(k.value,'$.quantity') AS INTEGER)),0) qty FROM p_doc d,json_each(d.payload,'$.creditAllocations') a,json_each(a.value,'$.links') k WHERE d.tenant=? AND d.kind=? AND d.sealed=1 AND json_extract(d.payload,'$.creditMode')='financial-cancel' AND json_extract(d.payload,'$.creditOrder')=? AND json_extract(a.value,'$.orderLineIndex')=? AND json_extract(k.value,'$.doc')=?`,a.tenant,sales?'Sales Return':'Purchase Return',order,alloc.lineIndex,link.doc)[0].qty;
+    OK(used>=credited&&used-credited+link.quantity<=Number(row.quantity),'Billing exceeds source fulfillment quantity');
    }
   }
   const gl=sales?[line(party,calc.totalMinor,0),line(counterAccount,0,calc.netMinor)]:[line(counterAccount,calc.netMinor,0),line(party,0,calc.totalMinor)];
   if(calc.taxMinor)gl.push(sales?line(vat,0,calc.taxMinor):line(vat,calc.taxMinor,0));
   return persist(db,a,doc,kind,date,payload,{id:doc,kind,date,billingOrder:order,calculation:calc,gl,ple:{invoice:doc,account:party,amountMinor:calc.totalMinor},stock:null});
+ });
+}
+// Financial cancellation only, with explicit reason. The original physical
+// receipt/delivery and COGS remain untouched; the original billed source
+// quantity becomes eligible for a later replacement invoice. Purchase notes
+// reverse the original receipt-clearing account, never invent a stock return.
+export function postReferenceFulfillmentCredit(db,a,command){
+ OK(command&&typeof command==='object'&&!Array.isArray(command),'Invalid fulfillment credit');
+ const {id:doc,date,original,lines,reason}=command;id(doc);id(original);authority(a,'fulfillment:credit',date);currency(a);
+ OK(Object.keys(command).every(k=>['id','date','original','lines','reason'].includes(k))&&typeof reason==='string'&&reason.trim()===reason&&reason.length>0&&reason.length<=256&&!/[\u0000-\u001f\u007f]/.test(reason)&&Array.isArray(lines)&&lines.length>0&&lines.length<=100,'Invalid fulfillment credit input');
+ const requested=lines.map(l=>{OK(l&&Object.keys(l).length===2&&Number.isInteger(l.originalLineIndex)&&l.originalLineIndex>=0&&typeof l.quantity==='string','Invalid credit line');return {originalLineIndex:l.originalLineIndex,quantity:l.quantity};}).sort((x,y)=>x.originalLineIndex-y.originalLineIndex);
+ return db.transaction(()=>{
+  const source=db.rows('SELECT kind,date,payload,result FROM p_doc WHERE tenant=? AND id=? AND sealed=1',a.tenant,original)[0];
+  OK(source&&['Sales Invoice','Purchase Invoice'].includes(source.kind)&&date>=source.date,'Invalid original invoice');
+  const req=JSON.parse(source.payload),previous=JSON.parse(source.result),old=req.command,policy=req.policy;
+  OK(old?.billingOrder&&Array.isArray(old.allocations)&&Array.isArray(old.lines)&&policy&&policy.taxRate===a.taxRateBps&&policy.currency===a.currency&&JSON.stringify(policy.accounts)===JSON.stringify(a.accounts),'Original fulfillment invoice policy differs');
+  const sales=source.kind==='Sales Invoice',kind=sales?'Sales Return':'Purchase Return',party=account(a,sales?'receivable':'payable'),vat=account(a,sales?'outputTax':'inputTax'),counter=policy.counterAccount;
+  OK(counter===account(a,sales?'revenue':'stockReceivedNotBilled'),'Original fulfillment counter account differs');
+  const existingNote=db.rows('SELECT payload,result,sealed FROM p_doc WHERE tenant=? AND id=?',a.tenant,doc)[0];
+  if(existingNote){const p=JSON.parse(existingNote.payload);OK(existingNote.sealed===1&&p.creditMode==='financial-cancel'&&p.original===original&&p.date===date&&p.reason===reason&&JSON.stringify(p.lines)===JSON.stringify(requested),'Document ID conflict');return {...JSON.parse(existingNote.result),replayed:true};}
+  const prior=db.rows('SELECT d.payload,d.result,d.date FROM p_return h JOIN p_doc d ON h.tenant=d.tenant AND h.id=d.id WHERE h.tenant=? AND h.original=? ORDER BY d.rowid',a.tenant,original).map(r=>({...r,payload:JSON.parse(r.payload),result:JSON.parse(r.result)}));
+  OK(prior.every(r=>r.payload.creditMode==='financial-cancel'&&Array.isArray(r.payload.creditAllocations)&&date>=r.date),'Invalid prior fulfillment credit history');
+  const allocations=planFulfillmentCredit(old.lines,old.allocations,prior.flatMap(r=>r.payload.creditAllocations),requested);
+  const calc=calculateReferenceReturn({lines:requested.map(r=>({quantity:r.quantity,unitPrice:old.lines[r.originalLineIndex].unitPrice})),wholeUnit:true,taxRateBps:a.taxRateBps,discount:'0',included:false});
+  const n=prior.reduce((sum,r)=>add(sum,-r.result.calculation.netMinor),0),t=prior.reduce((sum,r)=>add(sum,-r.result.calculation.taxMinor),0);
+  OK(calc.netMinor>0&&calc.totalMinor>0&&add(n,calc.netMinor)<=previous.calculation.netMinor&&add(t,calc.taxMinor)<=previous.calculation.taxMinor,'Return exceeds original financial value');
+  const fully=old.lines.every((l,i)=>Number(l.quantity)===prior.flatMap(r=>r.payload.creditAllocations).filter(x=>x.originalLineIndex===i).reduce((s,x)=>s+Number(x.quantity),0)+allocations.filter(x=>x.originalLineIndex===i).reduce((s,x)=>s+Number(x.quantity),0));
+  OK(!fully||n+calc.netMinor===previous.calculation.netMinor&&t+calc.taxMinor===previous.calculation.taxMinor,'Unsupported full credit rounding difference');
+  const gl=sales?[line(counter,calc.netMinor,0),line(party,0,calc.totalMinor)]:[line(counter,0,calc.netMinor),line(party,calc.totalMinor,0)];
+  if(calc.taxMinor)gl.push(sales?line(vat,calc.taxMinor,0):line(vat,0,calc.taxMinor));
+  const signed={subtotalMinor:-calc.subtotalMinor,discountMinor:0,netMinor:-calc.netMinor,taxMinor:0-calc.taxMinor,totalMinor:-calc.totalMinor,lines:calc.lines.map(l=>({amountMinor:0-l.amountMinor,netMinor:0-l.netMinor,netRateMinor:l.netRateMinor,unitMinor:l.unitMinor}))};
+  const payload=JSON.stringify({doc,date,original,lines:requested,reason,kind,policy,creditMode:'financial-cancel',creditOrder:old.billingOrder,creditAllocations:allocations});
+  const result={id:doc,kind,nativeType:source.kind,date,original,creditMode:'financial-cancel',creditOrder:old.billingOrder,creditAllocations:allocations,reason,returnLink:{original,absoluteTotalMinor:calc.totalMinor,lines:requested.map(r=>({originalLineIndex:r.originalLineIndex,quantityMicros:quantityMicros(r.quantity,true)}))},calculation:signed,gl,ple:{invoice:doc,account:party,amountMinor:-calc.totalMinor},stock:null};
+  return persist(db,a,doc,kind,date,payload,result);
  });
 }
 export function postReferenceInvoice(db,a,command){

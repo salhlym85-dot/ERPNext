@@ -229,3 +229,21 @@ Native ERPNext source contracts were reviewed (Delivery Note stock posting,
 Purchase Receipt GL, Sales/Purchase Invoice without update_stock); this
 release does not claim a submitted native ERPNext fixture for the new
 workflow. Tests use the isolated actual SQLite/Workerd posting engine.
+
+### Fulfillment-linked financial cancellation
+An explicit, authorized financial cancellation with a recorded reason
+reverses only the invoiced portion of a linked delivery or purchase receipt.
+It links the note to the actual original invoice rows and billed physical
+source quantities, prevents cumulative over-crediting, and reopens those
+specific source quantities for replacement billing. Sales credit reverses
+revenue/output VAT and receivable; purchase credit reverses receipt-clearing
+liability/input VAT and payable. No physical movement and no COGS reversal
+are created. Native signed return rounding is applied independently; an
+unsupported full reversal rounding difference is rejected rather than
+silently changing tax. Note ledger amounts remain separately outstanding
+until an authorized allocation (no invented payment or netting).
+The ordinary stock-return action remains blocked for linked invoices;
+physical goods returns, price-only adjustments, post-note settlement and
+rounding-correction policies require their own explicit engines. v7 posting
+migration verifies frozen v6 source snapshots; v11 archive reconstructs
+credit allocation, note evidence and replacement billing chronology.
