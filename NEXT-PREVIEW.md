@@ -180,3 +180,19 @@ archives remain supported. This is a bounded physical count adjustment
 engine, not yet native Stock Reconciliation's independent valuation reset
 or full inventory close. No new screen is activated until the engine-first
 stage is complete.
+
+### Quantity reservation engine
+Sales-order reservations use the native-source quantity rule: the available
+amount is physical stock less all active reservations, with a second cap for
+the order line's remaining quantity. Whole-unit reservations and releases
+are immutable events; repeated items in one request are checked cumulatively.
+No GL, VAT, party ledger or actual stock movement is posted for reservations.
+Independent sales, purchase returns, stock issues, transfers and negative
+counts cannot consume another order's stock. The bounded full-order invoice
+conversion uses only that order's own reserved quantity and consumes its
+outstanding reservations atomically with the actual invoice. Archive v9
+validates the reservation history against physical stock at each original
+audit event, including protected withdrawals and exact linked consumption;
+older v3-v8 archives remain supported. Partial delivery/consumption,
+serial/batch reservations, production and reorder planning are not yet
+implemented. No incomplete UI has been activated.

@@ -32,7 +32,7 @@ test('commercial order and quotation create no fiscal/stock rows; exact conversi
 });
 test('older v3 archives retain compatibility; changed fiscal policy blocks order mispricing; permissions enforced',()=>{
  const db=nodeStore();try{
- setup(db);const v3=workspaceExport(db,a);v3.schemaVersion=3;for(const t of ['w_trade','w_trade_seq','w_trade_link','g_account','g_journal','g_line','g_sequence','w_count'])delete v3.data[t];assert.equal(restoreWorkspace(db,b,v3).restored,0);
+ setup(db);const v3=workspaceExport(db,a);v3.schemaVersion=3;for(const t of ['w_trade','w_trade_seq','w_trade_link','g_account','g_journal','g_line','g_sequence','w_count','w_reservation'])delete v3.data[t];assert.equal(restoreWorkspace(db,b,v3).restored,0);
  const order=issueTrade(db,a,{...quote,kind:'Sales Order'});saveCompany(db,a,{...company,taxRateBps:0});
  assert.throws(()=>invoiceTrade(db,a,{requestId:'bad-tax',order:order.id,date:d}),/Original order calculation differs/);
  assert.throws(()=>issueTrade(db,{...a,role:'purchasing'},quote),/Permission denied/);
