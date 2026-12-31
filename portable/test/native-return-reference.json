@@ -1,0 +1,175 @@
+{
+  "cases": [
+    {
+      "type": "Sales Invoice",
+      "original": "ACC-SINV-2026-00004",
+      "id": "ACC-SINV-2026-00005",
+      "qty": 1,
+      "stock": true,
+      "net": -100.0,
+      "tax": -15.0,
+      "total": -115.0,
+      "discount": 0.0,
+      "remaining": 345.0,
+      "lines": [
+        {
+          "qty": -1.0,
+          "rate": 100.0,
+          "amount": -100.0,
+          "net_amount": -100.0
+        }
+      ],
+      "ledger": [
+        {
+          "account": "Cost of Goods Sold - NVT",
+          "debit": 0.0,
+          "credit": 50.0
+        },
+        {
+          "account": "Stock In Hand - NVT",
+          "debit": 50.0,
+          "credit": 0.0
+        },
+        {
+          "account": "Sales - NVT",
+          "debit": 100.0,
+          "credit": 0.0
+        },
+        {
+          "account": "NEXT Fixture Output VAT - NVT",
+          "debit": 15.0,
+          "credit": 0.0
+        },
+        {
+          "account": "Debtors - NVT",
+          "debit": 0.0,
+          "credit": 115.0
+        }
+      ],
+      "ple": [
+        {
+          "account_type": "Receivable",
+          "against_voucher_no": "ACC-SINV-2026-00005",
+          "amount": -115.0,
+          "voucher_no": "ACC-SINV-2026-00005",
+          "against_voucher_type": "Sales Invoice"
+        }
+      ],
+      "stock_ledger": [
+        {
+          "actual_qty": 1.0,
+          "qty_after_transaction": 8.0,
+          "valuation_rate": 50.0,
+          "stock_value": 400.0,
+          "stock_value_difference": 50.0
+        }
+      ]
+    },
+    {
+      "type": "Purchase Invoice",
+      "original": "ACC-PINV-2026-00003",
+      "id": "ACC-PINV-2026-00004",
+      "qty": 2,
+      "stock": true,
+      "net": -100.0,
+      "tax": -15.0,
+      "total": -115.0,
+      "discount": 0.0,
+      "remaining": 575.0,
+      "lines": [
+        {
+          "qty": -2.0,
+          "rate": 50.0,
+          "amount": -100.0,
+          "net_amount": -100.0
+        }
+      ],
+      "ledger": [
+        {
+          "account": "NEXT Fixture Input VAT - NVT",
+          "debit": 0.0,
+          "credit": 15.0
+        },
+        {
+          "account": "Stock In Hand - NVT",
+          "debit": 0.0,
+          "credit": 100.0
+        },
+        {
+          "account": "Creditors - NVT",
+          "debit": 115.0,
+          "credit": 0.0
+        }
+      ],
+      "ple": [
+        {
+          "account_type": "Payable",
+          "against_voucher_no": "ACC-PINV-2026-00004",
+          "amount": -115.0,
+          "voucher_no": "ACC-PINV-2026-00004",
+          "against_voucher_type": "Purchase Invoice"
+        }
+      ],
+      "stock_ledger": [
+        {
+          "actual_qty": -2.0,
+          "qty_after_transaction": 6.0,
+          "valuation_rate": 50.0,
+          "stock_value": 300.0,
+          "stock_value_difference": -100.0
+        }
+      ]
+    },
+    {
+      "type": "Sales Invoice",
+      "original": "ACC-SINV-2026-00003",
+      "id": "ACC-SINV-2026-00006",
+      "qty": 1,
+      "stock": false,
+      "net": -400.0,
+      "tax": -60.0,
+      "total": -460.0,
+      "discount": -100.0,
+      "remaining": 735.0,
+      "lines": [
+        {
+          "qty": -1.0,
+          "rate": 500.0,
+          "amount": -500.0,
+          "net_amount": -400.0
+        }
+      ],
+      "ledger": [
+        {
+          "account": "Sales - NVT",
+          "debit": 400.0,
+          "credit": 0.0
+        },
+        {
+          "account": "NEXT Fixture Output VAT - NVT",
+          "debit": 60.0,
+          "credit": 0.0
+        },
+        {
+          "account": "Debtors - NVT",
+          "debit": 0.0,
+          "credit": 460.0
+        }
+      ],
+      "ple": [
+        {
+          "account_type": "Receivable",
+          "against_voucher_no": "ACC-SINV-2026-00006",
+          "amount": -460.0,
+          "voucher_no": "ACC-SINV-2026-00006",
+          "against_voucher_type": "Sales Invoice"
+        }
+      ],
+      "stock_ledger": []
+    }
+  ],
+  "overreturnRejected": {
+    "type": "StockOverReturnError",
+    "message": "Row # 1: Cannot return more than 2.0 for Item NEXT-PORTABLE-STOCK-TEST"
+  }
+}

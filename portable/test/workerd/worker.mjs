@@ -1,6 +1,7 @@
+import nativeReturns from "../native-return-reference.json";
 import nativeCalculations from "../native-calculation-draft-reference.json";
 import {calculateReferenceInvoice} from "../../src/exact-invoice-calculation.mjs";
-import {initializePosting,postReferenceInvoice,postReferenceReceipt,invoiceOutstanding} from "../../src/reference-posting.mjs";
+import {initializePosting,postReferenceInvoice,postReferenceReceipt,invoiceOutstanding,postReferenceReturn,referenceReturnBalance} from "../../src/reference-posting.mjs";
 const postingAuth={tenant:"synthetic-posting-workerd",capabilities:["invoice:post","payment:post","invoice:read"],currency:"SAR",openFrom:"2026-01-01",openTo:"2026-12-31",taxRateBps:1500,accounts:{receivable:"Debtors - NVT",payable:"Creditors - NVT",cash:"Cash - NVT",revenue:"Sales - NVT",expense:"Cost of Goods Sold - NVT",outputTax:"NEXT Fixture Output VAT - NVT",inputTax:"NEXT Fixture Input VAT - NVT",inventory:"Stock In Hand - NVT"},items:{SERVICE:{wholeUnit:true,stock:false},STOCK:{wholeUnit:true,stock:true,warehouse:"Stores"}}};
 const postingCases=[
  {id:"ACC-SINV-2026-00002",kind:"Sales Invoice",item:"SERVICE",quantity:"1",unitPrice:"85000.00",discount:"0"},
@@ -59,6 +60,26 @@ export class ReferenceProof extends DurableObject {
   constructor(ctx,env){super(ctx,env);this.db=durableStore(ctx.storage);this.db.transaction(()=>{initialize(this.db);initializeCatalog(this.db);initializePosting(this.db);});}
   async fetch(request){
     const path=new URL(request.url).pathname;
+    if(path==="/returns-proof"){
+      const auth={...postingAuth,tenant:"synthetic-returns-v1",capabilities:[...postingAuth.capabilities,"return:post"]};
+      for(const c of postingCases.filter(r=>["ACC-SINV-2026-00003","ACC-PINV-2026-00003","ACC-SINV-2026-00004"].includes(r.id)))postReferenceInvoice(this.db,auth,c);
+      postReferenceReceipt(this.db,auth,postingReceipt);
+      const sorted=rows=>[...rows].sort((a,b)=>a.account.localeCompare(b.account));
+      for(const c of nativeReturns.cases){
+        const r=postReferenceReturn(this.db,auth,{id:c.id,original:c.original,quantity:String(c.qty),date:"2026-12-31"});
+        check(r.calculation.netMinor===Math.round(c.net*100)&&r.calculation.taxMinor===Math.round(c.tax*100)&&r.calculation.totalMinor===Math.round(c.total*100),"Return amount parity failed");
+        check(same(sorted(r.gl),sorted(c.ledger.map(l=>({account:l.account,debit:Math.round(l.debit*100),credit:Math.round(l.credit*100)})))),"Return GL parity failed");
+        check(referenceReturnBalance(this.db,auth,c.id)===Math.round(c.ple[0].amount*100)&&invoiceOutstanding(this.db,auth,c.original)===Math.round(c.remaining*100),"Return balance parity failed");
+        if(c.stock){const st=c.stock_ledger[0];check(r.stock.quantity===st.actual_qty&&r.stock.balanceQty===st.qty_after_transaction&&r.stock.balanceValueMinor===Math.round(st.stock_value*100)&&r.stock.valueDiffMinor===Math.round(st.stock_value_difference*100),"Return stock parity failed");}
+      }
+      let denied=false;try{postReferenceReturn(this.db,auth,{id:"excess",original:"ACC-SINV-2026-00004",quantity:"3",date:"2026-12-31"});}catch(e){denied=e.message.includes("exceeds original quantity");}
+      check(denied,"Excess return accepted");
+      const n=this.db.rows("SELECT COUNT(*) AS n FROM p_return WHERE tenant=?",auth.tenant)[0].n;
+      const gl=this.db.rows("SELECT COUNT(*) AS n FROM p_gl WHERE tenant=?",auth.tenant)[0].n;
+      const stock=this.db.rows("SELECT COUNT(*) AS n FROM p_stock WHERE tenant=?",auth.tenant)[0].n;
+      check(n===3&&gl===24&&stock===4,"Duplicate return rows");
+      return Response.json({state:"PASS",returns:n,gl,stock,creditBalance:referenceReturnBalance(this.db,auth,"ACC-SINV-2026-00006"),originalOutstanding:invoiceOutstanding(this.db,auth,"ACC-SINV-2026-00003"),excessDenied:true});
+    }
     if(path==="/posting-proof"){
       const beforehand=this.db.rows("SELECT COUNT(*) AS n FROM p_doc WHERE tenant=?",postingAuth.tenant)[0].n;
       if(beforehand===0){
@@ -148,6 +169,7 @@ export default {async fetch(request,env){
   const url=new URL(request.url);
   // Deliberately local-only test harness. Never publish this test worker.
   if(url.hostname!=="127.0.0.1" || env.LOCAL_PROOF!=="local-synthetic-only")return new Response("Not found",{status:404});
+  if(url.pathname==="/returns-proof")return env.REFERENCE.getByName("fixed-synthetic-returns-v1").fetch(request);
   if(url.pathname==="/posting-proof"||url.pathname==="/posting-replay")return env.REFERENCE.getByName("fixed-synthetic-posting").fetch(request);
   if(url.pathname==="/calculation-proof"){
     const minor=v=>Math.round(Number(v)*100);let passed=0;

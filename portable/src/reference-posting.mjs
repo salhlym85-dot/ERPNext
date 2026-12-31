@@ -14,10 +14,12 @@ const schemas=[
  "CREATE TABLE IF NOT EXISTS p_ple(tenant TEXT NOT NULL,id TEXT NOT NULL,invoice TEXT NOT NULL,account TEXT NOT NULL,amount INTEGER NOT NULL CHECK(amount<>0),PRIMARY KEY(tenant,id,invoice),FOREIGN KEY(tenant,id) REFERENCES p_doc(tenant,id),FOREIGN KEY(tenant,invoice) REFERENCES p_doc(tenant,id)) STRICT",
  "CREATE INDEX IF NOT EXISTS p_ple_invoice ON p_ple(tenant,invoice)",
  "CREATE TABLE IF NOT EXISTS p_stock(tenant TEXT NOT NULL,id TEXT NOT NULL,item TEXT NOT NULL,warehouse TEXT NOT NULL,seq INTEGER NOT NULL,date TEXT NOT NULL,quantity INTEGER NOT NULL CHECK(quantity<>0),balance_qty INTEGER NOT NULL CHECK(balance_qty>=0),value_diff INTEGER NOT NULL,balance_value INTEGER NOT NULL CHECK(balance_value>=0),rate INTEGER NOT NULL CHECK(rate>0),PRIMARY KEY(tenant,id,item,warehouse),UNIQUE(tenant,item,warehouse,seq),FOREIGN KEY(tenant,id) REFERENCES p_doc(tenant,id)) STRICT",
+ "CREATE TABLE IF NOT EXISTS p_return(tenant TEXT NOT NULL,id TEXT NOT NULL,original TEXT NOT NULL,qty INTEGER NOT NULL CHECK(qty>0),total INTEGER NOT NULL CHECK(total>0),PRIMARY KEY(tenant,id),FOREIGN KEY(tenant,id) REFERENCES p_doc(tenant,id),FOREIGN KEY(tenant,original) REFERENCES p_doc(tenant,id)) STRICT",
+ "CREATE INDEX IF NOT EXISTS p_return_original ON p_return(tenant,original)",
  "CREATE TRIGGER IF NOT EXISTS p_doc_insert BEFORE INSERT ON p_doc WHEN NEW.sealed<>0 OR EXISTS(SELECT 1 FROM p_doc WHERE tenant=NEW.tenant AND id=NEW.id) BEGIN SELECT RAISE(ABORT,'Document exists or sealed'); END",
- "CREATE TRIGGER IF NOT EXISTS p_doc_seal BEFORE UPDATE ON p_doc WHEN OLD.sealed<>0 OR NEW.sealed<>1 OR NEW.tenant<>OLD.tenant OR NEW.id<>OLD.id OR NEW.kind<>OLD.kind OR NEW.date<>OLD.date OR NEW.payload<>OLD.payload OR NEW.result<>OLD.result OR (SELECT COUNT(*) FROM p_gl WHERE tenant=OLD.tenant AND id=OLD.id)<2 OR (SELECT COALESCE(SUM(debit-credit),0) FROM p_gl WHERE tenant=OLD.tenant AND id=OLD.id)<>0 OR (SELECT COUNT(*) FROM p_ple WHERE tenant=OLD.tenant AND id=OLD.id)<>1 OR (SELECT COUNT(*) FROM p_stock WHERE tenant=OLD.tenant AND id=OLD.id)<>CASE WHEN json_type(OLD.result,'$.stock')='object' THEN 1 ELSE 0 END BEGIN SELECT RAISE(ABORT,'Invalid journal seal'); END",
+ "CREATE TRIGGER IF NOT EXISTS p_doc_seal BEFORE UPDATE ON p_doc WHEN OLD.sealed<>0 OR NEW.sealed<>1 OR NEW.tenant<>OLD.tenant OR NEW.id<>OLD.id OR NEW.kind<>OLD.kind OR NEW.date<>OLD.date OR NEW.payload<>OLD.payload OR NEW.result<>OLD.result OR (SELECT COUNT(*) FROM p_gl WHERE tenant=OLD.tenant AND id=OLD.id)<2 OR (SELECT COALESCE(SUM(debit-credit),0) FROM p_gl WHERE tenant=OLD.tenant AND id=OLD.id)<>0 OR (SELECT COUNT(*) FROM p_ple WHERE tenant=OLD.tenant AND id=OLD.id)<>1 OR (SELECT COUNT(*) FROM p_stock WHERE tenant=OLD.tenant AND id=OLD.id)<>CASE WHEN json_type(OLD.result,'$.stock')='object' THEN 1 ELSE 0 END OR (SELECT COUNT(*) FROM p_return WHERE tenant=OLD.tenant AND id=OLD.id)<>CASE WHEN OLD.kind IN ('Sales Return','Purchase Return') THEN 1 ELSE 0 END BEGIN SELECT RAISE(ABORT,'Invalid journal seal'); END",
  "CREATE TRIGGER IF NOT EXISTS p_doc_del BEFORE DELETE ON p_doc BEGIN SELECT RAISE(ABORT,'Immutable document'); END",
- ...["p_gl","p_ple","p_stock"].flatMap(t=>[
+ ...["p_gl","p_ple","p_stock","p_return"].flatMap(t=>[
   "CREATE TRIGGER IF NOT EXISTS "+t+"_insert BEFORE INSERT ON "+t+" WHEN COALESCE((SELECT sealed FROM p_doc WHERE tenant=NEW.tenant AND id=NEW.id),-1)<>0 BEGIN SELECT RAISE(ABORT,'Frozen document'); END",
   "CREATE TRIGGER IF NOT EXISTS "+t+"_update BEFORE UPDATE ON "+t+" BEGIN SELECT RAISE(ABORT,'Immutable ledger'); END",
   "CREATE TRIGGER IF NOT EXISTS "+t+"_delete BEFORE DELETE ON "+t+" BEGIN SELECT RAISE(ABORT,'Immutable ledger'); END"
@@ -50,6 +52,7 @@ function persist(db,a,doc,kind,date,payload,result){
   const s=result.stock;
   db.run("INSERT INTO p_stock VALUES(?,?,?,?,?,?,?,?,?,?,?)",a.tenant,doc,s.item,s.warehouse,s.seq,date,s.quantity,s.balanceQty,s.valueDiffMinor,s.balanceValueMinor,s.rateMinor);
  }
+ if(result.returnLink)db.run("INSERT INTO p_return VALUES(?,?,?,?,?)",a.tenant,doc,result.returnLink.original,result.returnLink.quantity,result.returnLink.absoluteTotalMinor);
  db.run("UPDATE p_doc SET sealed=1 WHERE tenant=? AND id=?",a.tenant,doc);
  return {...result,replayed:false};
 }
@@ -121,4 +124,51 @@ export function postReferenceReceipt(db,a,command){
   const result={id:doc,kind:"Payment Entry",date,gl:[line(account(a,"cash"),amountMinor,0),line(account(a,"receivable"),0,amountMinor)],ple:{invoice,account:account(a,"receivable"),amountMinor:-amountMinor},stock:null};
   return persist(db,a,doc,"Payment Entry",date,payload,result);
  });
+}
+
+
+// A linked native return creates a separate negative Payment Ledger balance;
+// do not silently allocate it against the original invoice or receipt.
+export function postReferenceReturn(db,a,command){
+ OK(command&&typeof command==="object"&&!Array.isArray(command),"Invalid return");
+ const {id:doc,date,original,quantity}=command;id(doc);id(original);authority(a,"return:post",date);currency(a);
+ OK(Object.keys(command).every(k=>["id","date","original","quantity"].includes(k))&&typeof quantity==="string"&&/^\d+$/.test(quantity)&&Number.isSafeInteger(Number(quantity))&&Number(quantity)>0,"Unsupported return quantity");
+ const q=Number(quantity);
+ return db.transaction(()=>{
+  const source=db.rows("SELECT date,kind,payload,result,sealed FROM p_doc WHERE tenant=? AND id=?",a.tenant,original)[0];
+  OK(source?.sealed===1&&["Sales Invoice","Purchase Invoice"].includes(source.kind)&&date>=source.date,"Invalid original invoice");
+  const previous=JSON.parse(source.result),request=JSON.parse(source.payload);
+  const old=request.command,policy=request.policy;
+  OK(old&&typeof old.quantity==="string"&&/^\d+$/.test(old.quantity)&&Number.isSafeInteger(Number(old.quantity)),"Unsupported original quantity");
+  const ip=a.items[old.item];OK(ip&&JSON.stringify(policy.item)===JSON.stringify(ip)&&JSON.stringify(policy.accounts)===JSON.stringify(a.accounts)&&policy.taxRate===a.taxRateBps&&policy.currency===a.currency,"Original accounting policy differs");
+  const sales=source.kind==="Sales Invoice",kind=sales?"Sales Return":"Purchase Return";
+  const payload=JSON.stringify({doc,date,original,quantity,kind,policy:request.policy});
+  const prior=existing(db,a,doc,payload);if(prior)return prior;
+  const totals=db.rows("SELECT COALESCE(SUM(qty),0) AS qty,COALESCE(SUM(total),0) AS total FROM p_return WHERE tenant=? AND original=?",a.tenant,original)[0];
+  OK(Number.isSafeInteger(totals.qty)&&totals.qty+q<=Number(old.quantity),"Return exceeds original quantity");
+  OK(previous.calculation.discountMinor===0||totals.qty===0,"Repeated discounted return requires native contract");
+  const calc=calculateReferenceInvoice({lines:[{quantity,unitPrice:old.unitPrice}],wholeUnit:ip.wholeUnit,taxRateBps:a.taxRateBps,discount:old.discount,included:old.included});
+  OK(calc.totalMinor>0&&add(totals.total,calc.totalMinor)<=previous.calculation.totalMinor,"Return exceeds original value");
+  const party=account(a,sales?"receivable":"payable"),vat=account(a,sales?"outputTax":"inputTax");
+  let stock=null;const gl=[];
+  if(ip.stock){
+    const warehouse=id(ip.warehouse),prev=stockState(db,a,old.item,warehouse);
+    OK(previous.stock&&prev&&prev.rate===previous.stock.rateMinor&&date>=prev.date,"Return valuation requires native contract");
+    const rate=prev.rate,diff=cents(q*rate),balanceQty=prev.balance_qty+(sales?q:-q),balanceValue=prev.balance_value+(sales?diff:-diff);
+    OK(Number.isSafeInteger(balanceQty)&&balanceQty>=0&&balanceValue===cents(balanceQty*rate),"Insufficient stock or valuation difference");
+    if(sales)gl.push(line(account(a,"expense"),0,diff),line(account(a,"inventory"),diff,0));
+    stock={item:old.item,warehouse,seq:prev.seq+1,quantity:sales?q:-q,balanceQty,rateMinor:rate,balanceValueMinor:balanceValue,valueDiffMinor:sales?diff:-diff};
+  }
+  if(sales){gl.push(line(account(a,"revenue"),calc.netMinor,0),line(party,0,calc.totalMinor));if(calc.taxMinor)gl.push(line(vat,calc.taxMinor,0));}
+  else {gl.push(line(account(a,ip.stock?"inventory":"expense"),0,calc.netMinor),line(party,calc.totalMinor,0));if(calc.taxMinor)gl.push(line(vat,0,calc.taxMinor));}
+  const result={id:doc,kind,nativeType:source.kind,date,original,returnLink:{original,quantity:q,absoluteTotalMinor:calc.totalMinor},calculation:{netMinor:0-calc.netMinor,taxMinor:0-calc.taxMinor,totalMinor:0-calc.totalMinor,discountMinor:0-calc.discountMinor},gl,ple:{invoice:doc,account:party,amountMinor:-calc.totalMinor},stock};
+  return persist(db,a,doc,kind,date,payload,result);
+ });
+}
+export function referenceReturnBalance(db,a,note){
+ id(note);OK(a&&a.capabilities?.includes("invoice:read"),"Permission denied");
+ const d=db.rows("SELECT kind,sealed FROM p_doc WHERE tenant=? AND id=?",a.tenant,note)[0];
+ OK(d?.sealed===1&&["Sales Return","Purchase Return"].includes(d.kind),"Unknown return");
+ const value=db.rows("SELECT COALESCE(SUM(amount),0) AS amount FROM p_ple WHERE tenant=? AND invoice=?",a.tenant,note)[0].amount;
+ OK(Number.isSafeInteger(value)&&value<0,"Invalid return balance");return value;
 }
