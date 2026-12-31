@@ -48,7 +48,7 @@ test('reject all altered financial tables, inconsistent request/audit and foreig
 test('prior v4 archive is restored with an additive core chart and unchanged financial history',()=>{
  const db=nodeStore();try{
   const archive=setup(db,2),old=structuredClone(archive);old.schemaVersion=4;
-  for(const t of ['g_account','g_journal','g_line','g_sequence','w_count','w_reservation','w_fulfillment','w_fulfillment_credit'])delete old.data[t];
+  for(const t of ['g_account','g_journal','g_line','g_sequence','w_count','w_reservation','w_fulfillment','w_fulfillment_credit','w_fulfillment_return'])delete old.data[t];
   const before=workspaceState(db,a);
   assert.equal(restoreWorkspace(db,b,old).restored,5);
   const restored=workspaceState(db,b);assert.deepEqual(restored.ledger,before.ledger);assert.deepEqual(restored.chart,before.chart);assert.deepEqual(restored.journals,[]);
@@ -56,16 +56,20 @@ test('prior v4 archive is restored with an additive core chart and unchanged fin
 });
 
 test('v5 chart archive remains readable before stock entry support',()=>{
- const db=nodeStore();try{const archive=setup(db,2);archive.schemaVersion=5;delete archive.data.w_count;delete archive.data.w_reservation;delete archive.data.w_fulfillment;delete archive.data.w_fulfillment_credit;const before=workspaceState(db,a);assert.equal(restoreWorkspace(db,b,archive).restored,5);assert.deepEqual(workspaceState(db,b).ledger,before.ledger);assert.deepEqual(workspaceState(db,b).chart,before.chart);}finally{db.close();}
+ const db=nodeStore();try{const archive=setup(db,2);archive.schemaVersion=5;delete archive.data.w_count;delete archive.data.w_reservation;delete archive.data.w_fulfillment;delete archive.data.w_fulfillment_credit;delete archive.data.w_fulfillment_return;const before=workspaceState(db,a);assert.equal(restoreWorkspace(db,b,archive).restored,5);assert.deepEqual(workspaceState(db,b).ledger,before.ledger);assert.deepEqual(workspaceState(db,b).chart,before.chart);}finally{db.close();}
 });
 test('prior v7 archive before count engine is restored without fabricated count records',()=>{
  const db=nodeStore();try{
-  const archive=setup(db,2),old=structuredClone(archive);old.schemaVersion=7;delete old.data.w_count;delete old.data.w_reservation;delete old.data.w_fulfillment;delete old.data.w_fulfillment_credit;
+  const archive=setup(db,2),old=structuredClone(archive);old.schemaVersion=7;delete old.data.w_count;delete old.data.w_reservation;delete old.data.w_fulfillment;delete old.data.w_fulfillment_credit;delete old.data.w_fulfillment_return;
   const before=workspaceState(db,a);assert.equal(restoreWorkspace(db,b,old).restored,5);
   const restored=workspaceState(db,b);assert.deepEqual(restored.ledger,before.ledger);assert.deepEqual(restored.stocks,before.stocks);assert.deepEqual(restored.inventoryCounts,[]);
  }finally{db.close();}
 });
 
 test('v9 archive without fulfillment records remains readable',()=>{
- const db=nodeStore();try{const archive=setup(db,2);archive.schemaVersion=9;delete archive.data.w_fulfillment;delete archive.data.w_fulfillment_credit;const before=workspaceState(db,a);assert.equal(restoreWorkspace(db,b,archive).restored,5);assert.deepEqual(workspaceState(db,b).ledger,before.ledger);assert.deepEqual(workspaceState(db,b).stocks,before.stocks);}finally{db.close();}
+ const db=nodeStore();try{const archive=setup(db,2);archive.schemaVersion=9;delete archive.data.w_fulfillment;delete archive.data.w_fulfillment_credit;delete archive.data.w_fulfillment_return;const before=workspaceState(db,a);assert.equal(restoreWorkspace(db,b,archive).restored,5);assert.deepEqual(workspaceState(db,b).ledger,before.ledger);assert.deepEqual(workspaceState(db,b).stocks,before.stocks);}finally{db.close();}
+});
+
+test('v11 archive without physical returns remains readable',()=>{
+ const db=nodeStore();try{const archive=setup(db,2);archive.schemaVersion=11;delete archive.data.w_fulfillment_return;const before=workspaceState(db,a);assert.equal(restoreWorkspace(db,b,archive).restored,5);assert.deepEqual(workspaceState(db,b).ledger,before.ledger);assert.deepEqual(workspaceState(db,b).stocks,before.stocks);}finally{db.close();}
 });

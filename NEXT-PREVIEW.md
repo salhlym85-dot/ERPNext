@@ -247,3 +247,30 @@ physical goods returns, price-only adjustments, post-note settlement and
 rounding-correction policies require their own explicit engines. v7 posting
 migration verifies frozen v6 source snapshots; v11 archive reconstructs
 credit allocation, note evidence and replacement billing chronology.
+
+### Linked physical goods returns
+A delivery or purchase receipt can now be returned partially or fully through
+the authenticated `POST /api/physical-return` engine with an explicit reason.
+Only its exact unbilled rows may be returned. If already billed, explicitly
+cancel the corresponding financial allocation first; the existing fiscal
+note and its separate PLE are not repeated by the physical return. Returned
+quantities reopen order fulfillment, not billed entitlements for nonexistent
+stock; replacement deliveries/receipts get their own source links. Active
+reservations of other sales orders prevent supplier-return withdrawals.
+Delivery returns restore the linked original delivery's actual outgoing
+average rate (exact integral minor-unit average only), debit inventory and
+credit COGS. Purchase receipt returns prefer the original inward rate with
+the existing FIFO fallback: debit received-not-billed at original receipt
+value, credit actual withdrawn inventory value, and recognize the difference
+in the existing authorized default expense account, following the native
+`get_divisional_loss_account` and `get_rate_for_return` source contracts.
+No tax, receivable, payable or new fiscal invoice is posted by the physical
+return. Fractional/zero valuation, serial/batch, alternate warehouses,
+unlinked return, landed cost, and other unproved variants fail closed.
+Physical return documents and allocation witnesses are immutable. Posting
+schema v8 verifies exact frozen v7 source rows and enforces original stock
+and journal correspondence; v12 archive independently replays returns,
+financial credits, reservations and replacement billing in audit order.
+The native source was inspected; no new submitted native ERPNext instance
+fixture is claimed for this workflow. Node and Workerd run real isolated
+SQLite postings. No unfinished physical-document screen is activated.

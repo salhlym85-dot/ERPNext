@@ -124,7 +124,7 @@ test('workspace physical and invoice flow: partial procurement, reserved sale, e
   const si=issueFulfillment(db,owner,f('si',so,'Bill',[[0,4],[1,2]]));assert.equal(si.calculation.totalMinor,69000);assert.equal(si.stock,null);
   issueReceipt(db,owner,{requestId:'collect',invoice:si.id,amountMinor:9000,date});
   state=workspaceState(db,owner);assert.equal(state.stocks[0].qty,5);assert.equal(state.stocks[0].reserved,5);assert.equal(ledgerNet(state,'5101'),28000);assert.equal(ledgerNet(state,'4101'),-60000);assert.equal(state.documents.find(x=>x.id===si.id).outstanding,60000);assert.match(workspacePrint(db,owner,si.id),/Sales Invoice/);
-  const archive=workspaceExport(db,owner);assert.equal(archive.schemaVersion,11);
+  const archive=workspaceExport(db,owner);assert.equal(archive.schemaVersion,12);
   const bad=structuredClone(archive),bill=bad.data.w_fulfillment.find(x=>x.doc===pi1.id),result=JSON.parse(bill.result);result.allocations[0].links[0].quantity++;bill.result=JSON.stringify(result);
   assert.throws(()=>restoreWorkspace(db,recovery,bad),/Invalid archived fulfillment allocation/);assert.equal(workspaceState(db,recovery).company,null);
   const altered=structuredClone(archive);const consumed=altered.data.w_reservation.find(x=>x.invoice_doc===dn1.id);consumed.result=consumed.result.replace('"change":-4','"change":-3');
@@ -179,10 +179,63 @@ test('workspace financial cancellation reopens linked billing without reopening 
   const replacement=issueFulfillment(db,owner,f('replacement',po,'Bill',[[0,3]]));assert.equal(replacement.calculation.totalMinor,13800);
   assert.equal(ledgerNet(workspaceState(db,owner),'219999999'),0);assert.equal(workspaceState(db,owner).stocks[0].qty,10);
   assert.equal(ledgerNet(workspaceState(db,owner),'2101'),-46000);
-  const archive=workspaceExport(db,owner);assert.equal(archive.schemaVersion,11);
+  const archive=workspaceExport(db,owner);assert.equal(archive.schemaVersion,12);
   const bad=structuredClone(archive),r=bad.data.w_fulfillment_credit[0],value=JSON.parse(r.result);value.allocations[0].links[0].quantity++;r.result=JSON.stringify(value);
   assert.throws(()=>restoreWorkspace(db,recovery,bad),/Invalid archived fulfillment credit parity/);assert.equal(workspaceState(db,recovery).company,null);
   assert.equal(restoreWorkspace(db,recovery,archive).restored,4);
   assert.deepEqual(workspaceState(db,recovery).ledger,workspaceState(db,owner).ledger);assert.deepEqual(workspaceState(db,recovery).stocks,workspaceState(db,owner).stocks);
+ }finally{db.close();}
+});
+
+import {issuePhysicalReturn} from '../app/workspace.mjs';
+test('workspace physical returns after explicit credit, protect reservations, reopen order quantity and restore exact source history',()=>{
+ const db=nodeStore();try{
+  setupWorkspace(db);const po=issueTrade(db,owner,orderInput('po','Purchase Order','S',[10],40)).id;
+  const receipt=issueFulfillment(db,owner,f('recv',po,'Receive',[[0,10]]));const pi=issueFulfillment(db,owner,f('pi',po,'Bill',[[0,6]]));
+  const pReturn={requestId:'rr',original:receipt.id,date,lines:[{lineIndex:0,quantity:5}],reason:'Supplier return'};
+  assert.throws(()=>issuePhysicalReturn(db,owner,pReturn),/unbilled/);
+  issueFulfillmentCredit(db,owner,{requestId:'pc',original:pi.id,date,lines:[{originalLineIndex:0,quantity:'2'}],reason:'Cancel billed goods'});
+  const other=issueTrade(db,owner,orderInput('other','Sales Order','C',[6],100)).id;
+  issueReservation(db,owner,f('reserved',other,'Reserve',[[0,6]]));
+  assert.throws(()=>issuePhysicalReturn(db,owner,pReturn),/Insufficient unreserved/);
+  issueReservation(db,owner,f('release',other,'Release',[[0,3]]));
+  const rr=issuePhysicalReturn(db,owner,pReturn);assert.equal(rr.valueMinor,20000);assert.equal(rr.varianceMinor,0);
+  assert.equal(issuePhysicalReturn(db,owner,pReturn).replayed,true);assert.equal(workspaceState(db,owner).stocks[0].qty,5);
+  assert.throws(()=>issueFulfillment(db,owner,f('overbill',po,'Bill',[[0,2]])),/exceeds fulfilled/);
+  issueFulfillment(db,owner,f('pi2',po,'Bill',[[0,1]]));
+  issueFulfillment(db,owner,f('new-receipt',po,'Receive',[[0,5]]));
+  const pi3=issueFulfillment(db,owner,f('pi3',po,'Bill',[[0,5]]));assert.equal(pi3.calculation.netMinor,20000);
+  assert.equal(ledgerNet(workspaceState(db,owner),'219999999'),0);
+  issueReservation(db,owner,f('release-remaining',other,'Release',[[0,3]]));
+  const so=issueTrade(db,owner,orderInput('so','Sales Order','C',[6],100)).id;
+  issueReservation(db,owner,f('reserve-so',so,'Reserve',[[0,6]]));
+  const delivery=issueFulfillment(db,owner,f('delivery',so,'Deliver',[[0,4]]));const si=issueFulfillment(db,owner,f('si',so,'Bill',[[0,3]]));
+  const dReturn={requestId:'dr',original:delivery.id,date,lines:[{lineIndex:0,quantity:2}],reason:'Customer return'};
+  assert.throws(()=>issuePhysicalReturn(db,owner,dReturn),/unbilled/);
+  issueFulfillmentCredit(db,owner,{requestId:'sc',original:si.id,date,lines:[{originalLineIndex:0,quantity:'1'}],reason:'Cancel billed quantity'});
+  assert.throws(()=>issuePhysicalReturn(db,{...owner,role:'sales'},dReturn),/Permission denied/);
+  const dr=issuePhysicalReturn(db,owner,dReturn);assert.equal(dr.valueMinor,8000);assert.equal(workspaceState(db,owner).stocks[0].qty,8);
+  issueReservation(db,owner,f('reserve-again',so,'Reserve',[[0,2]]));
+  const replacement=issueFulfillment(db,owner,f('redelivery',so,'Deliver',[[0,2]]));
+  const sb=issueFulfillment(db,owner,f('replacement-bill',so,'Bill',[[0,2]]));
+  const state=workspaceState(db,owner);assert.equal(state.stocks[0].qty,6);assert.equal(state.stocks[0].reserved,2);
+  assert.deepEqual(state.commercial.find(x=>x.id===so).fulfillment.find(x=>x.doc===sb.id).allocations,[{lineIndex:0,links:[{doc:replacement.id,quantity:2}]}]);
+  assert.equal(ledgerNet(state,'5101'),16000);assert.equal(ledgerNet(state,'4101'),-40000);
+  const before=workspaceExport(db,owner);
+  assert.equal(before.schemaVersion,12);
+  const tamper=structuredClone(before),r=tamper.data.w_fulfillment_return.find(x=>x.doc===dr.id),o=JSON.parse(r.result);o.lines[0].quantity++;r.result=JSON.stringify(o);
+  assert.throws(()=>restoreWorkspace(db,recovery,tamper),/Invalid archived physical return parity/);assert.equal(workspaceState(db,recovery).company,null);
+  assert.equal(restoreWorkspace(db,recovery,before).restored,state.documents.length);
+  assert.deepEqual(workspaceState(db,recovery).ledger,state.ledger);assert.deepEqual(workspaceState(db,recovery).stocks,state.stocks);assert.deepEqual(workspaceState(db,recovery).reservations,state.reservations);
+  assert.equal(workspaceState(db,owner).stocks[0].qty,6);
+ }finally{db.close();}
+});
+
+test('physical return rolls back source link, stock, ledger and document series on injected failure',()=>{
+ const db=nodeStore();try{setupWorkspace(db);const po=issueTrade(db,owner,orderInput('po','Purchase Order','S',[3],40)).id;
+  const pr=issueFulfillment(db,owner,f('pr',po,'Receive',[[0,3]]));const req={requestId:'return',original:pr.id,date,lines:[{lineIndex:0,quantity:2}],reason:'Supplier return'};
+  const before=workspaceExport(db,owner).data,broken={...db,run(sql,...args){if(sql.startsWith('INSERT INTO w_fulfillment_return'))throw Error('forced link failure');return db.run(sql,...args);}};
+  assert.throws(()=>issuePhysicalReturn(broken,owner,req),/forced link failure/);assert.deepEqual(workspaceExport(db,owner).data,before);
+  assert.equal(issuePhysicalReturn(db,owner,req).id,'RR-2026-000001');
  }finally{db.close();}
 });
