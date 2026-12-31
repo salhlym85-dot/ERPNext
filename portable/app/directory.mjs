@@ -1,0 +1,95 @@
+// Persistent tenant directory. Generated 256-bit login keys (not user-chosen
+// passwords) are hashed, never stored or logged. Each session is independent.
+const ok=(v,msg)=>{if(!v)throw Error(msg);};
+const validLogin=v=>typeof v==='string'&&/^[a-z][a-z0-9_.-]{2,39}$/.test(v);
+const validToken=v=>typeof v==='string'&&/^[a-f0-9]{64}$/.test(v);
+const validKey=v=>typeof v==='string'&&/^nxk_[a-f0-9]{64}$/.test(v);
+const validRole=v=>['owner','accountant','sales','purchasing','viewer'].includes(v);
+const token=()=>Array.from(crypto.getRandomValues(new Uint8Array(32)),x=>x.toString(16).padStart(2,'0')).join('');
+async function digest(v){const b=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(v));return Array.from(new Uint8Array(b),x=>x.toString(16).padStart(2,'0')).join('');}
+const hour=3600000,SESSION_TTL=12*hour;
+const schemas=[
+ 'CREATE TABLE IF NOT EXISTS directory_user(login TEXT PRIMARY KEY,tenant TEXT NOT NULL,role TEXT NOT NULL CHECK(role IN (\'owner\',\'accountant\',\'sales\',\'purchasing\',\'viewer\')),key_hash TEXT NOT NULL,active INTEGER NOT NULL CHECK(active IN(0,1)),created INTEGER NOT NULL) STRICT',
+ 'CREATE TABLE IF NOT EXISTS directory_session(token_hash TEXT PRIMARY KEY,login TEXT NOT NULL,expires INTEGER NOT NULL,FOREIGN KEY(login) REFERENCES directory_user(login)) STRICT',
+ 'CREATE INDEX IF NOT EXISTS directory_session_login ON directory_session(login)',
+ 'CREATE TABLE IF NOT EXISTS directory_limit(slot TEXT PRIMARY KEY,hour INTEGER NOT NULL,n INTEGER NOT NULL) STRICT'
+];
+function init(db){db.transaction(()=>{for(const q of schemas)db.run(q);});}
+function reserve(db,key,now,limit){
+ const window=Math.floor(now/hour),slot=key+':'+window;
+ const n=db.rows('SELECT n FROM directory_limit WHERE slot=?',slot)[0]?.n??0;
+ if(n>=limit)return false;
+ db.run('INSERT INTO directory_limit VALUES(?,?,1) ON CONFLICT(slot) DO UPDATE SET n=n+1',slot,window);
+ db.run('DELETE FROM directory_limit WHERE hour<?',window-1);
+ return true;
+}
+function sessionRecord(db,login,hash,now){
+ db.run('DELETE FROM directory_session WHERE expires<=?',now);
+ const active=db.rows('SELECT token_hash FROM directory_session WHERE login=? ORDER BY expires',login);
+ if(active.length>=10)db.run('DELETE FROM directory_session WHERE token_hash=?',active[0].token_hash);
+ db.run('INSERT INTO directory_session VALUES(?,?,?)',hash,login,now+SESSION_TTL);
+}
+const rowUser=r=>r?{login:r.login,tenant:r.tenant,role:r.role}:null;
+export async function registerWorkspace(db,input,now=Date.now()){
+ init(db);ok(input&&Object.keys(input).every(k=>k==='login')&&validLogin(input.login),'Invalid account name');
+ const login=input.login,key='nxk_'+token(),tenant='WS-'+crypto.randomUUID(),session=token(),keyHash=await digest(key),hash=await digest(session);
+ const result=db.transaction(()=>{
+  if(!reserve(db,'register',now,20))return {failure:'Registration limit reached'};
+  if(db.rows('SELECT 1 FROM directory_user WHERE login=?',login).length)return {failure:'Account name unavailable'};
+  db.run('INSERT INTO directory_user VALUES(?,?,?,?,1,?)',login,tenant,'owner',keyHash,now);
+  sessionRecord(db,login,hash,now);
+  return {login,tenant,role:'owner',key,session,expires:now+SESSION_TTL};
+ });
+ ok(!result.failure,result.failure);return result;
+}
+export async function signInWorkspace(db,input,now=Date.now()){
+ init(db);ok(input&&Object.keys(input).every(k=>['login','key'].includes(k))&&validLogin(input.login)&&validKey(input.key),'Invalid account or access key');
+ const login=input.login,keyHash=await digest(input.key),session=token(),hash=await digest(session);
+ const result=db.transaction(()=>{
+  if(!reserve(db,'login-global',now,120)||!reserve(db,'login-'+login,now,12))return null;
+  const r=db.rows('SELECT login,tenant,role,key_hash,active FROM directory_user WHERE login=?',login)[0];
+  const expected=r?.key_hash??'0'.repeat(64);
+  let delta=0;for(let i=0;i<64;i++)delta|=expected.charCodeAt(i)^keyHash.charCodeAt(i);
+  // Commit attempt counters even on failure; do not throw inside transaction.
+  if(delta!==0||!r?.active)return null;
+  sessionRecord(db,login,hash,now);
+  return {...rowUser(r),session,expires:now+SESSION_TTL};
+ });
+ ok(result,'Invalid account or access key, or too many attempts');
+ return result;
+}
+export async function authenticateWorkspace(db,session,now=Date.now()){
+ init(db);if(!validToken(session))return null;
+ const hash=await digest(session);
+ const row=db.rows('SELECT u.login,u.tenant,u.role FROM directory_session s JOIN directory_user u ON u.login=s.login WHERE s.token_hash=? AND s.expires>? AND u.active=1',hash,now)[0];
+ return rowUser(row);
+}
+export async function signOutWorkspace(db,session){
+ init(db);if(validToken(session))db.run('DELETE FROM directory_session WHERE token_hash=?',await digest(session));return {ok:true};
+}
+export async function createWorkspaceMember(db,actor,input,now=Date.now()){
+ init(db);ok(actor?.role==='owner','Permission denied');
+ ok(input&&Object.keys(input).every(k=>['login','role'].includes(k))&&validLogin(input.login)&&validRole(input.role)&&input.role!=='owner','Invalid member policy');
+ const key='nxk_'+token(),hash=await digest(key);
+ return db.transaction(()=>{
+  const owner=db.rows('SELECT role,tenant,active FROM directory_user WHERE login=?',actor.login)[0];
+  ok(owner?.active===1&&owner.role==='owner'&&owner.tenant===actor.tenant,'Permission denied');
+  ok(db.rows('SELECT COUNT(*) n FROM directory_user WHERE tenant=?',actor.tenant)[0].n<30,'Member limit reached');
+  ok(!db.rows('SELECT 1 FROM directory_user WHERE login=?',input.login).length,'Account name unavailable');
+  db.run('INSERT INTO directory_user VALUES(?,?,?,?,1,?)',input.login,actor.tenant,input.role,hash,now);
+  return {login:input.login,role:input.role,key};
+ });
+}
+export function listWorkspaceMembers(db,actor){
+ init(db);ok(actor?.role==='owner','Permission denied');
+ return db.rows('SELECT login,role,active,created FROM directory_user WHERE tenant=? ORDER BY created,login',actor.tenant);
+}
+export function deactivateWorkspaceMember(db,actor,input){
+ init(db);ok(actor?.role==='owner'&&validLogin(input?.login)&&input.login!==actor.login,'Permission denied');
+ return db.transaction(()=>{
+  const member=db.rows('SELECT tenant,role FROM directory_user WHERE login=?',input.login)[0];
+  ok(member?.tenant===actor.tenant&&member.role!=='owner','Unknown member');
+  db.run('UPDATE directory_user SET active=0 WHERE login=?',input.login);db.run('DELETE FROM directory_session WHERE login=?',input.login);
+  return {ok:true};
+ });
+}

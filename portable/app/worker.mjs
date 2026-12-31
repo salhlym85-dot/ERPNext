@@ -1,0 +1,107 @@
+import {DurableObject} from 'cloudflare:workers';
+import {durableStore} from '../src/do-store.mjs';
+import {registerWorkspace,signInWorkspace,authenticateWorkspace,signOutWorkspace,createWorkspaceMember,listWorkspaceMembers,deactivateWorkspaceMember} from './directory.mjs';
+import {initializeWorkspace,workspaceState,saveCompany,saveWarehouse,saveParty,saveItem,issueInvoice,issueReceipt,issueReturn,workspacePrint,workspaceExport} from './workspace.mjs';
+// Preserve already deployed preview classes without using their expiring
+// demo storage for actual workspace documents.
+export {DemoGate,DemoSession} from '../preview/worker.mjs';
+const MODE='workspace-development-v1',COOKIE='__Host-next-workspace';
+const HEADERS={'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer','X-Robots-Tag':'noindex, nofollow','X-Frame-Options':'DENY','Permissions-Policy':'camera=(), microphone=(), geolocation=()'};
+const CSP="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'";
+const js=(o,status=200,h={})=>Response.json(o,{status,headers:{...HEADERS,...h}});
+const err=(error,status=400)=>js({ok:false,error},status);
+const notFound=()=>err('Not found',404);
+const fail=e=>{const m=String(e?.message??'Operation failed');return err(/^(Invalid|Unsupported|Permission|Unknown|Backdated|Fractional|Zero|Mixed|Missing|Inventory|Insufficient|Return|Repeated|Original|Duplicate|Existing|Document|Payment|Tax|Discount|Complete|Workspace|Account|Member|Registration|Posting period|Stock)/.test(m)?m.slice(0,160):'Operation failed',m==='Permission denied'?403:409);};
+function cookie(session){return COOKIE+'='+(session??'')+'; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age='+(session?43200:0);}
+function sid(r){const x=r.headers.get('cookie')?.split(';').map(v=>v.trim()).find(v=>v.startsWith(COOKIE+'='))?.slice(COOKIE.length+1);return /^[a-f0-9]{64}$/.test(x??'')?x:null;}
+function originOK(r){return r.headers.get('origin')===new URL(r.url).origin;}
+async function body(r){
+ if(!r.headers.get('content-type')?.toLowerCase().startsWith('application/json'))throw Error('Invalid content type');
+ const reader=r.body?.getReader();if(!reader)throw Error('Invalid JSON');let n=0,parts=[];
+ try{for(;;){const x=await reader.read();if(x.done)break;n+=x.value.length;if(n>65536){await reader.cancel();throw Error('Invalid request size');}parts.push(x.value);}}finally{reader.releaseLock();}
+ const b=new Uint8Array(n);let i=0;for(const v of parts){b.set(v,i);i+=v.length;}
+ const o=JSON.parse(new TextDecoder().decode(b));if(!o||typeof o!=='object'||Array.isArray(o))throw Error('Invalid JSON');return o;
+}
+export class WorkspaceDirectory extends DurableObject{
+ async fetch(request){
+  const db=durableStore(this.ctx.storage),path=new URL(request.url).pathname;
+  try{
+   if(request.method!=='POST')return notFound();
+   const v=await body(request);
+   if(path==='/register')return js({ok:true,...await registerWorkspace(db,v)});
+   if(path==='/login')return js({ok:true,...await signInWorkspace(db,v)});
+   if(path==='/logout')return js(await signOutWorkspace(db,v.session));
+   const actor=await authenticateWorkspace(db,v.session);if(!actor)return err('Authentication required',401);
+   if(path==='/validate')return js({ok:true,actor});
+   if(path==='/members')return js({ok:true,members:listWorkspaceMembers(db,actor)});
+   if(path==='/member/create')return js({ok:true,...await createWorkspaceMember(db,actor,v.input)});
+   if(path==='/member/deactivate')return js(deactivateWorkspaceMember(db,actor,v.input));
+   return notFound();
+  }catch(e){return fail(e);}
+ }
+}
+export class OperationalWorkspace extends DurableObject{
+ async fetch(request){
+  const db=durableStore(this.ctx.storage),path=new URL(request.url).pathname;
+  try{
+   if(request.method!=='POST')return notFound();
+   // This class is never directly routed from the browser. Only the outer
+   // Worker supplies the verified directory actor to this private binding.
+   const {actor,input}=await body(request);
+   if(!actor||typeof actor.tenant!=='string')return err('Permission denied',403);
+   initializeWorkspace(db);
+   if(path==='/state')return js(workspaceState(db,actor));
+   if(path==='/company')return js({ok:true,company:saveCompany(db,actor,input)});
+   if(path==='/warehouse')return js({ok:true,result:saveWarehouse(db,actor,input)});
+   if(path==='/party')return js({ok:true,result:saveParty(db,actor,input)});
+   if(path==='/item')return js({ok:true,result:saveItem(db,actor,input)});
+   if(path==='/invoice')return js({ok:true,result:issueInvoice(db,actor,input)});
+   if(path==='/receipt')return js({ok:true,result:issueReceipt(db,actor,input)});
+   if(path==='/return')return js({ok:true,result:issueReturn(db,actor,input)});
+   if(path==='/print'){
+    const html=workspacePrint(db,actor,input.id);
+    return html?new Response(html,{headers:{...HEADERS,'Content-Type':'text/html; charset=utf-8','Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'"}}):notFound();
+   }
+   if(path==='/export'){
+    const data=workspaceExport(db,actor),payload=JSON.stringify(data),hash=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(payload)),sha256=Array.from(new Uint8Array(hash),v=>v.toString(16).padStart(2,'0')).join('');
+    return new Response(JSON.stringify({sha256,payload:data},null,2),{headers:{...HEADERS,'Content-Type':'application/json; charset=utf-8','Content-Disposition':'attachment; filename="NEXT-workspace-export.json"'}});
+   }
+   return notFound();
+  }catch(e){return fail(e);}
+ }
+}
+function internal(actor,url,body){return actor.fetch('https://internal'+url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});}
+async function asset(env,request,path,cache=false){const u=new URL(request.url);u.pathname=path;u.search='';const r=await env.ASSETS.fetch(new Request(u,{method:'GET'}));return new Response(r.body,{status:r.status,headers:{...Object.fromEntries(r.headers),...HEADERS,...(cache?{'Cache-Control':'public, max-age=300, must-revalidate'}:{}),'Content-Security-Policy':CSP}});}
+export default {async fetch(r,env){
+ if(env.NEXT_APP_MODE!==MODE)return err('Workspace is not enabled',503);
+ const path=new URL(r.url).pathname,method=r.method;
+ if(path==='/api/version'&&method==='GET')return asset(env,r,'/version.json');
+ if(method==='GET'&&(/^\/assets\/erpnext\/(?:css\/(?:next_login|next_login_transition|sumou_native_desk|next_internal_desk)\.css|js\/(?:next_login|next_login_transition)\.js|images\/next-theme\/[A-Za-z0-9_.-]+\.(?:svg|ttf))$/.test(path)||/^\/(?:workspace\.css|workspace\.js|login\.js|transition\.js|reference\.css|dunes\.svg|NotoSansArabic-(?:Regular|Bold)\.ttf|icon(?:[0-9]|10|11)\.svg)$/.test(path)))return asset(env,r,path,true);
+ const directory=env.DIRECTORY.getByName('workspace-accounts-v1'),session=sid(r);
+ try{
+  if(method==='POST'&&!originOK(r))return err('Invalid origin',403);
+  if((path==='/api/register'||path==='/api/login')&&method==='POST'){
+   const result=await internal(directory,path.endsWith('register')?'/register':'/login',await body(r)),o=await result.json();
+   if(!result.ok)return js(o,result.status);
+   // The raw key is returned once during registration; cookie is HttpOnly.
+   const {session:newSession,expires,...visible}=o;return js({...visible,expires},200,{'Set-Cookie':cookie(newSession)});
+  }
+  if(path==='/api/logout'&&method==='POST'){if(session)await internal(directory,'/logout',{session});return js({ok:true},200,{'Set-Cookie':cookie(null)});}
+  let actor=null;
+  if(session){const v=await internal(directory,'/validate',{session});if(v.ok)actor=(await v.json()).actor;}
+  if(['/','/login','/desk'].includes(path)&&method==='GET'){
+   if(path==='/'||path==='/desk'&&!actor||path==='/login'&&actor)return new Response(null,{status:302,headers:{...HEADERS,Location:actor?'/desk':'/login'}});
+   return asset(env,r,path==='/login'?'/login.html':'/desk.html');
+  }
+  if(!path.startsWith('/api/'))return notFound();
+  if(!actor)return err('Authentication required',401);
+  if(path==='/api/members'&&method==='GET')return internal(directory,'/members',{session});
+  if(['/api/member/create','/api/member/deactivate'].includes(path)&&method==='POST')return internal(directory,path.slice(4),{session,input:await body(r)});
+  const workspace=env.WORKSPACE.getByName(actor.tenant);
+  if(path==='/api/state'&&method==='GET')return internal(workspace,'/state',{actor});
+  if(path==='/api/export'&&method==='GET')return internal(workspace,'/export',{actor});
+  if(path.startsWith('/api/print/')&&method==='GET')return internal(workspace,'/print',{actor,input:{id:decodeURIComponent(path.slice('/api/print/'.length))}});
+  if(method==='POST'&&['/api/company','/api/warehouse','/api/party','/api/item','/api/invoice','/api/receipt','/api/return'].includes(path))return internal(workspace,path.slice(4),{actor,input:await body(r)});
+  return notFound();
+ }catch(e){return fail(e);}
+}};

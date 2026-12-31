@@ -17,8 +17,9 @@
     "dev": "cd banking && yarn dev",
     "build": "node portable/preview/root-build.mjs build",
     "test:js": "node --test \"erpnext/tests/js/**/*.test.mjs\"",
-    "build:preview": "node portable/preview/build.mjs",
-    "build:native": "node portable/preview/root-build.mjs native"
+    "build:preview": "node portable/app/build.mjs",
+    "build:native": "node portable/preview/root-build.mjs native",
+    "build:synthetic": "node portable/preview/build.mjs"
   },
   "devDependencies": {
     "wrangler": "4.177.0"

@@ -8,7 +8,7 @@ if(mode==='install'){
  if(isPreview)console.log('NEXT preview: native Frappe islands not installed in Worker build');
  else for(const dir of ['banking','islands'])run('corepack',['yarn','install','--frozen-lockfile'],resolve(root,dir));
 }else if(mode==='build'){
- if(isPreview)run(process.execPath,[resolve(root,'portable/preview/build.mjs')]);
+ if(isPreview)run(process.execPath,[resolve(root,'portable/app/build.mjs')]);
  else for(const dir of ['banking','islands'])run('corepack',['yarn','build'],resolve(root,dir));
 }else if(mode==='native'){
  for(const dir of ['banking','islands'])run('corepack',['yarn','build'],resolve(root,dir));

@@ -1,31 +1,80 @@
 {
   "$schema": "./node_modules/wrangler/config-schema.json",
   "name": "next-erb",
-  "main": "portable/preview/worker.mjs",
+  "main": "portable/app/worker.mjs",
   "compatibility_date": "2026-12-31",
   "workers_dev": true,
   "preview_urls": true,
   "assets": {
-    "directory": "./portable/preview/dist",
+    "directory": "./portable/app/dist",
     "binding": "ASSETS",
     "run_worker_first": true,
     "html_handling": "none"
   },
   "durable_objects": {
     "bindings": [
-      {"name":"DEMO","class_name":"DemoSession"},
-      {"name":"GATE","class_name":"DemoGate"}
+      {
+        "name": "DEMO",
+        "class_name": "DemoSession"
+      },
+      {
+        "name": "GATE",
+        "class_name": "DemoGate"
+      },
+      {
+        "name": "DIRECTORY",
+        "class_name": "WorkspaceDirectory"
+      },
+      {
+        "name": "WORKSPACE",
+        "class_name": "OperationalWorkspace"
+      }
     ]
   },
-  "migrations": [{"tag":"next-synthetic-preview-v1","new_sqlite_classes":["DemoSession","DemoGate"]}],
-  "vars": {"NEXT_TEST_MODE":"synthetic-branch-preview-v1"},
+  "migrations": [
+    {
+      "tag": "next-synthetic-preview-v1",
+      "new_sqlite_classes": [
+        "DemoSession",
+        "DemoGate"
+      ]
+    },
+    {
+      "tag": "next-workspace-v2",
+      "new_sqlite_classes": [
+        "WorkspaceDirectory",
+        "OperationalWorkspace"
+      ]
+    }
+  ],
+  "vars": {
+    "NEXT_TEST_MODE": "synthetic-branch-preview-v1",
+    "NEXT_APP_MODE": "workspace-development-v1"
+  },
   "previews": {
     "durable_objects": {
       "bindings": [
-        {"name":"DEMO","class_name":"DemoSession"},
-        {"name":"GATE","class_name":"DemoGate"}
+        {
+          "name": "DEMO",
+          "class_name": "DemoSession"
+        },
+        {
+          "name": "GATE",
+          "class_name": "DemoGate"
+        },
+        {
+          "name": "DIRECTORY",
+          "class_name": "WorkspaceDirectory"
+        },
+        {
+          "name": "WORKSPACE",
+          "class_name": "OperationalWorkspace"
+        }
       ]
     },
-    "vars": {"NEXT_TEST_MODE":"synthetic-branch-preview-v1"}
+    "vars": {
+      "NEXT_TEST_MODE": "synthetic-branch-preview-v1",
+      "NEXT_APP_MODE": "workspace-development-v1"
+    }
   }
 }
