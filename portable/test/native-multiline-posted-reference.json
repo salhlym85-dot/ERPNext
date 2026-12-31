@@ -1,0 +1,1016 @@
+{
+  "source": {
+    "erpnext": "16.63.0",
+    "frappe": "16.65.0",
+    "database": "MariaDB 11.8.9",
+    "synthetic": true
+  },
+  "cases": [
+    {
+      "label": "service-sales",
+      "kind": "Sales Invoice",
+      "input": {
+        "lines": [
+          [
+            "SERVICE",
+            2.5,
+            33.37,
+            null
+          ],
+          [
+            "SERVICE",
+            3.75,
+            17.89,
+            null
+          ]
+        ],
+        "discount": 11.23,
+        "included": false,
+        "stock": false
+      },
+      "id": "ACC-SINV-2026-00001",
+      "net": 139.29,
+      "tax": 20.89,
+      "total": 160.18,
+      "outstanding": 160.18,
+      "items": [
+        {
+          "item": "SERVICE",
+          "qty": 2.5,
+          "rate": 33.37,
+          "amount": 83.43,
+          "net_amount": 77.21,
+          "net_rate": 30.88
+        },
+        {
+          "item": "SERVICE",
+          "qty": 3.75,
+          "rate": 17.89,
+          "amount": 67.09,
+          "net_amount": 62.08,
+          "net_rate": 16.55
+        }
+      ],
+      "gl": [
+        {
+          "account": "Sales - NSR",
+          "debit": 0.0,
+          "credit": 139.29,
+          "cost_center": "Main - NSR",
+          "party_type": null,
+          "party": null,
+          "lineIndex": null
+        },
+        {
+          "account": "NEXT Output VAT - NSR",
+          "debit": 0.0,
+          "credit": 20.89,
+          "cost_center": "Main - NSR",
+          "party_type": null,
+          "party": null,
+          "lineIndex": null
+        },
+        {
+          "account": "Debtors - NSR",
+          "debit": 160.18,
+          "credit": 0.0,
+          "cost_center": null,
+          "party_type": "Customer",
+          "party": "NEXT Reference Customer",
+          "lineIndex": null
+        }
+      ],
+      "ple": [
+        {
+          "account": "Debtors - NSR",
+          "amount": 160.18,
+          "against_voucher_no": "ACC-SINV-2026-00001",
+          "party_type": "Customer"
+        }
+      ],
+      "stock": []
+    },
+    {
+      "label": "service-purchase",
+      "kind": "Purchase Invoice",
+      "input": {
+        "lines": [
+          [
+            "SERVICE",
+            1,
+            115,
+            null
+          ],
+          [
+            "SERVICE",
+            2.5,
+            46,
+            null
+          ]
+        ],
+        "discount": 0,
+        "included": true,
+        "stock": false
+      },
+      "id": "ACC-PINV-2026-00001",
+      "net": 200.0,
+      "tax": 30.0,
+      "total": 230.0,
+      "outstanding": 230.0,
+      "items": [
+        {
+          "item": "SERVICE",
+          "qty": 1.0,
+          "rate": 115.0,
+          "amount": 115.0,
+          "net_amount": 100.0,
+          "net_rate": 100.0
+        },
+        {
+          "item": "SERVICE",
+          "qty": 2.5,
+          "rate": 46.0,
+          "amount": 115.0,
+          "net_amount": 100.0,
+          "net_rate": 40.0
+        }
+      ],
+      "gl": [
+        {
+          "account": "NEXT Input VAT - NSR",
+          "debit": 30.0,
+          "credit": 0.0,
+          "cost_center": "Main - NSR",
+          "party_type": null,
+          "party": null,
+          "lineIndex": null
+        },
+        {
+          "account": "Cost of Goods Sold - NSR",
+          "debit": 200.0,
+          "credit": 0.0,
+          "cost_center": "Main - NSR",
+          "party_type": null,
+          "party": null,
+          "lineIndex": null
+        },
+        {
+          "account": "Creditors - NSR",
+          "debit": 0.0,
+          "credit": 230.0,
+          "cost_center": null,
+          "party_type": "Supplier",
+          "party": "NEXT Reference Supplier",
+          "lineIndex": null
+        }
+      ],
+      "ple": [
+        {
+          "account": "Creditors - NSR",
+          "amount": 230.0,
+          "against_voucher_no": "ACC-PINV-2026-00001",
+          "party_type": "Supplier"
+        }
+      ],
+      "stock": []
+    },
+    {
+      "label": "mixed-buy",
+      "kind": "Purchase Invoice",
+      "input": {
+        "lines": [
+          [
+            "STOCK-A",
+            7,
+            50,
+            "Stores"
+          ],
+          [
+            "STOCK-A",
+            5,
+            60,
+            "Stores"
+          ],
+          [
+            "STOCK-B",
+            6,
+            25,
+            "Stores"
+          ],
+          [
+            "SERVICE-NOS",
+            2,
+            100,
+            null
+          ],
+          [
+            "STOCK-A",
+            3,
+            55,
+            "Finished Goods"
+          ]
+        ],
+        "discount": 0,
+        "included": false,
+        "stock": true
+      },
+      "id": "ACC-PINV-2026-00002",
+      "net": 1165.0,
+      "tax": 174.75,
+      "total": 1339.75,
+      "outstanding": 1339.75,
+      "items": [
+        {
+          "item": "STOCK-A",
+          "qty": 7.0,
+          "rate": 50.0,
+          "amount": 350.0,
+          "net_amount": 350.0,
+          "net_rate": 50.0
+        },
+        {
+          "item": "STOCK-A",
+          "qty": 5.0,
+          "rate": 60.0,
+          "amount": 300.0,
+          "net_amount": 300.0,
+          "net_rate": 60.0
+        },
+        {
+          "item": "STOCK-B",
+          "qty": 6.0,
+          "rate": 25.0,
+          "amount": 150.0,
+          "net_amount": 150.0,
+          "net_rate": 25.0
+        },
+        {
+          "item": "SERVICE-NOS",
+          "qty": 2.0,
+          "rate": 100.0,
+          "amount": 200.0,
+          "net_amount": 200.0,
+          "net_rate": 100.0
+        },
+        {
+          "item": "STOCK-A",
+          "qty": 3.0,
+          "rate": 55.0,
+          "amount": 165.0,
+          "net_amount": 165.0,
+          "net_rate": 55.0
+        }
+      ],
+      "gl": [
+        {
+          "account": "NEXT Input VAT - NSR",
+          "debit": 174.75,
+          "credit": 0.0,
+          "cost_center": "Main - NSR",
+          "party_type": null,
+          "party": null,
+          "lineIndex": null
+        },
+        {
+          "account": "Cost of Goods Sold - NSR",
+          "debit": 200.0,
+          "credit": 0.0,
+          "cost_center": "Main - NSR",
+          "party_type": null,
+          "party": null,
+          "lineIndex": null
+        },
+        {
+          "account": "Stock In Hand - NSR",
+          "debit": 965.0,
+          "credit": 0.0,
+          "cost_center": "Main - NSR",
+          "party_type": null,
+          "party": null,
+          "lineIndex": null
+        },
+        {
+          "account": "Creditors - NSR",
+          "debit": 0.0,
+          "credit": 1339.75,
+          "cost_center": null,
+          "party_type": "Supplier",
+          "party": "NEXT Reference Supplier",
+          "lineIndex": null
+        }
+      ],
+      "ple": [
+        {
+          "account": "Creditors - NSR",
+          "amount": 1339.75,
+          "against_voucher_no": "ACC-PINV-2026-00002",
+          "party_type": "Supplier"
+        }
+      ],
+      "stock": [
+        {
+          "item_code": "STOCK-A",
+          "warehouse": "Stores - NSR",
+          "actual_qty": 7.0,
+          "qty_after_transaction": 7.0,
+          "valuation_rate": 50.0,
+          "stock_value": 350.0,
+          "stock_value_difference": 350.0,
+          "stock_queue": [
+            [
+              7.0,
+              50.0
+            ]
+          ],
+          "lineIndex": 0
+        },
+        {
+          "item_code": "STOCK-A",
+          "warehouse": "Stores - NSR",
+          "actual_qty": 5.0,
+          "qty_after_transaction": 12.0,
+          "valuation_rate": 54.166666667,
+          "stock_value": 650.0,
+          "stock_value_difference": 300.0,
+          "stock_queue": [
+            [
+              7.0,
+              50.0
+            ],
+            [
+              5.0,
+              60.0
+            ]
+          ],
+          "lineIndex": 1
+        },
+        {
+          "item_code": "STOCK-B",
+          "warehouse": "Stores - NSR",
+          "actual_qty": 6.0,
+          "qty_after_transaction": 6.0,
+          "valuation_rate": 25.0,
+          "stock_value": 150.0,
+          "stock_value_difference": 150.0,
+          "stock_queue": [
+            [
+              6.0,
+              25.0
+            ]
+          ],
+          "lineIndex": 2
+        },
+        {
+          "item_code": "STOCK-A",
+          "warehouse": "Finished Goods - NSR",
+          "actual_qty": 3.0,
+          "qty_after_transaction": 3.0,
+          "valuation_rate": 55.0,
+          "stock_value": 165.0,
+          "stock_value_difference": 165.0,
+          "stock_queue": [
+            [
+              3.0,
+              55.0
+            ]
+          ],
+          "lineIndex": 4
+        }
+      ]
+    },
+    {
+      "label": "mixed-sale",
+      "kind": "Sales Invoice",
+      "input": {
+        "lines": [
+          [
+            "STOCK-A",
+            4,
+            100,
+            "Stores"
+          ],
+          [
+            "STOCK-A",
+            4,
+            110,
+            "Stores"
+          ],
+          [
+            "STOCK-B",
+            2,
+            50,
+            "Stores"
+          ],
+          [
+            "SERVICE",
+            2.5,
+            33.37,
+            null
+          ],
+          [
+            "STOCK-A",
+            1,
+            100,
+            "Finished Goods"
+          ]
+        ],
+        "discount": 10,
+        "included": false,
+        "stock": true
+      },
+      "id": "ACC-SINV-2026-00002",
+      "net": 1113.43,
+      "tax": 167.01,
+      "total": 1280.44,
+      "outstanding": 1280.44,
+      "items": [
+        {
+          "item": "STOCK-A",
+          "qty": 4.0,
+          "rate": 100.0,
+          "amount": 400.0,
+          "net_amount": 396.44,
+          "net_rate": 99.11
+        },
+        {
+          "item": "STOCK-A",
+          "qty": 4.0,
+          "rate": 110.0,
+          "amount": 440.0,
+          "net_amount": 436.08,
+          "net_rate": 109.02
+        },
+        {
+          "item": "STOCK-B",
+          "qty": 2.0,
+          "rate": 50.0,
+          "amount": 100.0,
+          "net_amount": 99.11,
+          "net_rate": 49.56
+        },
+        {
+          "item": "SERVICE",
+          "qty": 2.5,
+          "rate": 33.37,
+          "amount": 83.43,
+          "net_amount": 82.69,
+          "net_rate": 33.08
+        },
+        {
+          "item": "STOCK-A",
+          "qty": 1.0,
+          "rate": 100.0,
+          "amount": 100.0,
+          "net_amount": 99.11,
+          "net_rate": 99.11
+        }
+      ],
+      "gl": [
+        {
+          "account": "Cost of Goods Sold - NSR",
+          "debit": 515.0,
+          "credit": 0.0,
+          "cost_center": "Main - NSR",
+          "party_type": null,
+          "party": null,
+          "lineIndex": null
+        },
+        {
+          "account": "Stock In Hand - NSR",
+          "debit": 0.0,
+          "credit": 515.0,
+          "cost_center": "Main - NSR",
+          "party_type": null,
+          "party": null,
+          "lineIndex": null
+        },
+        {
+          "account": "Sales - NSR",
+          "debit": 0.0,
+          "credit": 1113.43,
+          "cost_center": "Main - NSR",
+          "party_type": null,
+          "party": null,
+          "lineIndex": null
+        },
+        {
+          "account": "NEXT Output VAT - NSR",
+          "debit": 0.0,
+          "credit": 167.01,
+          "cost_center": "Main - NSR",
+          "party_type": null,
+          "party": null,
+          "lineIndex": null
+        },
+        {
+          "account": "Debtors - NSR",
+          "debit": 1280.44,
+          "credit": 0.0,
+          "cost_center": null,
+          "party_type": "Customer",
+          "party": "NEXT Reference Customer",
+          "lineIndex": null
+        }
+      ],
+      "ple": [
+        {
+          "account": "Debtors - NSR",
+          "amount": 1280.44,
+          "against_voucher_no": "ACC-SINV-2026-00002",
+          "party_type": "Customer"
+        }
+      ],
+      "stock": [
+        {
+          "item_code": "STOCK-A",
+          "warehouse": "Stores - NSR",
+          "actual_qty": -4.0,
+          "qty_after_transaction": 8.0,
+          "valuation_rate": 56.25,
+          "stock_value": 450.0,
+          "stock_value_difference": -200.0,
+          "stock_queue": [
+            [
+              3.0,
+              50.0
+            ],
+            [
+              5.0,
+              60.0
+            ]
+          ],
+          "lineIndex": 0
+        },
+        {
+          "item_code": "STOCK-A",
+          "warehouse": "Stores - NSR",
+          "actual_qty": -4.0,
+          "qty_after_transaction": 4.0,
+          "valuation_rate": 60.0,
+          "stock_value": 240.0,
+          "stock_value_difference": -210.0,
+          "stock_queue": [
+            [
+              4.0,
+              60.0
+            ]
+          ],
+          "lineIndex": 1
+        },
+        {
+          "item_code": "STOCK-B",
+          "warehouse": "Stores - NSR",
+          "actual_qty": -2.0,
+          "qty_after_transaction": 4.0,
+          "valuation_rate": 25.0,
+          "stock_value": 100.0,
+          "stock_value_difference": -50.0,
+          "stock_queue": [
+            [
+              4.0,
+              25.0
+            ]
+          ],
+          "lineIndex": 2
+        },
+        {
+          "item_code": "STOCK-A",
+          "warehouse": "Finished Goods - NSR",
+          "actual_qty": -1.0,
+          "qty_after_transaction": 2.0,
+          "valuation_rate": 55.0,
+          "stock_value": 110.0,
+          "stock_value_difference": -55.0,
+          "stock_queue": [
+            [
+              2.0,
+              55.0
+            ]
+          ],
+          "lineIndex": 4
+        }
+      ]
+    },
+    {
+      "label": "close-stock",
+      "kind": "Sales Invoice",
+      "input": {
+        "lines": [
+          [
+            "STOCK-A",
+            4,
+            110,
+            "Stores"
+          ],
+          [
+            "STOCK-B",
+            4,
+            50,
+            "Stores"
+          ],
+          [
+            "STOCK-A",
+            2,
+            100,
+            "Finished Goods"
+          ]
+        ],
+        "discount": 0,
+        "included": false,
+        "stock": true
+      },
+      "id": "ACC-SINV-2026-00003",
+      "net": 840.0,
+      "tax": 126.0,
+      "total": 966.0,
+      "outstanding": 966.0,
+      "items": [
+        {
+          "item": "STOCK-A",
+          "qty": 4.0,
+          "rate": 110.0,
+          "amount": 440.0,
+          "net_amount": 440.0,
+          "net_rate": 110.0
+        },
+        {
+          "item": "STOCK-B",
+          "qty": 4.0,
+          "rate": 50.0,
+          "amount": 200.0,
+          "net_amount": 200.0,
+          "net_rate": 50.0
+        },
+        {
+          "item": "STOCK-A",
+          "qty": 2.0,
+          "rate": 100.0,
+          "amount": 200.0,
+          "net_amount": 200.0,
+          "net_rate": 100.0
+        }
+      ],
+      "gl": [
+        {
+          "account": "Cost of Goods Sold - NSR",
+          "debit": 450.0,
+          "credit": 0.0,
+          "cost_center": "Main - NSR",
+          "party_type": null,
+          "party": null,
+          "lineIndex": null
+        },
+        {
+          "account": "Stock In Hand - NSR",
+          "debit": 0.0,
+          "credit": 450.0,
+          "cost_center": "Main - NSR",
+          "party_type": null,
+          "party": null,
+          "lineIndex": null
+        },
+        {
+          "account": "Sales - NSR",
+          "debit": 0.0,
+          "credit": 840.0,
+          "cost_center": "Main - NSR",
+          "party_type": null,
+          "party": null,
+          "lineIndex": null
+        },
+        {
+          "account": "NEXT Output VAT - NSR",
+          "debit": 0.0,
+          "credit": 126.0,
+          "cost_center": "Main - NSR",
+          "party_type": null,
+          "party": null,
+          "lineIndex": null
+        },
+        {
+          "account": "Debtors - NSR",
+          "debit": 966.0,
+          "credit": 0.0,
+          "cost_center": null,
+          "party_type": "Customer",
+          "party": "NEXT Reference Customer",
+          "lineIndex": null
+        }
+      ],
+      "ple": [
+        {
+          "account": "Debtors - NSR",
+          "amount": 966.0,
+          "against_voucher_no": "ACC-SINV-2026-00003",
+          "party_type": "Customer"
+        }
+      ],
+      "stock": [
+        {
+          "item_code": "STOCK-A",
+          "warehouse": "Stores - NSR",
+          "actual_qty": -4.0,
+          "qty_after_transaction": 0.0,
+          "valuation_rate": 60.0,
+          "stock_value": 0.0,
+          "stock_value_difference": -240.0,
+          "stock_queue": [
+            [
+              0,
+              60.0
+            ]
+          ],
+          "lineIndex": 0
+        },
+        {
+          "item_code": "STOCK-B",
+          "warehouse": "Stores - NSR",
+          "actual_qty": -4.0,
+          "qty_after_transaction": 0.0,
+          "valuation_rate": 25.0,
+          "stock_value": 0.0,
+          "stock_value_difference": -100.0,
+          "stock_queue": [
+            [
+              0,
+              25.0
+            ]
+          ],
+          "lineIndex": 1
+        },
+        {
+          "item_code": "STOCK-A",
+          "warehouse": "Finished Goods - NSR",
+          "actual_qty": -2.0,
+          "qty_after_transaction": 0.0,
+          "valuation_rate": 55.0,
+          "stock_value": 0.0,
+          "stock_value_difference": -110.0,
+          "stock_queue": [
+            [
+              0,
+              55.0
+            ]
+          ],
+          "lineIndex": 2
+        }
+      ]
+    },
+    {
+      "label": "reopen-stock",
+      "kind": "Purchase Invoice",
+      "input": {
+        "lines": [
+          [
+            "STOCK-A",
+            2,
+            65,
+            "Stores"
+          ],
+          [
+            "STOCK-A",
+            1,
+            70,
+            "Stores"
+          ],
+          [
+            "STOCK-B",
+            2,
+            30,
+            "Stores"
+          ]
+        ],
+        "discount": 0,
+        "included": false,
+        "stock": true
+      },
+      "id": "ACC-PINV-2026-00003",
+      "net": 260.0,
+      "tax": 39.0,
+      "total": 299.0,
+      "outstanding": 299.0,
+      "items": [
+        {
+          "item": "STOCK-A",
+          "qty": 2.0,
+          "rate": 65.0,
+          "amount": 130.0,
+          "net_amount": 130.0,
+          "net_rate": 65.0
+        },
+        {
+          "item": "STOCK-A",
+          "qty": 1.0,
+          "rate": 70.0,
+          "amount": 70.0,
+          "net_amount": 70.0,
+          "net_rate": 70.0
+        },
+        {
+          "item": "STOCK-B",
+          "qty": 2.0,
+          "rate": 30.0,
+          "amount": 60.0,
+          "net_amount": 60.0,
+          "net_rate": 30.0
+        }
+      ],
+      "gl": [
+        {
+          "account": "NEXT Input VAT - NSR",
+          "debit": 39.0,
+          "credit": 0.0,
+          "cost_center": "Main - NSR",
+          "party_type": null,
+          "party": null,
+          "lineIndex": null
+        },
+        {
+          "account": "Stock In Hand - NSR",
+          "debit": 260.0,
+          "credit": 0.0,
+          "cost_center": "Main - NSR",
+          "party_type": null,
+          "party": null,
+          "lineIndex": null
+        },
+        {
+          "account": "Creditors - NSR",
+          "debit": 0.0,
+          "credit": 299.0,
+          "cost_center": null,
+          "party_type": "Supplier",
+          "party": "NEXT Reference Supplier",
+          "lineIndex": null
+        }
+      ],
+      "ple": [
+        {
+          "account": "Creditors - NSR",
+          "amount": 299.0,
+          "against_voucher_no": "ACC-PINV-2026-00003",
+          "party_type": "Supplier"
+        }
+      ],
+      "stock": [
+        {
+          "item_code": "STOCK-A",
+          "warehouse": "Stores - NSR",
+          "actual_qty": 2.0,
+          "qty_after_transaction": 2.0,
+          "valuation_rate": 65.0,
+          "stock_value": 130.0,
+          "stock_value_difference": 130.0,
+          "stock_queue": [
+            [
+              2.0,
+              65.0
+            ]
+          ],
+          "lineIndex": 0
+        },
+        {
+          "item_code": "STOCK-A",
+          "warehouse": "Stores - NSR",
+          "actual_qty": 1.0,
+          "qty_after_transaction": 3.0,
+          "valuation_rate": 66.666666667,
+          "stock_value": 200.0,
+          "stock_value_difference": 70.0,
+          "stock_queue": [
+            [
+              2.0,
+              65.0
+            ],
+            [
+              1.0,
+              70.0
+            ]
+          ],
+          "lineIndex": 1
+        },
+        {
+          "item_code": "STOCK-B",
+          "warehouse": "Stores - NSR",
+          "actual_qty": 2.0,
+          "qty_after_transaction": 2.0,
+          "valuation_rate": 30.0,
+          "stock_value": 60.0,
+          "stock_value_difference": 60.0,
+          "stock_queue": [
+            [
+              2.0,
+              30.0
+            ]
+          ],
+          "lineIndex": 2
+        }
+      ]
+    },
+    {
+      "label": "close-mixed-stock",
+      "kind": "Sales Invoice",
+      "input": {
+        "lines": [
+          [
+            "STOCK-A",
+            3,
+            120,
+            "Stores"
+          ]
+        ],
+        "discount": 0,
+        "included": false,
+        "stock": true
+      },
+      "id": "ACC-SINV-2026-00004",
+      "net": 360.0,
+      "tax": 54.0,
+      "total": 414.0,
+      "outstanding": 414.0,
+      "items": [
+        {
+          "item": "STOCK-A",
+          "qty": 3.0,
+          "rate": 120.0,
+          "amount": 360.0,
+          "net_amount": 360.0,
+          "net_rate": 120.0
+        }
+      ],
+      "gl": [
+        {
+          "account": "Cost of Goods Sold - NSR",
+          "debit": 200.0,
+          "credit": 0.0,
+          "cost_center": "Main - NSR",
+          "party_type": null,
+          "party": null,
+          "lineIndex": null
+        },
+        {
+          "account": "Stock In Hand - NSR",
+          "debit": 0.0,
+          "credit": 200.0,
+          "cost_center": "Main - NSR",
+          "party_type": null,
+          "party": null,
+          "lineIndex": null
+        },
+        {
+          "account": "Sales - NSR",
+          "debit": 0.0,
+          "credit": 360.0,
+          "cost_center": "Main - NSR",
+          "party_type": null,
+          "party": null,
+          "lineIndex": null
+        },
+        {
+          "account": "NEXT Output VAT - NSR",
+          "debit": 0.0,
+          "credit": 54.0,
+          "cost_center": "Main - NSR",
+          "party_type": null,
+          "party": null,
+          "lineIndex": null
+        },
+        {
+          "account": "Debtors - NSR",
+          "debit": 414.0,
+          "credit": 0.0,
+          "cost_center": null,
+          "party_type": "Customer",
+          "party": "NEXT Reference Customer",
+          "lineIndex": null
+        }
+      ],
+      "ple": [
+        {
+          "account": "Debtors - NSR",
+          "amount": 414.0,
+          "against_voucher_no": "ACC-SINV-2026-00004",
+          "party_type": "Customer"
+        }
+      ],
+      "stock": [
+        {
+          "item_code": "STOCK-A",
+          "warehouse": "Stores - NSR",
+          "actual_qty": -3.0,
+          "qty_after_transaction": 0.0,
+          "valuation_rate": 66.666666667,
+          "stock_value": 0.0,
+          "stock_value_difference": -200.0,
+          "stock_queue": [
+            [
+              0,
+              66.666666667
+            ]
+          ],
+          "lineIndex": 0
+        }
+      ]
+    }
+  ]
+}

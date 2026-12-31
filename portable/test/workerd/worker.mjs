@@ -1,3 +1,5 @@
+import nativeMulti from "../native-multiline-posted-reference.json";
+import {nativeMultilineProof,multilineAuth,nativeMultilineCommand} from "../native-multiline-proof.mjs";
 import nativeFifo from "../native-fifo-reference.json";
 import nativeReturns from "../native-return-reference.json";
 import nativeCalculations from "../native-calculation-draft-reference.json";
@@ -61,6 +63,13 @@ export class ReferenceProof extends DurableObject {
   constructor(ctx,env){super(ctx,env);this.db=durableStore(ctx.storage);this.db.transaction(()=>{initialize(this.db);initializeCatalog(this.db);});initializePosting(this.db);}
   async fetch(request){
     const path=new URL(request.url).pathname;
+    if(path==="/native-multiline-proof")return Response.json(nativeMultilineProof(this.db,nativeMulti));
+    if(path==="/native-multiline-replay"){
+      const a=postReferenceInvoice(this.db,multilineAuth,nativeMultilineCommand(nativeMulti.cases[3]));
+      check(a.replayed,"Concurrent request duplicated stock");
+      const count=t=>this.db.rows("SELECT COUNT(*) n FROM "+t+" WHERE tenant=?",multilineAuth.tenant)[0].n;
+      return Response.json({state:"PASS",replayed:true,documents:count("p_doc"),stock:count("p_stock"),gl:count("p_gl")});
+    }
     if(path==="/multiline-service-proof"){
       const auth={...postingAuth,tenant:"synthetic-multiline-service-worker",items:{HOURS:{wholeUnit:false,stock:false},WHOLE:{wholeUnit:true,stock:false},STOCK:{wholeUnit:true,stock:true,warehouse:"Stores"}}};
       let checked=0;
@@ -91,7 +100,7 @@ export class ReferenceProof extends DurableObject {
     if(path==="/migration-proof"){
       const auth={...postingAuth,tenant:"synthetic-fifo-v1",items:{STOCK:{wholeUnit:true,stock:true,warehouse:"Stores",valuationMethod:"FIFO"}}};
       const version=this.db.rows("SELECT version FROM p_schema_version WHERE slot=1")[0]?.version;
-      check(version===1,"missing posting schema migration");
+      check(version===2,"missing posting schema migration");
       const snapshots=this.db.rows("SELECT COUNT(*) AS n FROM p_fifo WHERE tenant=?",auth.tenant)[0].n;
       const before=this.db.rows("SELECT COUNT(*) AS n FROM p_doc WHERE tenant=?",auth.tenant)[0].n;
       check(snapshots===4&&before===4,"historic FIFO data missing");
@@ -227,6 +236,7 @@ export default {async fetch(request,env){
   const url=new URL(request.url);
   // Deliberately local-only test harness. Never publish this test worker.
   if(url.hostname!=="127.0.0.1" || env.LOCAL_PROOF!=="local-synthetic-only")return new Response("Not found",{status:404});
+  if(url.pathname==="/native-multiline-proof"||url.pathname==="/native-multiline-replay")return env.REFERENCE.getByName("native-multiline-stock-v2").fetch(request);
   if(url.pathname==="/multiline-service-proof")return env.REFERENCE.getByName("fixed-synthetic-multiline-service").fetch(request);
   if(url.pathname==="/fifo-proof"||url.pathname==="/migration-proof")return env.REFERENCE.getByName("fixed-synthetic-fifo-v1").fetch(request);
   if(url.pathname==="/returns-proof")return env.REFERENCE.getByName("fixed-synthetic-returns-v1").fetch(request);

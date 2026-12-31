@@ -30,8 +30,8 @@ const schemas=[
 // The early pilot used CREATE TRIGGER IF NOT EXISTS, which cannot upgrade an
 // already installed seal. Version this additive migration and replace the old
 // trigger transactionally. No existing financial row is rewritten or invented.
-const postingVersion=1;
-const sealSQL=schemas.find(s=>s.startsWith('CREATE TRIGGER IF NOT EXISTS p_doc_seal '));
+const postingVersion=2;
+const sealV1=schemas.find(s=>s.startsWith('CREATE TRIGGER IF NOT EXISTS p_doc_seal '));
 function validateLegacyPosting(db){
  const bad=db.rows(`SELECT d.tenant,d.id FROM p_doc d WHERE d.sealed<>1 OR json_valid(d.result)=0
   OR (SELECT COUNT(*) FROM p_gl g WHERE g.tenant=d.tenant AND g.id=d.id)<>json_array_length(d.result,'$.gl')
@@ -56,21 +56,61 @@ function validateLegacyPosting(db){
   OK(db.rows(`SELECT 1 FROM ${table} c LEFT JOIN p_doc d ON d.tenant=c.tenant AND d.id=c.${link} WHERE d.id IS NULL LIMIT 1`).length===0,'Orphan posting reference');
  }
 }
+// v2 stock is keyed by the immutable original invoice row rather than item/
+// warehouse alone. Repeated items at the same warehouse retain each native
+// SLE and each queue. Historical one-row snapshots map to row index zero.
+const stockColumns='tenant,id,item,warehouse,seq,date,quantity,balance_qty,value_diff,balance_value,rate';
+const fifoColumns='tenant,id,item,warehouse,queue,balance_qty,balance_value';
+const stockV2="CREATE TABLE p_stock_v2(tenant TEXT NOT NULL,id TEXT NOT NULL,item TEXT NOT NULL,warehouse TEXT NOT NULL,seq INTEGER NOT NULL,date TEXT NOT NULL,quantity INTEGER NOT NULL CHECK(quantity<>0),balance_qty INTEGER NOT NULL CHECK(balance_qty>=0),value_diff INTEGER NOT NULL,balance_value INTEGER NOT NULL CHECK(balance_value>=0),rate INTEGER NOT NULL CHECK(rate>0),line_idx INTEGER NOT NULL CHECK(line_idx BETWEEN 0 AND 499),PRIMARY KEY(tenant,id,line_idx),UNIQUE(tenant,item,warehouse,seq),FOREIGN KEY(tenant,id) REFERENCES p_doc(tenant,id)) STRICT";
+const fifoV2="CREATE TABLE p_fifo_v2(tenant TEXT NOT NULL,id TEXT NOT NULL,item TEXT NOT NULL,warehouse TEXT NOT NULL,queue TEXT NOT NULL,balance_qty INTEGER NOT NULL CHECK(balance_qty>=0),balance_value INTEGER NOT NULL CHECK(balance_value>=0),line_idx INTEGER NOT NULL CHECK(line_idx BETWEEN 0 AND 499),PRIMARY KEY(tenant,id,line_idx),FOREIGN KEY(tenant,id,line_idx) REFERENCES p_stock_v2(tenant,id,line_idx)) STRICT";
+const stocksSQL="CASE WHEN json_type(OLD.result,'$.stocks')='array' THEN json_extract(OLD.result,'$.stocks') WHEN json_type(OLD.result,'$.stock')='object' THEN json_array(json_extract(OLD.result,'$.stock')) ELSE json_array() END";
+const sealV2=`CREATE TRIGGER p_doc_seal BEFORE UPDATE ON p_doc WHEN
+ OLD.sealed<>0 OR NEW.sealed<>1 OR NEW.tenant<>OLD.tenant OR NEW.id<>OLD.id OR NEW.kind<>OLD.kind OR NEW.date<>OLD.date OR NEW.payload<>OLD.payload OR NEW.result<>OLD.result
+ OR json_valid(OLD.result)=0 OR COALESCE(json_array_length(OLD.result,'$.gl'),0)<2
+ OR (SELECT COUNT(*) FROM p_gl g WHERE g.tenant=OLD.tenant AND g.id=OLD.id)<>json_array_length(OLD.result,'$.gl')
+ OR (SELECT COALESCE(SUM(debit-credit),0) FROM p_gl WHERE tenant=OLD.tenant AND id=OLD.id)<>0
+ OR EXISTS(SELECT 1 FROM p_gl g WHERE g.tenant=OLD.tenant AND g.id=OLD.id AND NOT EXISTS(SELECT 1 FROM json_each(OLD.result,'$.gl') j WHERE CAST(j.key AS INTEGER)=g.idx AND json_extract(j.value,'$.account') IS g.account AND json_extract(j.value,'$.debit') IS g.debit AND json_extract(j.value,'$.credit') IS g.credit))
+ OR (SELECT COUNT(*) FROM p_ple WHERE tenant=OLD.tenant AND id=OLD.id)<>1
+ OR NOT EXISTS(SELECT 1 FROM p_ple p WHERE p.tenant=OLD.tenant AND p.id=OLD.id AND p.invoice IS json_extract(OLD.result,'$.ple.invoice') AND p.account IS json_extract(OLD.result,'$.ple.account') AND p.amount IS json_extract(OLD.result,'$.ple.amountMinor'))
+ OR (SELECT COUNT(*) FROM p_return WHERE tenant=OLD.tenant AND id=OLD.id)<>CASE WHEN OLD.kind IN ('Sales Return','Purchase Return') THEN 1 ELSE 0 END
+ OR EXISTS(SELECT 1 FROM p_return r WHERE r.tenant=OLD.tenant AND r.id=OLD.id AND NOT(r.original IS json_extract(OLD.result,'$.returnLink.original') AND r.qty IS json_extract(OLD.result,'$.returnLink.quantity') AND r.total IS json_extract(OLD.result,'$.returnLink.absoluteTotalMinor')))
+ OR (json_type(OLD.result,'$.stocks')='array' AND json_type(OLD.result,'$.stock')='object')
+ OR (SELECT COUNT(*) FROM p_stock WHERE tenant=OLD.tenant AND id=OLD.id)<>json_array_length(${stocksSQL})
+ OR EXISTS(SELECT 1 FROM p_stock s WHERE s.tenant=OLD.tenant AND s.id=OLD.id AND NOT EXISTS(SELECT 1 FROM json_each(${stocksSQL}) j WHERE
+   s.line_idx IS COALESCE(json_extract(j.value,'$.lineIndex'),0) AND s.item IS json_extract(j.value,'$.item') AND s.warehouse IS json_extract(j.value,'$.warehouse') AND s.seq IS json_extract(j.value,'$.seq') AND s.date IS OLD.date AND s.quantity IS json_extract(j.value,'$.quantity') AND s.balance_qty IS json_extract(j.value,'$.balanceQty') AND s.balance_value IS json_extract(j.value,'$.balanceValueMinor') AND s.value_diff IS json_extract(j.value,'$.valueDiffMinor') AND s.rate IS json_extract(j.value,'$.rateMinor')))
+ OR (SELECT COUNT(*) FROM p_fifo WHERE tenant=OLD.tenant AND id=OLD.id)<>(SELECT COUNT(*) FROM json_each(${stocksSQL}) j WHERE json_type(j.value,'$.fifo')='object')
+ OR EXISTS(SELECT 1 FROM p_fifo f WHERE f.tenant=OLD.tenant AND f.id=OLD.id AND NOT EXISTS(SELECT 1 FROM json_each(${stocksSQL}) j WHERE
+   f.line_idx IS COALESCE(json_extract(j.value,'$.lineIndex'),0) AND f.item IS json_extract(j.value,'$.item') AND f.warehouse IS json_extract(j.value,'$.warehouse') AND f.balance_qty IS json_extract(j.value,'$.balanceQty') AND f.balance_value IS json_extract(j.value,'$.balanceValueMinor') AND json(f.queue) IS json(json_extract(j.value,'$.fifo.layers'))))
+ BEGIN SELECT RAISE(ABORT,'Invalid journal seal'); END`;
+function migrateStockRows(db){
+ db.run('DROP TRIGGER p_doc_seal');
+ db.run(stockV2);db.run(fifoV2);
+ db.run(`INSERT INTO p_stock_v2(${stockColumns},line_idx) SELECT ${stockColumns},0 FROM p_stock`);
+ db.run(`INSERT INTO p_fifo_v2(${fifoColumns},line_idx) SELECT ${fifoColumns},0 FROM p_fifo`);
+ for(const [table,cols] of [['p_stock',stockColumns],['p_fifo',fifoColumns]]){
+  OK(db.rows(`SELECT ${cols} FROM ${table} EXCEPT SELECT ${cols} FROM ${table}_v2`).length===0&&db.rows(`SELECT ${cols} FROM ${table}_v2 EXCEPT SELECT ${cols} FROM ${table}`).length===0,'Historical stock migration mismatch');
+ }
+ db.run('DROP TABLE p_fifo');db.run('DROP TABLE p_stock');
+ db.run('ALTER TABLE p_stock_v2 RENAME TO p_stock');db.run('ALTER TABLE p_fifo_v2 RENAME TO p_fifo');
+ for(const s of schemas.filter(s=>/^CREATE TRIGGER IF NOT EXISTS p_(stock|fifo)_/.test(s)))db.run(s);
+ db.run(sealV2);
+}
 export function initializePosting(db){
  return db.transaction(()=>{
   db.run('CREATE TABLE IF NOT EXISTS p_schema_version(slot INTEGER PRIMARY KEY CHECK(slot=1),version INTEGER NOT NULL CHECK(version>0)) STRICT');
   const version=db.rows('SELECT version FROM p_schema_version WHERE slot=1')[0]?.version;
-  OK(version===undefined||version===postingVersion,'Unsupported posting schema version');
+  OK(version===undefined||version===1||version===postingVersion,'Unsupported posting schema version');
+  const actual=()=>db.rows("SELECT sql FROM sqlite_master WHERE type='trigger' AND name='p_doc_seal'")[0]?.sql;
   if(version===postingVersion){
-   const actual=db.rows("SELECT sql FROM sqlite_master WHERE type='trigger' AND name='p_doc_seal'")[0]?.sql;
-   OK(actual===sealSQL.replace(' IF NOT EXISTS',''),'Posting seal definition mismatch');
+   OK(actual()===sealV2,'Posting seal definition mismatch');
    return version;
   }
-  for(const s of schemas)db.run(s);
+  if(version===1)OK(actual()===sealV1.replace(' IF NOT EXISTS',''),'Posting seal definition mismatch');
+  else for(const s of schemas)db.run(s);
   validateLegacyPosting(db);
-  db.run('DROP TRIGGER p_doc_seal');
-  db.run(sealSQL);
-  db.run('INSERT INTO p_schema_version(slot,version) VALUES(1,?)',postingVersion);
+  migrateStockRows(db);
+  if(version===1)db.run('UPDATE p_schema_version SET version=? WHERE slot=1',postingVersion);
+  else db.run('INSERT INTO p_schema_version(slot,version) VALUES(1,?)',postingVersion);
   return postingVersion;
  });
 }
@@ -82,7 +122,7 @@ function authority(a,cap,date){
 function currency(a){OK(a.currency==="SAR","Unsupported currency");}
 function account(a,name){const s=a.accounts[name];OK(typeof s==="string"&&s.length>0&&s.length<=256,"Missing authorized account");return s;}
 function stockState(db,a,item,warehouse){
- return db.rows("SELECT id,seq,date,balance_qty,balance_value,rate FROM p_stock WHERE tenant=? AND item=? AND warehouse=? ORDER BY seq DESC LIMIT 1",a.tenant,item,warehouse)[0];
+ return db.rows("SELECT id,line_idx,seq,date,balance_qty,balance_value,rate FROM p_stock WHERE tenant=? AND item=? AND warehouse=? ORDER BY seq DESC LIMIT 1",a.tenant,item,warehouse)[0];
 }
 function existing(db,a,doc,payload){
  const row=db.rows("SELECT payload,result,sealed FROM p_doc WHERE tenant=? AND id=?",a.tenant,doc)[0];
@@ -96,28 +136,82 @@ function persist(db,a,doc,kind,date,payload,result){
  db.run("INSERT INTO p_doc VALUES(?,?,?,?,?,?,0)",a.tenant,doc,kind,date,payload,JSON.stringify(result));
  result.gl.forEach((r,i)=>db.run("INSERT INTO p_gl VALUES(?,?,?,?,?,?)",a.tenant,doc,i,r.account,r.debit,r.credit));
  if(result.ple)db.run("INSERT INTO p_ple VALUES(?,?,?,?,?)",a.tenant,doc,result.ple.invoice,result.ple.account,result.ple.amountMinor);
- if(result.stock) {
-  const s=result.stock;
-  db.run("INSERT INTO p_stock VALUES(?,?,?,?,?,?,?,?,?,?,?)",a.tenant,doc,s.item,s.warehouse,s.seq,date,s.quantity,s.balanceQty,s.valueDiffMinor,s.balanceValueMinor,s.rateMinor);
+ for(const s of result.stocks??(result.stock?[result.stock]:[])){
+  const idx=s.lineIndex??0;
+  db.run("INSERT INTO p_stock VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",a.tenant,doc,s.item,s.warehouse,s.seq,date,s.quantity,s.balanceQty,s.valueDiffMinor,s.balanceValueMinor,s.rateMinor,idx);
+  if(s.fifo)db.run("INSERT INTO p_fifo VALUES(?,?,?,?,?,?,?,?)",a.tenant,doc,s.item,s.warehouse,JSON.stringify(s.fifo.layers),s.balanceQty,s.balanceValueMinor,idx);
  }
- if(result.stock?.fifo)db.run("INSERT INTO p_fifo VALUES(?,?,?,?,?,?,?)",a.tenant,doc,result.stock.item,result.stock.warehouse,JSON.stringify(result.stock.fifo.layers),result.stock.balanceQty,result.stock.balanceValueMinor);
  if(result.returnLink)db.run("INSERT INTO p_return VALUES(?,?,?,?,?)",a.tenant,doc,result.returnLink.original,result.returnLink.quantity,result.returnLink.absoluteTotalMinor);
  db.run("UPDATE p_doc SET sealed=1 WHERE tenant=? AND id=?",a.tenant,doc);
  return {...result,replayed:false};
 }
 function line(acc,debit,credit){cents(debit);cents(credit);OK((debit>0)!==(credit>0),"Zero or contradictory posting");return {account:acc,debit,credit};}
-function appendInvoiceGL(gl,a,calc,sales,stockPurchase,party,vat){
+function appendInvoiceGL(gl,a,calc,sales,stockPurchaseMinor,party,vat){
  if(sales){
   gl.push(line(party,calc.totalMinor,0),line(account(a,"revenue"),0,calc.netMinor));
   if(calc.taxMinor)gl.push(line(vat,0,calc.taxMinor));
  }else{
-  gl.push(line(account(a,stockPurchase?"inventory":"expense"),calc.netMinor,0),line(party,0,calc.totalMinor));
+  cents(stockPurchaseMinor);OK(stockPurchaseMinor<=calc.netMinor,"Invalid inventory receipt total");
+  if(stockPurchaseMinor)gl.push(line(account(a,"inventory"),stockPurchaseMinor,0));
+  if(calc.netMinor-stockPurchaseMinor)gl.push(line(account(a,"expense"),calc.netMinor-stockPurchaseMinor,0));
+  gl.push(line(party,0,calc.totalMinor));
   if(calc.taxMinor)gl.push(line(vat,calc.taxMinor,0));
  }
 }
+// Shared single/multi-line stock valuation. The stream cache carries only
+// transaction-local calculated balances; persistent evidence is written once
+// by persist(), together with the complete journal and sealed snapshot.
+function computeStock(db,a,{item,warehouse,quantity,itemPolicy,netMinor,date,sales},stream){
+ OK(itemPolicy.wholeUnit&&typeof quantity==="string"&&/^\d+$/.test(quantity)&&Number.isSafeInteger(Number(quantity))&&Number(quantity)>0,"Unsupported stock quantity");
+ const q=Number(quantity),key=item+"\0"+warehouse;
+ const prev=stream?.get(key)??stockState(db,a,item,warehouse);
+ OK(!prev||date>=prev.date,"Backdated valuation not supported");
+ let stock;
+ if(itemPolicy.valuationMethod==="FIFO"){
+  let layers=[];
+  if(prev){
+   const state=prev.fifo?{queue:JSON.stringify(prev.fifo.layers),balance_qty:prev.balance_qty,balance_value:prev.balance_value}:db.rows("SELECT queue,balance_qty,balance_value FROM p_fifo WHERE tenant=? AND id=? AND line_idx=?",a.tenant,prev.id,prev.line_idx)[0];
+   OK(state&&state.balance_qty===prev.balance_qty&&state.balance_value===prev.balance_value,"Missing authoritative FIFO queue");
+   layers=JSON.parse(state.queue);
+   const qty=layers.reduce((n,l)=>add(n,cents(l[0])),0),value=layers.reduce((n,l)=>add(n,cents(l[0]*l[1])),0);
+   OK(qty===prev.balance_qty&&value===prev.balance_value,"FIFO queue snapshot mismatch");
+  }
+  OK(layers.every(l=>l[1]>0)&&(sales||netMinor>0),"Zero-cost fiscal posting requires native contract");
+  OK(sales||netMinor%q===0,"Fractional receipt valuation needs native contract");
+  const fifo=stepFifo(layers,{quantity:sales?-q:q,receiptRateMinor:sales?undefined:netMinor/q});
+  let rateMinor=fifo.displayRateMinor;
+  if(fifo.balanceQty===0){
+   // Native stock_ledger retains the previous precise valuation rate and
+   // represents the empty queue as [[0, rate]]. Internally [] is the same
+   // zero-quantity queue; keep its exact prior rate ratio separately.
+   OK(prev&&prev.balance_qty>0&&prev.rate>0,"Missing previous closing valuation");
+   fifo.retainedValuationNumerator=prev.balance_value;
+   fifo.retainedValuationDenominator=prev.balance_qty;
+   rateMinor=prev.rate;
+  }
+  stock={item,warehouse,seq:(prev?.seq||0)+1,quantity:sales?-q:q,balanceQty:fifo.balanceQty,rateMinor,balanceValueMinor:fifo.balanceValueMinor,valueDiffMinor:fifo.valueDiffMinor,fifo};
+ }else{
+  const oldQty=prev?.balance_qty||0,oldValue=prev?.balance_value||0;
+  let rate,valueDiff,balanceQty,balanceValue;
+  if(sales){
+   OK(prev&&oldQty>=q,"Insufficient stock");
+   rate=prev.rate;OK(oldValue===cents(oldQty*rate),"Unproven valuation state");
+   valueDiff=-cents(q*rate);balanceQty=oldQty-q;balanceValue=oldValue+valueDiff;
+  }else{
+   OK(netMinor%q===0,"Fractional inventory valuation not supported");
+   rate=netMinor/q;OK(rate>0&&(!oldQty||prev.rate===rate),"Mixed-cost valuation requires native contract");
+   valueDiff=netMinor;balanceQty=oldQty+q;balanceValue=add(oldValue,valueDiff);
+  }
+  OK(Number.isSafeInteger(balanceQty)&&balanceQty>=0&&balanceValue===cents(balanceQty*rate),"Inventory valuation mismatch");
+  stock={item,warehouse,seq:(prev?.seq||0)+1,quantity:sales?-q:q,balanceQty,rateMinor:rate,balanceValueMinor:balanceValue,valueDiffMinor:valueDiff};
+ }
+ if(stream)stream.set(key,{seq:stock.seq,date,balance_qty:stock.balanceQty,balance_value:stock.balanceValueMinor,rate:stock.rateMinor,fifo:stock.fifo});
+ return stock;
+}
+function appendCOGS(gl,a,stockCost){if(stockCost)gl.push(line(account(a,"expense"),stockCost,0),line(account(a,"inventory"),0,stockCost));}
 export function postReferenceInvoice(db,a,command){
  OK(command&&typeof command==="object"&&!Array.isArray(command),"Invalid invoice");
- if(Object.hasOwn(command,"lines"))return postServiceLines(db,a,command);
+ if(Object.hasOwn(command,"lines"))return postInvoiceLines(db,a,command);
  const {id:doc,kind,date,item,quantity,unitPrice,discount,included=false}=command;
  id(doc);id(item);authority(a,"invoice:post",date);currency(a);
  OK(Object.keys(command).every(k=>["id","kind","date","item","quantity","unitPrice","discount","included"].includes(k)),"Unsupported invoice input");
@@ -133,75 +227,57 @@ export function postReferenceInvoice(db,a,command){
   const party=account(a,sales?"receivable":"payable"),vat=account(a,sales?"outputTax":"inputTax");
   const gl=[];let stock=null;
   if(itemPolicy.stock){
-   OK(itemPolicy.wholeUnit&&/^\d+$/.test(quantity)&&Number.isSafeInteger(Number(quantity))&&Number(quantity)>0,"Unsupported stock quantity");
-   const q=Number(quantity),warehouse=id(itemPolicy.warehouse);
-   const prev=stockState(db,a,item,warehouse);
-   OK(!prev||date>=prev.date,"Backdated valuation not supported");
-   if(itemPolicy.valuationMethod==="FIFO"){
-    let layers=[];
-    if(prev){
-      const state=db.rows("SELECT queue,balance_qty,balance_value FROM p_fifo WHERE tenant=? AND id=? AND item=? AND warehouse=?",a.tenant,prev.id,item,warehouse)[0];
-      OK(state&&state.balance_qty===prev.balance_qty&&state.balance_value===prev.balance_value,"Missing authoritative FIFO queue");
-      layers=JSON.parse(state.queue);
-    }
-    // The quantity-only kernel supports zero-cost/return layers, but fiscal
-    // invoice posting remains restricted to the native posted golden cases.
-    OK(layers.every(l=>l[1]>0)&&(sales||calc.netMinor>0),"Zero-cost fiscal posting requires native contract");
-    OK(sales||calc.netMinor%q===0,"Fractional receipt valuation needs native contract");
-    const fifo=stepFifo(layers,{quantity:sales?-q:q,receiptRateMinor:sales?undefined:calc.netMinor/q});
-    // Native zero-balance valuation retention/report format needs its own fixture.
-    OK(fifo.balanceQty>0,"Zero closing FIFO valuation requires native contract");
-    if(sales)gl.push(line(account(a,"expense"),-fifo.valueDiffMinor,0),line(account(a,"inventory"),0,-fifo.valueDiffMinor));
-    stock={item,warehouse,seq:(prev?.seq||0)+1,quantity:sales?-q:q,balanceQty:fifo.balanceQty,rateMinor:fifo.displayRateMinor,balanceValueMinor:fifo.balanceValueMinor,valueDiffMinor:fifo.valueDiffMinor,fifo};
-   }else{
-   const oldQty=prev?.balance_qty||0,oldValue=prev?.balance_value||0;
-   let rate,valueDiff,balanceQty,balanceValue;
-   if(sales){
-    OK(prev&&oldQty>=q,"Insufficient stock");
-    rate=prev.rate;OK(oldValue===cents(oldQty*rate),"Unproven valuation state");
-    valueDiff=-cents(q*rate);balanceQty=oldQty-q;balanceValue=oldValue+valueDiff;
-    gl.push(line(account(a,"expense"),-valueDiff,0),line(account(a,"inventory"),0,-valueDiff));
-   }else{
-    OK(calc.netMinor%q===0,"Fractional inventory valuation not supported");
-    rate=calc.netMinor/q;OK(rate>0&&(!oldQty||prev.rate===rate),"Mixed-cost valuation requires native contract");
-    valueDiff=calc.netMinor;balanceQty=oldQty+q;balanceValue=add(oldValue,valueDiff);
-   }
-   OK(Number.isSafeInteger(balanceQty)&&balanceQty>=0&&balanceValue===cents(balanceQty*rate),"Inventory valuation mismatch");
-   stock={item,warehouse,seq:(prev?.seq||0)+1,quantity:sales?-q:q,balanceQty,rateMinor:rate,balanceValueMinor:balanceValue,valueDiffMinor:valueDiff};
-   }
+   stock=computeStock(db,a,{item,warehouse:id(itemPolicy.warehouse),quantity,itemPolicy,netMinor:calc.netMinor,date,sales});
+   if(sales)appendCOGS(gl,a,-stock.valueDiffMinor);
   }
-  appendInvoiceGL(gl,a,calc,sales,itemPolicy.stock,party,vat);
+  appendInvoiceGL(gl,a,calc,sales,itemPolicy.stock?calc.netMinor:0,party,vat);
   const result={id:doc,kind,date,calculation:calc,gl,ple:{invoice:doc,account:party,amountMinor:calc.totalMinor},stock};
   return persist(db,a,doc,kind,date,payload,result);
  });
 }
-// Reuse the same calculation, authority, persistence, accounting and seal.
-// Stock-bearing multi-line documents are deliberately refused until the
-// per-line SLE/COGS native workflow and migration have been proven.
-function postServiceLines(db,a,command){
+// Actual native multi-line service/stock, FIFO, one shared account map/tax.
+function postInvoiceLines(db,a,command){
  const {id:doc,kind,date,lines,discount,included=false}=command;
  id(doc);authority(a,"invoice:post",date);currency(a);
  OK(Object.keys(command).every(k=>["id","kind","date","lines","discount","included"].includes(k)),"Unsupported invoice input");
  OK(["Sales Invoice","Purchase Invoice"].includes(kind),"Unsupported invoice type");
  OK(Array.isArray(lines)&&lines.length>0&&lines.length<=500,"Invalid invoice line count");
  const items=lines.map(row=>{
-  OK(row&&typeof row==="object"&&!Array.isArray(row)&&Object.keys(row).every(k=>["item","quantity","unitPrice"].includes(k)),"Unsupported invoice line");
+  OK(row&&typeof row==="object"&&!Array.isArray(row)&&Object.keys(row).every(k=>["item","quantity","unitPrice","warehouse"].includes(k)),"Unsupported invoice line");
   const item=id(row.item),policy=a.items[item];
   OK(policy&&typeof policy.wholeUnit==="boolean"&&typeof policy.stock==="boolean","Unauthorized item");
-  OK(!policy.stock,"Multi-line stock posting requires native contract");
-  return {item,quantity:row.quantity,unitPrice:row.unitPrice,policy};
+  let warehouse;
+  if(policy.stock){
+   OK(policy.valuationMethod==="FIFO","Multi-line stock posting requires native FIFO contract");
+   warehouse=id(row.warehouse??policy.warehouse);
+   const allowed=policy.warehouses??[policy.warehouse];
+   OK(Array.isArray(allowed)&&allowed.includes(warehouse),"Unauthorized warehouse");
+  }else OK(row.warehouse===undefined,"Warehouse not applicable");
+  return {item,quantity:row.quantity,unitPrice:row.unitPrice,policy,warehouse};
  });
  const taxRate=a.taxRateBps;OK(Number.isInteger(taxRate),"Tax policy unavailable");
  const calc=calculateReferenceInvoice({lines:items.map(r=>({quantity:r.quantity,unitPrice:r.unitPrice,wholeUnit:r.policy.wholeUnit})),wholeUnit:false,taxRateBps:taxRate,discount,included});
  OK(calc.netMinor>0&&calc.totalMinor>0,"Zero invoice not supported");
- const payload=JSON.stringify({command:{doc,kind,date,lines:items.map(({item,quantity,unitPrice})=>({item,quantity,unitPrice})),discount,included},policy:{taxRate,accounts:a.accounts,items:items.map(r=>r.policy),currency:a.currency}});
+ OK(kind==="Sales Invoice"||!items.some(r=>r.policy.stock)||(!included&&calc.discountMinor===0),"Discounted or tax-inclusive stock purchase requires native contract");
+ const payload=JSON.stringify({command:{doc,kind,date,lines:items.map(({item,quantity,unitPrice,warehouse})=>warehouse===undefined?{item,quantity,unitPrice}:{item,quantity,unitPrice,warehouse}),discount,included},policy:{taxRate,accounts:a.accounts,items:items.map(r=>r.policy),currency:a.currency}});
  return db.transaction(()=>{
   const prior=existing(db,a,doc,payload);if(prior)return prior;
   const sales=kind==="Sales Invoice",party=account(a,sales?"receivable":"payable"),vat=account(a,sales?"outputTax":"inputTax");
-  // The reference adapter has one authorized income/expense account and no
-  // dimensions. Native merge_similar_entries combines identical dimensions.
-  const gl=[];appendInvoiceGL(gl,a,calc,sales,false,party,vat);
-  return persist(db,a,doc,kind,date,payload,{id:doc,kind,date,calculation:calc,gl,ple:{invoice:doc,account:party,amountMinor:calc.totalMinor},stock:null});
+  // The reference adapter has one authorized income/expense/inventory
+  // account and no dimensions. The native fixture merges identical heads.
+  const gl=[],stocks=[],stream=new Map();let stockPurchaseMinor=0,stockCost=0;
+  for(const [idx,r] of items.entries())if(r.policy.stock){
+   const netMinor=calc.lines[idx].netMinor;
+   const s=computeStock(db,a,{item:r.item,itemPolicy:r.policy,quantity:r.quantity,warehouse:r.warehouse,netMinor,date,sales},stream);
+   stocks.push({...s,lineIndex:idx});
+   if(sales)stockCost=add(stockCost,-s.valueDiffMinor);
+   else stockPurchaseMinor=add(stockPurchaseMinor,s.valueDiffMinor);
+  }
+  if(sales)appendCOGS(gl,a,stockCost);
+  appendInvoiceGL(gl,a,calc,sales,stockPurchaseMinor,party,vat);
+  const result={id:doc,kind,date,calculation:calc,gl,ple:{invoice:doc,account:party,amountMinor:calc.totalMinor},stock:null};
+  if(stocks.length)result.stocks=stocks;
+  return persist(db,a,doc,kind,date,payload,result);
  });
 }
 export function invoiceOutstanding(db,a,invoice){
