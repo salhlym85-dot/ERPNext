@@ -1,6 +1,7 @@
 // Retail checkout is an internal operational path until fiscal clearance
 // is implemented. Its invoice/settlement sources are created by the shared
 // workspace posting services inside one store transaction.
+import {calculateReferenceInvoice} from '../src/exact-invoice-calculation.mjs';
 import {minorPrice,planPOSTenders,planPOSRefund,planPOSClose} from './pos-calculation.mjs';
 const ok=(v,m)=>{if(!v)throw Error(m);};
 const key=v=>typeof v==='string'&&/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,95}$/.test(v);
@@ -78,17 +79,32 @@ export function openPOSShift(db,a,v,created=new Date().toISOString()){
   const id=next(db,a,'ps_shift','POS-S-');db.run('INSERT INTO ps_shift VALUES(?,?,?,?,?,?,?,?,?)',a.tenant,id,t.row.id,a.login,v.date,v.requestId,canonical(v),a.login,created);return {...read(db,a,'ps_shift','id',id),replayed:false};
  });
 }
+function quoteCartInput(db,a,s,t,chosen,requested){
+ const party=chosen??t.input.customer;customer(db,a,party);
+ ok(Array.isArray(requested)&&requested.length>0&&requested.length<=100,'Invalid POS lines');
+ const seen=new Set(),priceRefs=[],policies=[],lines=requested.map(l=>{
+  ok(exact(l,['item','quantity'])&&key(l.item)&&typeof l.quantity==='string'&&/^\d+(\.\d{1,6})?$/.test(l.quantity)&&Number(l.quantity)>0&&!seen.has(l.item),'Invalid or duplicate POS item');seen.add(l.item);
+  const item=read(db,a,'w_item','code',l.item),price=priceAt(db,a,t.row.id,l.item,s.day);ok(item&&price,'POS item has no authorized price');
+  priceRefs.push(price.id);policies.push(!!item.whole);return {item:l.item,quantity:l.quantity,unitPrice:minorPrice(JSON.parse(price.input).priceMinor),...(item.stock?{warehouse:t.input.warehouse}:{})};
+ });
+ const c=read(db,a,'w_company','tenant',a.tenant); // ensure current tenant policy
+ ok(c,'Complete company setup first');
+ const calculation=calculateReferenceInvoice({lines:lines.map((l,i)=>({...l,wholeUnit:policies[i]})),wholeUnit:false,taxRateBps:c.tax_bps,discount:'0',included:t.input.taxInclusive});
+ return {party,lines,priceRefs,calculation,date:s.day,terminal:t.row.id};
+}
+export function quotePOSCart(db,a,v){
+ authorize(a,'pos:operate');ok(v&&key(v.shift)&&(v.customer===null||key(v.customer)),'Invalid POS cart');
+ const {s,t}=activeShift(db,a,v.shift);return quoteCartInput(db,a,s,t,v.customer,v.lines);
+}
+export function POSCartShift(db,a,id,manage=false,closed=false){
+ authorize(a,'pos:operate');return activeShift(db,a,id,{manage,closed});
+}
 export function postPOSSale(db,a,v,postInvoice,postPayment,created=new Date().toISOString()){
  authorize(a,'pos:operate');ok(exact(v,['requestId','shift','customer','lines','payments'])&&key(v.requestId)&&key(v.shift)&&(v.customer===null||key(v.customer))&&Array.isArray(v.lines)&&v.lines.length>0&&v.lines.length<=100,'Invalid POS sale');
  return db.transaction(()=>{const old=replay(db,a,'ps_sale',v);if(old){activeShift(db,a,old.shift,{closed:true});return old;}
-  const {s,t}=activeShift(db,a,v.shift),party=v.customer??t.input.customer;customer(db,a,party);
-  const seen=new Set(),priceRefs=[],lines=v.lines.map(l=>{
-   ok(exact(l,['item','quantity'])&&key(l.item)&&typeof l.quantity==='string'&&/^\d+(\.\d{1,6})?$/.test(l.quantity)&&Number(l.quantity)>0&&!seen.has(l.item),'Invalid or duplicate POS item');seen.add(l.item);
-   const item=read(db,a,'w_item','code',l.item),price=priceAt(db,a,t.row.id,l.item,s.day);ok(item&&price,'POS item has no authorized price');
-   priceRefs.push(price.id);return {item:l.item,quantity:l.quantity,unitPrice:minorPrice(JSON.parse(price.input).priceMinor),...(item.stock?{warehouse:t.input.warehouse}:{})};
-  });
+  const {s,t}=activeShift(db,a,v.shift),{party,priceRefs,lines,calculation}=quoteCartInput(db,a,s,t,v.customer,v.lines);
   const id=next(db,a,'ps_sale','POS-X-'),command={requestId:'pos-sale:'+id,kind:'Sales Invoice',date:s.day,party,lines,discount:'0',included:t.input.taxInclusive};
-  const invoice=postInvoice(command);existingSource(db,a,invoice.id,command.requestId);
+  const invoice=postInvoice(command);ok(canonical(invoice.calculation)===canonical(calculation),'POS authoritative quote mismatch');existingSource(db,a,invoice.id,command.requestId);
   const plan=planPOSTenders(t.input.methods,v.payments,invoice.calculation.totalMinor);
   const refs=plan.rows.map((p,i)=>{const cmd={requestId:'pos-pay:'+id+':'+(i+1),date:s.day,direction:'Receive',party,account:p.account,amountMinor:p.amountMinor,allocations:[{invoice:invoice.id,amountMinor:p.amountMinor}]},pay=postPayment(cmd);existingSource(db,a,pay.id,cmd.requestId);
    ok(pay.amountMinor===p.amountMinor&&pay.direction==='Receive','POS payment mismatch');return {...p,id:pay.id};});
@@ -120,6 +136,7 @@ export function closePOSShift(db,a,v,created=new Date().toISOString()){
  authorize(a,'pos:operate');ok(exact(v,['requestId','shift','countedCashMinor','reason'])&&key(v.requestId)&&key(v.shift)&&money(v.countedCashMinor)&&(v.reason===''||txt(v.reason,256)),'Invalid POS close');
  return db.transaction(()=>{const old=replay(db,a,'ps_close',v);if(old){activeShift(db,a,v.shift,{closed:true,manage:true});return old;}
   const {s,t}=activeShift(db,a,v.shift,{manage:true});ok(t.input.methods.some(m=>m.kind==='Cash')||v.countedCashMinor===0,'No cash drawer configured');
+  if(db.rows("SELECT 1 FROM sqlite_master WHERE type='table' AND name='ps_cart'").length)ok(!db.rows("SELECT 1 FROM ps_cart c WHERE c.tenant=? AND c.shift=? AND NOT EXISTS(SELECT 1 FROM ps_cart_final f WHERE f.tenant=c.tenant AND f.cart=c.id) LIMIT 1",a.tenant,s.id).length,'Complete or cancel all POS drafts before shift close');
   const result=shiftSummary(db,a,s,v.countedCashMinor);ok((result.differenceMinor===0&&s.operator===a.login)||v.reason!=='','Cash difference or supervisor close requires reason');
   const id=next(db,a,'ps_close','POS-C-');db.run('INSERT INTO ps_close VALUES(?,?,?,?,?,?,?,?)',a.tenant,id,s.id,v.requestId,canonical(v),canonical(result),a.login,created);return {...read(db,a,'ps_close','id',id),replayed:false};
  });

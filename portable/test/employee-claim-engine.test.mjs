@@ -33,7 +33,7 @@ test('owner-only employee expense claims and approval/payment/void replay exact 
   const c2=submitWorkspaceClaim(db,owner,{...cmd,requestId:'claim2',reference:'R-200'});decideWorkspaceClaim(db,owner,{requestId:'approve2',claim:c2.id,date,kind:'Approve',payableAccount:'2204',reason:'Reviewed'});voidWorkspaceClaim(db,owner,{requestId:'void2',claim:c2.id,date,reason:'Cancelled'});
   const c3=submitWorkspaceClaim(db,owner,{...cmd,requestId:'claim3',reference:'R-300'});decideWorkspaceClaim(db,owner,{requestId:'reject3',claim:c3.id,date,kind:'Reject',reason:'Not reimbursable'});
   assert.throws(()=>readWorkspaceClaims(db,{...owner,role:'viewer'}),/Permission denied/);
-  const archive=workspaceExport(db,owner);assert.equal(archive.schemaVersion,27);
+  const archive=workspaceExport(db,owner);assert.equal(archive.schemaVersion,28);
   const bad=structuredClone(archive);bad.data.h_claim_payment[0].amount++;assert.throws(()=>restoreWorkspace(db,target,bad),/Invalid claim archive event parity/);assert.equal(workspaceState(db,target).company,null);
   assert.equal(restoreWorkspace(db,target,archive).restored,0);assert.deepEqual(workspaceState(db,target).ledger,workspaceState(db,owner).ledger);assert.equal(readWorkspaceClaims(db,target).find(r=>r.id===c.id).remainingMinor,3000);
  }finally{db.close();}

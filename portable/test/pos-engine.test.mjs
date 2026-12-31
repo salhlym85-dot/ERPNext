@@ -36,7 +36,7 @@ test('actual mixed POS sale and partial supervisor refund exactly reconcile shar
  assert.throws(()=>closeWorkspacePOSShift(db,cashier,close),/requires reason/);const closed=closeWorkspacePOSShift(db,cashier,{...close,reason:'Cash count variance'});
  assert.equal(JSON.parse(closed.result).differenceMinor,-100);assert.deepEqual(workspaceState(db,owner),prior);
  assert.throws(()=>postWorkspacePOSSale(db,cashier,{...sale,requestId:'after'}),/closed/);assert.equal(postWorkspacePOSSale(db,cashier,sale).replayed,true);
- const b={...owner,tenant:'WS-00000002-0000-4000-8000-000000000000'},archive=workspaceExport(db,owner);assert.equal(archive.schemaVersion,27);
+ const b={...owner,tenant:'WS-00000002-0000-4000-8000-000000000000'},archive=workspaceExport(db,owner);assert.equal(archive.schemaVersion,28);
  const tamper=structuredClone(archive);tamper.data.ps_sale[0].result='{}';assert.throws(()=>restoreWorkspace(db,b,tamper),/POS/);assert.equal(workspaceState(db,b).company,null);
  assert.equal(restoreWorkspace(db,b,archive).restored,7);assert.deepEqual(workspaceState(db,b).ledger,prior.ledger);
  assert.equal(readWorkspacePOS(db,b).shifts[0].summary.expectedCashMinor,10000);assert.equal(readWorkspacePOS(db,b).shifts[0].summary.differenceMinor,-100);

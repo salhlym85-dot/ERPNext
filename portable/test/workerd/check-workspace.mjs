@@ -96,7 +96,7 @@ try{
  assert.equal(po.result.id,'PO-2026-000001');const beforePO=await state(fourth);
  await data('trade-invoice',{requestId:'po-invoice',order:po.result.id,date},fourth);
  const tradeState=await state(fourth);assert.equal(tradeState.stocks[0].qty,beforePO.stocks[0].qty+1);assert.equal(tradeState.commercial.length,3);assert.equal(tradeState.commercial.find(d=>d.id===o.result.id).linkedInvoice,inv.result.id);
- const tradeArchive=await (await req('/api/export','GET',undefined,fourth)).json();assert.equal(tradeArchive.payload.schemaVersion,27);
+ const tradeArchive=await (await req('/api/export','GET',undefined,fourth)).json();assert.equal(tradeArchive.payload.schemaVersion,28);
  const reg5=await post('register',{login:'owner5'},'');const fifth=reg5.headers.get('set-cookie').split(';')[0];const restoreTrade=await data('restore',tradeArchive,fifth);
  assert.equal(restoreTrade.result.restored,8);const recoveredTrade=await state(fifth);assert.notEqual(recoveredTrade.commercial[0].party.tenant,tradeState.commercial[0].party.tenant);const withoutTenant=x=>x.map(d=>({...d,party:{...d.party,tenant:'mapped'}}));assert.deepEqual(withoutTenant(recoveredTrade.commercial),withoutTenant(tradeState.commercial));assert.deepEqual((await state(fifth)).ledger,tradeState.ledger);
  // Unified general journals and financial source documents in an isolated workspace.
@@ -124,7 +124,7 @@ try{
  assert.deepEqual(ledgerByAccount.get('1102 - الصندوق'),{account:'1102 - الصندوق',debit:116500,credit:25000});
  assert.deepEqual(ledgerByAccount.get('1105 - البنك'),{account:'1105 - البنك',debit:20000,credit:0});
  assert.equal(unified.journals.length,4);assert.equal(unified.ledger.reduce((n,r)=>n+r.debit-r.credit,0),0);
- const journalArchive=await (await req('/api/export','GET',undefined,sixth)).json();assert.equal(journalArchive.payload.schemaVersion,27);
+ const journalArchive=await (await req('/api/export','GET',undefined,sixth)).json();assert.equal(journalArchive.payload.schemaVersion,28);
  const reg7=await post('register',{login:'owner7'},'');const seventh=reg7.headers.get('set-cookie').split(';')[0];
  const corrupt=structuredClone(journalArchive);corrupt.payload.data.g_line[0].debit+=1;corrupt.sha256=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(corrupt.payload)))),x=>x.toString(16).padStart(2,'0')).join('');
  assert.equal((await req('/api/restore','POST',corrupt,seventh)).status,409);assert.equal((await state(seventh)).company,null);
@@ -170,7 +170,7 @@ try{
  const branchNote=(await data('return',{requestId:'branch-return',original:branchInvoice.id,date,lines:[{originalLineIndex:0,quantity:'1'}]},eighth)).result;
  assert.equal(branchNote.stocks[0].valueDiffMinor,5125);assert.equal(branchNote.stocks[0].warehouse,'BRANCH');
  const transferState=await state(eighth);assert.equal(transferState.stocks.find(x=>x.item==='TT'&&x.warehouse==='BRANCH').qty,7);assert.equal(transferState.stocks.find(x=>x.item==='TT'&&x.warehouse==='BRANCH').value,35875);
- const transferArchive=await (await req('/api/export','GET',undefined,eighth)).json();assert.equal(transferArchive.payload.schemaVersion,27);
+ const transferArchive=await (await req('/api/export','GET',undefined,eighth)).json();assert.equal(transferArchive.payload.schemaVersion,28);
  assert.equal(transferArchive.payload.data.p_gl.filter(x=>x.id===tr[0].result.id).length,0);assert.equal(transferArchive.payload.data.p_ple.filter(x=>x.id===tr[0].result.id).length,0);
  const reg9=await post('register',{login:'owner9'},'');const ninth=reg9.headers.get('set-cookie').split(';')[0];
  const wrongTransfer=structuredClone(transferArchive);wrongTransfer.payload.data.p_stock.find(x=>x.id===tr[0].result.id&&x.quantity>0).value_diff+=1;
@@ -192,7 +192,7 @@ try{
  const countZero={requestId:'count-zero',date,differenceAccount:'5300',memo:'No difference',lines:[{item:'TT',warehouse:'MAIN',expectedSeq:counted.stocks.find(x=>x.item==='TT'&&x.warehouse==='MAIN').seq,expectedQuantity:5,countedQuantity:5,receiptRateMinor:null}]};
  const zero=(await data('stock-count',countZero,ninth)).result;assert.equal(zero.id,'SC-2026-000002');assert.equal(zero.receiptDoc,null);assert.equal(zero.issueDoc,null);
  const countFinal=await state(ninth);assert.deepEqual(countFinal.ledger,counted.ledger);assert.deepEqual(countFinal.stocks,counted.stocks);assert.equal(countFinal.inventoryCounts.length,2);
- const countArchive=await (await req('/api/export','GET',undefined,ninth)).json();assert.equal(countArchive.payload.schemaVersion,27);
+ const countArchive=await (await req('/api/export','GET',undefined,ninth)).json();assert.equal(countArchive.payload.schemaVersion,28);
  const reg10=await post('register',{login:'owner10'},'');const tenth=reg10.headers.get('set-cookie').split(';')[0];
  const wrongCount=structuredClone(countArchive);const tamperedResult=JSON.parse(wrongCount.payload.data.w_count[0].result);tamperedResult.lines[0].afterValueMinor+=1;wrongCount.payload.data.w_count[0].result=JSON.stringify(tamperedResult);
  wrongCount.sha256=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(wrongCount.payload)))),x=>x.toString(16).padStart(2,'0')).join('');
@@ -212,7 +212,7 @@ try{
  assert.deepEqual(await state(tenth),afterReserve);
  const converted=(await data('trade-invoice',{requestId:'reserved-invoice',order:reservedOrder.id,date},tenth)).result;
  const consumed=await state(tenth);assert.equal(consumed.stocks.find(x=>x.item==='TT'&&x.warehouse==='MAIN').reserved,0);assert.equal(consumed.stocks.find(x=>x.item==='TT'&&x.warehouse==='MAIN').qty,2);assert.equal(consumed.reservations.find(x=>x.event==='Consume').invoice,converted.id);
- const reservationArchive=await (await req('/api/export','GET',undefined,tenth)).json();assert.equal(reservationArchive.payload.schemaVersion,27);
+ const reservationArchive=await (await req('/api/export','GET',undefined,tenth)).json();assert.equal(reservationArchive.payload.schemaVersion,28);
  const reg11=await post('register',{login:'owner11'},'');const eleventh=reg11.headers.get('set-cookie').split(';')[0];
  const corruptReserve=structuredClone(reservationArchive);const corrupted=JSON.parse(corruptReserve.payload.data.w_reservation[0].result);corrupted.lines[0].afterReserved=9;corruptReserve.payload.data.w_reservation[0].result=JSON.stringify(corrupted);
  corruptReserve.sha256=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(corruptReserve.payload)))),x=>x.toString(16).padStart(2,'0')).join('');
@@ -526,12 +526,47 @@ try{
  const posPrint=await req('/api/print/'+posSale.id,'GET',undefined,cashierCookie);assert.equal(posPrint.status,200);assert.match(await posPrint.text(),/230.00/);
  const refundPrint=await req('/api/print/'+posRefund.id,'GET',undefined,twelfth);assert.equal(refundPrint.status,200);assert.match(await refundPrint.text(),/115.00/);
  const closePrint=await req('/api/print/'+closedPOS.id,'GET',undefined,cashierCookie);assert.equal(closePrint.status,200);assert.match(await closePrint.text(),/330.00/);assert.equal((await req('/api/print/'+posSale.id,'GET',undefined,vc)).status,404);
- const posFinal=await (await req('/api/pos-read','POST',{},twelfth)).json();assert.equal(posFinal.shifts[0].summary.netSalesMinor,34500);
+ // Restaurant table/cart: only first distinct draft wins, revision conflicts
+ // and unavailable stock leave the open draft unchanged, kitchen deltas and
+ // checkout source are immutable and the table is released atomically.
+ const table=(await data('pos-table',{requestId:'table-1',terminal:terminal.id,number:'01',name:'Table one',kitchenRequired:true},twelfth)).result;
+ const shift2=(await data('pos-open',{...openCmd,requestId:'pos-shift-2',openingCashMinor:0},cashierCookie)).result;
+ const cartCmd={requestId:'cart',shift:shift2.id,table:table.id,customer:null,lines:[{item:'POS-A',quantity:'1'}]},cartPrior=await state(twelfth);
+ const cartRace=await Promise.all(Array.from({length:12},(_,i)=>req('/api/pos-cart','POST',{...cartCmd,requestId:'cart-'+i},cashierCookie)));assert.equal(cartRace.filter(r=>r.status===200).length,1);assert.equal(cartRace.filter(r=>r.status===409).length,11);
+ const cart=(await cartRace.find(r=>r.status===200).json()).result;assert.deepEqual(await state(twelfth),cartPrior);
+ assert.equal((await req('/api/pos-carts','POST',{},vc)).status,403);
+ const checkoutCmd={requestId:'cart-checkout',cart:cart.id,expectedRevision:1,payments:[{method:'CASH',amountMinor:11500,tenderedMinor:12000}]};
+ assert.equal((await req('/api/pos-cart-checkout','POST',checkoutCmd,cashierCookie)).status,409);
+ assert.equal((await req('/api/pos-close','POST',{requestId:'open-draft-close',shift:shift2.id,countedCashMinor:0,reason:''},cashierCookie)).status,409);
+ const dispatchCmd={requestId:'kitchen-1',cart:cart.id,expectedRevision:1},kitchenRace=await Promise.all(Array.from({length:12},()=>data('pos-kitchen',dispatchCmd,cashierCookie)));assert.equal(kitchenRace.filter(r=>!r.result.replayed).length,1);
+ const k1=kitchenRace[0].result;assert.deepEqual(JSON.parse(k1.result).changes,[{direction:'Add',item:'POS-A',quantity:'1'}]);
+ const revise={requestId:'cart-revise',cart:cart.id,expectedRevision:1,customer:null,lines:[{item:'POS-A',quantity:'2'}]};await data('pos-cart-revise',revise,cashierCookie);
+ assert.equal((await req('/api/pos-cart-revise','POST',{...revise,requestId:'stale'},cashierCookie)).status,409);
+ assert.equal((await req('/api/pos-cart-checkout','POST',{...checkoutCmd,expectedRevision:2},cashierCookie)).status,409);
+ const k2=(await data('pos-kitchen',{...dispatchCmd,requestId:'kitchen-2',expectedRevision:2},cashierCookie)).result;assert.deepEqual(JSON.parse(k2.result).changes,[{direction:'Add',item:'POS-A',quantity:'1'}]);
+ assert.equal((await req('/api/pos-cart-checkout','POST',{...checkoutCmd,expectedRevision:2,payments:[{method:'CASH',amountMinor:23000,tenderedMinor:23000}]},cashierCookie)).status,409);assert.deepEqual(await state(twelfth),cartPrior);
+ await data('pos-cart-revise',{...revise,requestId:'cart-back',expectedRevision:2,lines:[{item:'POS-A',quantity:'1'}]},cashierCookie);
+ const k3=(await data('pos-kitchen',{...dispatchCmd,requestId:'kitchen-3',expectedRevision:3},cashierCookie)).result;assert.deepEqual(JSON.parse(k3.result).changes,[{direction:'Remove',item:'POS-A',quantity:'1'}]);
+ const checkoutRace=await Promise.all(Array.from({length:12},()=>data('pos-cart-checkout',{...checkoutCmd,expectedRevision:3},cashierCookie)));assert.equal(checkoutRace.filter(r=>!r.result.replayed).length,1);
+ const checkedCart=checkoutRace[0].result;assert.equal(JSON.parse(checkedCart.result).totalMinor,11500);assert.equal((await state(twelfth)).stocks.find(r=>r.item==='POS-A').qty,0);
+ const cartAfter=await (await req('/api/pos-carts','POST',{},cashierCookie)).json();assert.equal(cartAfter.tables[0].occupied,false);
+ const secondCart=(await data('pos-cart',{...cartCmd,requestId:'cart-second'},cashierCookie)).result;
+ await data('pos-kitchen',{requestId:'kitchen-second',cart:secondCart.id,expectedRevision:1},cashierCookie);
+ const cartCancel={requestId:'cart-cancel',cart:secondCart.id,expectedRevision:1,reason:'Customer left'},cancelPrior=await state(twelfth);
+ assert.equal((await req('/api/pos-cart-cancel','POST',cartCancel,cashierCookie)).status,403);
+ const canceled=(await data('pos-cart-cancel',cartCancel,twelfth)).result;
+ assert.ok(JSON.parse(canceled.result).kitchen);assert.deepEqual(await state(twelfth),cancelPrior);
+ const cartFinal=await (await req('/api/pos-carts','POST',{},twelfth)).json();assert.equal(cartFinal.tables[0].occupied,false);assert.equal(cartFinal.kitchens.at(-1).kind,'Cancel');
+ const kt=await req('/api/print/'+k1.id,'GET',undefined,cashierCookie);assert.equal(kt.status,200);assert.match(await kt.text(),/Kitchen Ticket/);
+ const kc=await req('/api/print/'+JSON.parse(canceled.result).kitchen,'GET',undefined,twelfth);assert.equal(kc.status,200);assert.match(await kc.text(),/Kitchen Cancellation/);
+ assert.equal((await req('/api/print/'+k1.id,'GET',undefined,vc)).status,404);
+ await data('pos-close',{requestId:'close-drafts',shift:shift2.id,countedCashMinor:11500,reason:''},cashierCookie);
+ const posFinal=await (await req('/api/pos-read','POST',{},twelfth)).json();assert.equal(posFinal.shifts[0].summary.netSalesMinor,34500);assert.equal(posFinal.shifts[1].summary.netSalesMinor,11500);
  const cashierView=await (await req('/api/pos-read','POST',{},cashierCookie)).json();assert.equal(JSON.parse(cashierView.terminals[0].input).operators,undefined);assert.equal(JSON.parse(cashierView.sales[0].result).payments[0].account,undefined);
  const finalProjectResult=await (await req('/api/project-report','POST',reportQuery,twelfth)).json();assert.equal(finalProjectResult.projects.find(p=>p.id===otherProject.id).revenueMinor,49380);
  fs=await state(twelfth);bank=await (await req('/api/bank-state','GET',undefined,twelfth)).json();
 
- const fa=await (await req('/api/export','GET',undefined,twelfth)).json();assert.equal(fa.payload.schemaVersion,27);
+ const fa=await (await req('/api/export','GET',undefined,twelfth)).json();assert.equal(fa.payload.schemaVersion,28);
  assert.equal(fa.payload.data.p_stock.filter(x=>x.id===billF.id||x.id===bp[0].result.id).length,0);
  assert.equal(fa.payload.data.p_ple.filter(x=>[rp[0].result.id,r2.id,dp[0].result.id].includes(x.id)).length,0);
  const reg13=await post('register',{login:'owner13'},'');const thirteenth=reg13.headers.get('set-cookie').split(';')[0];
@@ -578,7 +613,11 @@ try{
  const posTamper=structuredClone(fa);posTamper.payload.data.ps_payment[0].amount++;
  posTamper.sha256=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(posTamper.payload)))),x=>x.toString(16).padStart(2,'0')).join('');
  assert.equal((await req('/api/restore','POST',posTamper,thirteenth)).status,409);assert.equal((await state(thirteenth)).company,null);
+ const cartTamper=structuredClone(fa);cartTamper.payload.data.ps_cart_final[0].result='{}';
+ cartTamper.sha256=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(cartTamper.payload)))),x=>x.toString(16).padStart(2,'0')).join('');
+ assert.equal((await req('/api/restore','POST',cartTamper,thirteenth)).status,409);assert.equal((await state(thirteenth)).company,null);
  assert.equal((await data('restore',fa,thirteenth)).result.restored,fs.documents.length);
+ assert.equal((await (await req('/api/pos-carts','POST',{},thirteenth)).json()).tables[0].occupied,false);
  assert.equal((await (await req('/api/pos-read','POST',{},thirteenth)).json()).shifts[0].summary.differenceMinor,-100);
  assert.equal((await (await req('/api/manufacturing-read','POST',{},thirteenth)).json()).orders[0].completion,completed.id);
  assert.equal((await (await req('/api/rental-read','POST',{},thirteenth)).json()).contracts[0].invoice,rentalInvoice.id);
@@ -607,6 +646,7 @@ try{
  await post('logout',{},cookie);assert.equal((await req('/api/state')).status,401);
  const login=await post('login',{login:'owner',key:account.key},'');cookie=login.headers.get('set-cookie').split(';')[0];assert.deepEqual(await state(),st);
  await mf.dispose();mf=start();assert.deepEqual(await state(),st);assert.equal((await state(other)).documents.length,5);assert.deepEqual((await state(fourth)).ledger,tradeState.ledger);assert.deepEqual((await state(sixth)).ledger,unified.ledger);assert.equal((await state(seventh)).journals.length,5);assert.deepEqual((await state(eighth)).stocks,transferState.stocks);assert.deepEqual((await state(ninth)).stocks,countFinal.stocks);assert.equal((await state(tenth)).inventoryCounts.length,3);assert.deepEqual((await state(eleventh)).reservations,consumed.reservations);assert.deepEqual((await state(twelfth)).stocks,fs.stocks);assert.deepEqual((await state(thirteenth)).ledger,fs.ledger);
+ assert.deepEqual(await (await req('/api/pos-carts','POST',{},twelfth)).json(),cartFinal);
  assert.deepEqual(await (await req('/api/pos-read','POST',{},twelfth)).json(),posFinal);
  assert.deepEqual(await (await req('/api/manufacturing-read','POST',{},twelfth)).json(),manufacturingFinal);
  assert.deepEqual(await (await req('/api/rental-read','POST',{},twelfth)).json(),rentalFinal);
@@ -621,5 +661,5 @@ try{
  assert.deepEqual(await (await req('/api/bank-state','GET',undefined,twelfth)).json(),bank);
  assert.deepEqual((await (await req('/api/bank-state','GET',undefined,thirteenth)).json()).legs,bank.legs);
  if(process.env.NEXT_BROWSER_PROOF==='1'){const url=String(await mf.ready).replace('0.0.0.0','127.0.0.1');const r=await promisify(execFile)('python3',[join(here,'workspace-browser.py'),url],{cwd:repo,maxBuffer:1024*1024,timeout:90000});console.log(r.stdout);}
- console.log('PASS: persistent workspace signup, invoice, return, supplier payment, voucher print, commercial order conversion, unified chart/general journal/transfer/reversal, stock receipt/issue/transfer/count/reservation FIFO, separate physical fulfillment, partial billing, financial cancellation, physical source returns, multi-invoice payment and explicit credit settlement, cash credit refund and advance application, direct paid expense and reversal, private employment, compensation, attendance, payroll settlement and employee reimbursements, fixed assets depreciation and disposal, project income/cost attribution, tasks and time overlap protection, rental booking/return and exact once linked billing, atomic BOM manufacturing FIFO conversion, POS mixed tender and supervisor refund/close, bank statement reconciliation and release, immutable historical names, encrypted archive restore replay, tamper rejection/empty-only/role/tenant isolation, re-export/recovery, post-recovery sequence, logout and restart');
+ console.log('PASS: persistent workspace signup, invoice, return, supplier payment, voucher print, commercial order conversion, unified chart/general journal/transfer/reversal, stock receipt/issue/transfer/count/reservation FIFO, separate physical fulfillment, partial billing, financial cancellation, physical source returns, multi-invoice payment and explicit credit settlement, cash credit refund and advance application, direct paid expense and reversal, private employment, compensation, attendance, payroll settlement and employee reimbursements, fixed assets depreciation and disposal, project income/cost attribution, tasks and time overlap protection, rental booking/return and exact once linked billing, atomic BOM manufacturing FIFO conversion, POS mixed tender and supervisor refund/close, persistent table drafts and kitchen delta/atomic checkout, bank statement reconciliation and release, immutable historical names, encrypted archive restore replay, tamper rejection/empty-only/role/tenant isolation, re-export/recovery, post-recovery sequence, logout and restart');
 }finally{await mf?.dispose();rmSync(root,{recursive:true,force:true});}
