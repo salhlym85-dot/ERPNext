@@ -73,3 +73,7 @@ test('v9 archive without fulfillment records remains readable',()=>{
 test('v11 archive without physical returns remains readable',()=>{
  const db=nodeStore();try{const archive=setup(db,2);archive.schemaVersion=11;delete archive.data.w_fulfillment_return;const before=workspaceState(db,a);assert.equal(restoreWorkspace(db,b,archive).restored,5);assert.deepEqual(workspaceState(db,b).ledger,before.ledger);assert.deepEqual(workspaceState(db,b).stocks,before.stocks);}finally{db.close();}
 });
+
+test('v12 archive predating allocated payments remains readable',()=>{
+ const db=nodeStore();try{const archive=setup(db,2);archive.schemaVersion=12;const before=workspaceState(db,a);assert.equal(restoreWorkspace(db,b,archive).restored,5);assert.deepEqual(workspaceState(db,b).ledger,before.ledger);assert.deepEqual(workspaceState(db,b).stocks,before.stocks);}finally{db.close();}
+});

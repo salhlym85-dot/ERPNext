@@ -274,3 +274,23 @@ financial credits, reservations and replacement billing in audit order.
 The native source was inspected; no new submitted native ERPNext instance
 fixture is claimed for this workflow. Node and Workerd run real isolated
 SQLite postings. No unfinished physical-document screen is activated.
+
+### Allocated payments and credit-note settlement
+A bounded SAR cash/bank voucher may explicitly allocate one exact received
+or paid amount to up to 100 outstanding invoices of the same customer or
+supplier. The server resolves an active asset account classified cash/bank
+from the company chart, validates party, document type/date and remaining
+balance, and records one balanced GL payment with one immutable PLE row per
+invoice. It cannot allocate more than the paid amount or outstanding
+balance; no unallocated advances or mixed-party payments are invented.
+The separate credit allocation posts no new GL, tax or stock: it applies
+the existing negative note balance to selected positive same-party
+invoice balances using offsetting immutable PLE rows. Full application
+returns a zero note balance, and repeated requests are idempotent. Native
+Payment Entry reference signs and Payment Ledger account direction were
+reviewed; no new native ERPNext submitted fixture is claimed. v9 seal
+validates all allocation rows and protected shape; v13 archive replays
+payment/credit allocation from exact sources. Existing ordinary receipt/
+supplier payment and voucher UI remain unchanged. New multi-reference
+voucher printing, advances, refunds, cross-currency/fees, and screen
+integration follow separately; no incomplete screen is activated.

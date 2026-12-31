@@ -1,0 +1,93 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {planPaymentAllocation,planCreditAllocation} from '../src/payment-allocation-engine.mjs';
+const date='2026-12-31',docs={
+ A:{kind:'Sales Invoice',party:'C',date,outstanding:10000},
+ B:{kind:'Sales Invoice',party:'C',date,outstanding:20000},
+ C:{kind:'Sales Invoice',party:'OTHER',date,outstanding:10000},
+ P:{kind:'Purchase Invoice',party:'S',date,outstanding:10000},
+ CN:{kind:'Sales Return',party:'C',date,outstanding:-8000},
+ DN:{kind:'Purchase Return',party:'S',date,outstanding:-5000}
+};
+const get=id=>docs[id],r=(invoice,amountMinor)=>({invoice,amountMinor});
+test('multi-invoice allocation exact with stable order, rejects overpayment, duplicate and cross-party',()=>{
+ assert.deepEqual(planPaymentAllocation('Receive','C',date,15000,[r('B',9000),r('A',6000)],get),{total:15000,allocations:[r('A',6000),r('B',9000)]});
+ assert.throws(()=>planPaymentAllocation('Receive','C',date,15001,[r('B',9000),r('A',6000)],get),/total differs/);
+ assert.throws(()=>planPaymentAllocation('Receive','C',date,11000,[r('A',11000)],get),/exceeds/);
+ assert.throws(()=>planPaymentAllocation('Receive','C',date,100,[r('C',100)],get),/party/);
+ assert.throws(()=>planPaymentAllocation('Pay','S',date,100,[r('A',100)],get),/party/);
+ assert.throws(()=>planPaymentAllocation('Receive','C',date,200,[r('A',100),r('A',100)],get),/Invalid payment allocation/);
+});
+test('credit allocates only compatible same-party outstanding invoice(s), never exceeds credit, no auto netting',()=>{
+ assert.deepEqual(planCreditAllocation('Receive','C',date,'CN',[r('B',5000),r('A',3000)],get),{credit:'CN',total:8000,allocations:[r('A',3000),r('B',5000)]});
+ assert.throws(()=>planCreditAllocation('Receive','C',date,'CN',[r('A',8001)],get),/available credit/);
+ assert.throws(()=>planCreditAllocation('Pay','S',date,'CN',[r('P',100)],get),/Invalid credit/);
+ assert.throws(()=>planCreditAllocation('Receive','C','2026-12-30','CN',[r('A',100)],get),/date/);
+});
+
+import {nodeStore} from '../src/node-store.mjs';
+import {initializePosting,postReferenceInvoice,postReferenceReturn,postReferenceAllocatedPayment,postReferenceCreditAllocation,invoiceOutstanding,referenceReturnBalance} from '../src/reference-posting.mjs';
+const a={tenant:'allocation',capabilities:['invoice:post','return:post','invoice:read','payment:allocate','credit:allocate'],openFrom:'2026-01-01',openTo:'2026-12-31',currency:'SAR',taxRateBps:1500,accounts:{receivable:'AR',payable:'AP',cash:'Cash',revenue:'Revenue',expense:'Expense',outputTax:'VAT Out',inputTax:'VAT In',inventory:'Inventory',paymentAccount:'Bank'},items:{S:{stock:false,wholeUnit:true}},partyOf:doc=>doc.startsWith('PI')||doc.startsWith('DN')?'Supplier':doc==='SI-OTHER'?'Other':'Customer'};
+function invoice(db,id,kind,quantity){
+ return postReferenceInvoice(db,a,{id,kind,date,lines:[{item:'S',quantity:String(quantity),unitPrice:'100'}],discount:'0',included:false});
+}
+test('one bank receipt or supplier payment allocates multiple invoices exactly, no duplicate GL and party caps',()=>{
+ const db=nodeStore();try{
+  initializePosting(db);invoice(db,'SI-1','Sales Invoice',2);invoice(db,'SI-2','Sales Invoice',3);invoice(db,'SI-OTHER','Sales Invoice',1);
+  const pay={id:'pay',date,direction:'Receive',party:'Customer',amountMinor:30000,allocations:[r('SI-2',20000),r('SI-1',10000)]};
+  const result=postReferenceAllocatedPayment(db,a,pay);assert.deepEqual(result.gl,[{account:'Bank',debit:30000,credit:0},{account:'AR',debit:0,credit:30000}]);assert.equal(result.pleRows.length,2);assert.equal(invoiceOutstanding(db,a,'SI-1'),13000);assert.equal(invoiceOutstanding(db,a,'SI-2'),14500);
+  assert.equal(postReferenceAllocatedPayment(db,a,pay).replayed,true);
+  assert.throws(()=>postReferenceAllocatedPayment(db,a,{...pay,id:'bad',amountMinor:100,allocations:[r('SI-OTHER',100)]}),/party/);
+  const broken={...db,run(sql,...args){if(sql.startsWith('INSERT INTO p_ple')&&args[2]==='SI-2')return;return db.run(sql,...args);}};
+  assert.throws(()=>postReferenceAllocatedPayment(broken,a,{...pay,id:'partial',amountMinor:500,allocations:[r('SI-1',200),r('SI-2',300)]}),/Invalid journal seal/);
+  assert.equal(invoiceOutstanding(db,a,'SI-1'),13000);assert.equal(db.rows("SELECT COUNT(*) n FROM p_doc WHERE id='partial'")[0].n,0);
+  invoice(db,'PI-1','Purchase Invoice',2);invoice(db,'PI-2','Purchase Invoice',1);
+  const supplier=postReferenceAllocatedPayment(db,a,{id:'supplier',date,direction:'Pay',party:'Supplier',amountMinor:20000,allocations:[r('PI-1',15000),r('PI-2',5000)]});
+  assert.deepEqual(supplier.gl,[{account:'AP',debit:20000,credit:0},{account:'Bank',debit:0,credit:20000}]);assert.equal(invoiceOutstanding(db,a,'PI-1'),8000);assert.equal(invoiceOutstanding(db,a,'PI-2'),6500);
+ }finally{db.close();}
+});
+test('explicit credit allocation changes only PLE balances, leaves GL and stock byte-identical; full credit becomes zero',()=>{
+ const db=nodeStore();try{
+  initializePosting(db);invoice(db,'SI-1','Sales Invoice',2);invoice(db,'SI-2','Sales Invoice',1);
+  postReferenceReturn(db,a,{id:'CN-1',date,original:'SI-1',lines:[{originalLineIndex:0,quantity:'1'}]});
+  const before=db.rows('SELECT * FROM p_gl ORDER BY rowid'),stock=db.rows('SELECT * FROM p_stock');
+  const c={id:'settle',date,direction:'Receive',party:'Customer',credit:'CN-1',allocations:[r('SI-1',4000),r('SI-2',7500)]};
+  const result=postReferenceCreditAllocation(db,a,c);assert.deepEqual(result.gl,[]);assert.equal(result.pleRows.length,3);assert.equal(referenceReturnBalance(db,a,'CN-1'),0);assert.equal(invoiceOutstanding(db,a,'SI-1'),19000);assert.equal(invoiceOutstanding(db,a,'SI-2'),4000);
+  assert.equal(postReferenceCreditAllocation(db,a,c).replayed,true);assert.deepEqual(db.rows('SELECT * FROM p_gl ORDER BY rowid'),before);assert.deepEqual(db.rows('SELECT * FROM p_stock'),stock);
+  assert.throws(()=>postReferenceCreditAllocation(db,a,{...c,id:'again',allocations:[r('SI-1',1)]}),/Invalid credit/);
+ }finally{db.close();}
+});
+
+import {initializeWorkspace,saveCompany,saveParty,saveItem,issueInvoice,issueReturn,issueAllocatedPayment,issueCreditAllocation,workspaceState,workspaceExport,restoreWorkspace,createWorkspaceAccount} from '../app/workspace.mjs';
+const owner={tenant:'WS-00000001-0000-4000-8000-000000000000',login:'owner',role:'owner'},recovery={...owner,tenant:'WS-00000002-0000-4000-8000-000000000000'};
+function workspace(db){
+ initializeWorkspace(db);saveCompany(db,owner,{name:'Test',legalName:'Test legal',vat:'',city:'',openFrom:'2026-01-01',openTo:date,taxRateBps:1500});
+ for(const party of [{code:'C',kind:'Customer',name:'Customer'},{code:'O',kind:'Customer',name:'Other'},{code:'S',kind:'Supplier',name:'Supplier'}])saveParty(db,owner,{...party,vat:'',city:''});
+ saveItem(db,owner,{code:'SVC',name:'Service',stock:false,wholeUnit:true,warehouse:''});
+ createWorkspaceAccount(db,owner,{code:'1106',name:'Second bank',root:'Asset',control:'bank'});
+}
+const inv=(requestId,kind,party,quantity)=>({requestId,kind,party,date,lines:[{item:'SVC',quantity:String(quantity),unitPrice:'100'}],discount:'0',included:false});
+test('workspace allocations use protected actual bank account and same party, credit settlement restores exact PLE after reissue',()=>{
+ const db=nodeStore();try{workspace(db);
+  const s1=issueInvoice(db,owner,inv('s1','Sales Invoice','C',3)),s2=issueInvoice(db,owner,inv('s2','Sales Invoice','C',2)),other=issueInvoice(db,owner,inv('other','Sales Invoice','O',1));
+  const pay={requestId:'pay',date,direction:'Receive',party:'C',account:'1106',amountMinor:20000,allocations:[r(s1.id,12000),r(s2.id,8000)]};
+  assert.throws(()=>issueAllocatedPayment(db,owner,{...pay,requestId:'wrong-account',account:'1101'}),/Invalid authorized payment/);
+  assert.throws(()=>issueAllocatedPayment(db,owner,{...pay,requestId:'other-party',amountMinor:100,allocations:[r(other.id,100)]}),/party/);
+  assert.throws(()=>issueAllocatedPayment(db,{...owner,role:'sales'},pay),/Permission denied/);
+  const p=issueAllocatedPayment(db,owner,pay);assert.equal(p.id,'RC-2026-000001');assert.equal(p.gl[0].account,'1106 - Second bank');assert.equal(issueAllocatedPayment(db,owner,pay).replayed,true);
+  const note=issueReturn(db,owner,{requestId:'cn',original:s1.id,date,lines:[{originalLineIndex:0,quantity:'1'}]});
+  const credit={requestId:'credit',date,direction:'Receive',party:'C',credit:note.id,allocations:[r(s1.id,6500),r(s2.id,5000)]};
+  const before=workspaceState(db,owner).ledger;
+  const allocation=issueCreditAllocation(db,owner,credit);assert.equal(allocation.id,'CA-2026-000001');assert.deepEqual(workspaceState(db,owner).ledger,before);
+  const state=workspaceState(db,owner);
+  assert.equal(state.documents.find(d=>d.id===note.id).outstanding,0);assert.equal(state.documents.find(d=>d.id===s1.id).outstanding,16000);assert.equal(state.documents.find(d=>d.id===s2.id).outstanding,10000);
+  const pi1=issueInvoice(db,owner,inv('p1','Purchase Invoice','S',2)),pi2=issueInvoice(db,owner,inv('p2','Purchase Invoice','S',1));
+  const pp=issueAllocatedPayment(db,owner,{requestId:'supplier-batch',date,direction:'Pay',party:'S',account:'1102',amountMinor:20000,allocations:[r(pi1.id,15000),r(pi2.id,5000)]});assert.equal(pp.id,'PV-2026-000001');
+  const archive=workspaceExport(db,owner);assert.equal(archive.schemaVersion,13);
+  const tamper=structuredClone(archive);tamper.data.p_ple.find(r=>r.id===allocation.id&&r.invoice===note.id).amount++;
+  assert.throws(()=>restoreWorkspace(db,recovery,tamper),/Invalid archive financial parity/);assert.equal(workspaceState(db,recovery).company,null);
+  assert.equal(restoreWorkspace(db,recovery,archive).restored,workspaceState(db,owner).documents.length);
+  assert.deepEqual(workspaceState(db,recovery).ledger,workspaceState(db,owner).ledger);
+  assert.equal(workspaceState(db,recovery).documents.find(d=>d.id===note.id).outstanding,0);
+ }finally{db.close();}
+});

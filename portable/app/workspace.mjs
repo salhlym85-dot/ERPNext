@@ -2,7 +2,7 @@
 // directory, never accepted from browser input. All financial mutations
 // delegate to the same transactional portable engine verified against native
 // ERPNext. Actor/file namespaces and row tenant keys both isolate data.
-import {initializePosting,postReferencePhysicalFulfillment,postReferencePhysicalReturn,postReferenceFulfillmentBilling,postReferenceFulfillmentCredit,postReferenceInvoice,postReferenceReceipt,postReferenceSupplierPayment,postReferenceStockEntry,postReferenceReturn,invoiceOutstanding,referenceReturnBalance} from '../src/reference-posting.mjs';
+import {initializePosting,postReferencePhysicalFulfillment,postReferencePhysicalReturn,postReferenceFulfillmentBilling,postReferenceFulfillmentCredit,postReferenceAllocatedPayment,postReferenceCreditAllocation,postReferenceInvoice,postReferenceReceipt,postReferenceSupplierPayment,postReferenceStockEntry,postReferenceReturn,invoiceOutstanding,referenceReturnBalance} from '../src/reference-posting.mjs';
 import {initializeAccounting,ensureReceiptClearingAccount,seedAccountingChart,addAccountingAccount,postGeneralJournal,readJournal,CORE_CHART} from './accounting-engine.mjs';
 import {planReservation,assertReservedWithdrawal,planFullReservationConsumption} from './reservation-engine.mjs';
 import {planPhysicalFulfillment,planFulfillmentBilling,planDeliveryReservationConsumption} from './fulfillment-engine.mjs';
@@ -149,6 +149,40 @@ export function issueSupplierPayment(db,a,v){
   record(db,a,requestId,alloc,JSON.parse(m.party_json),JSON.parse(m.company_json),[],'supplier.payment');return result;
  });
 }
+// One authorized cash/bank voucher may cover multiple invoices of the
+// same party. Credit allocations are zero-GL PLE settlements, not payments.
+function paymentAllocationInput(v,creditMode){
+ const keys=creditMode?['requestId','date','direction','party','credit','allocations']:['requestId','date','direction','party','account','amountMinor','allocations'];
+ ok(allKeys(v,keys)&&['Receive','Pay'].includes(v.direction)&&Array.isArray(v.allocations)&&v.allocations.length>0&&v.allocations.length<=100&&v.allocations.every(l=>allKeys(l,['invoice','amountMinor'])&&Number.isSafeInteger(l.amountMinor)&&l.amountMinor>0),'Invalid payment allocation input');
+ code(v.requestId);code(v.party);iso(v.date);if(creditMode)code(v.credit);else{code(v.account);ok(Number.isSafeInteger(v.amountMinor)&&v.amountMinor>0,'Invalid payment amount');}
+}
+function allocationMeta(db,a,v,creditMode){
+ const chosen=creditMode?v.credit:v.allocations.map(x=>code(x.invoice)).sort()[0],m=meta(db,a,chosen);
+ ok(m&&m.party_code===v.party&&m.party_kind===(v.direction==='Receive'?'Customer':'Supplier'),'Invalid allocation party');
+ return m;
+}
+function paymentAllocationAuthority(db,a,c,v,creditMode){
+ const auth=authority(db,a,c),partyOf=i=>meta(db,a,i)?.party_code;
+ if(creditMode)return {...auth,capabilities:[...auth.capabilities,'credit:allocate'],partyOf};
+ const ac=db.rows('SELECT * FROM g_account WHERE tenant=? AND code=?',a.tenant,v.account)[0];
+ ok(ac&&ac.active===1&&ac.root==='Asset'&&['cash','bank'].includes(ac.control),'Invalid authorized payment account');
+ return {...auth,capabilities:[...auth.capabilities,'payment:allocate'],partyOf,accounts:{...auth.accounts,paymentAccount:ac.code+' - '+ac.name}};
+}
+function paymentAllocationCommand(id,v,creditMode){
+ return {id,date:v.date,direction:v.direction,party:v.party,allocations:v.allocations,...(creditMode?{credit:v.credit}:{amountMinor:v.amountMinor})};
+}
+function issueAllocation(db,a,v,creditMode){
+ paymentAllocationInput(v,creditMode);need(a,creditMode?'return':v.direction==='Receive'?'receipt':'supplierPayment');
+ return db.transaction(()=>{
+  const c=company(db,a),m=allocationMeta(db,a,v,creditMode);
+  const alloc=allocate(db,a,v.requestId,v,creditMode?'CA':v.direction==='Receive'?'RC':'PV',v.date);withinQuota(db,a,alloc);
+  const result=(creditMode?postReferenceCreditAllocation:postReferenceAllocatedPayment)(nested(db),paymentAllocationAuthority(db,a,c,v,creditMode),paymentAllocationCommand(alloc.id,v,creditMode));
+  record(db,a,v.requestId,alloc,JSON.parse(m.party_json),JSON.parse(m.company_json),[],creditMode?'credit.allocate':'payment.allocate');
+  return result;
+ });
+}
+export function issueAllocatedPayment(db,a,v){return issueAllocation(db,a,v,false);}
+export function issueCreditAllocation(db,a,v){return issueAllocation(db,a,v,true);}
 export function issueReturn(db,a,v){
  need(a,'return');ok(exact(v,['requestId','original','date','lines'])&&Array.isArray(v.lines)&&v.lines.length>0&&v.lines.length<=100,'Invalid return');
  const date=iso(v.date),requestId=code(v.requestId),original=code(v.original);
@@ -523,7 +557,7 @@ function docs(db,a,c){
  const auth=authority(db,a,c);
  return db.rows('SELECT d.id,d.kind,d.date,d.result,m.party_json,m.lines_json,m.actor,m.created,COALESCE(t.order_id,f.order_id,fc.order_id,fr.order_id) order_id FROM p_doc d JOIN w_meta m ON m.tenant=d.tenant AND m.id=d.id LEFT JOIN w_trade_link t ON t.tenant=d.tenant AND t.invoice_id=d.id LEFT JOIN w_fulfillment f ON f.tenant=d.tenant AND f.doc=d.id LEFT JOIN w_fulfillment_credit fc ON fc.tenant=d.tenant AND fc.doc=d.id LEFT JOIN w_fulfillment_return fr ON fr.tenant=d.tenant AND fr.doc=d.id WHERE d.tenant=? AND d.sealed=1 ORDER BY d.rowid DESC',a.tenant).filter(r=>canSee(a,r.kind)).map(r=>{
   const result=JSON.parse(r.result),note=['Sales Return','Purchase Return'].includes(r.kind),invoice=['Sales Invoice','Purchase Invoice'].includes(r.kind);
-  return {id:r.id,kind:r.kind,date:r.date,party:JSON.parse(r.party_json),lines:JSON.parse(r.lines_json),calculation:result.calculation??null,outstanding:invoice?invoiceOutstanding(db,auth,r.id):note?referenceReturnBalance(db,auth,r.id):null,original:result.original??result.ple?.invoice??null,gl:financial(a)?result.gl:[],stocks:financial(a)?result.stocks??(result.stock?[result.stock]:[]):[],amountMinor:r.kind==='Payment Entry'?Math.abs(result.ple.amountMinor):null,paymentType:r.kind==='Payment Entry'?(result.paymentType??'Receive'):null,commercialReference:r.order_id,fulfillmentLinked:!!result.billingOrder,creditMode:result.creditMode??null,creditReason:result.creditMode?result.reason:null,returnReason:['Delivery Return','Purchase Receipt Return'].includes(r.kind)?result.reason:null,stockPurpose:result.purpose??null,stockValueMinor:financial(a)&&['Stock Entry','Delivery Note','Purchase Receipt','Delivery Return','Purchase Receipt Return'].includes(r.kind)?result.valueMinor:null,stockMemo:r.kind==='Stock Entry'?JSON.parse(db.rows('SELECT payload FROM w_request WHERE tenant=? AND doc=?',a.tenant,r.id)[0].payload).memo:null,returnedLines:result.returnLink?.lines??[]};
+  return {id:r.id,kind:r.kind,date:r.date,party:JSON.parse(r.party_json),lines:JSON.parse(r.lines_json),calculation:result.calculation??null,outstanding:invoice?invoiceOutstanding(db,auth,r.id):note?referenceReturnBalance(db,auth,r.id):null,original:result.original??result.ple?.invoice??null,gl:financial(a)?result.gl:[],stocks:financial(a)?result.stocks??(result.stock?[result.stock]:[]):[],amountMinor:r.kind==='Payment Entry'?Math.abs(result.ple.amountMinor):['Allocated Payment','Credit Allocation'].includes(r.kind)?result.amountMinor:null,paymentType:r.kind==='Payment Entry'?(result.paymentType??'Receive'):['Allocated Payment','Credit Allocation'].includes(r.kind)?result.direction:null,paymentAllocations:financial(a)?result.pleRows??[]:[],commercialReference:r.order_id,fulfillmentLinked:!!result.billingOrder,creditMode:result.creditMode??null,creditReason:result.creditMode?result.reason:null,returnReason:['Delivery Return','Purchase Receipt Return'].includes(r.kind)?result.reason:null,stockPurpose:result.purpose??null,stockValueMinor:financial(a)&&['Stock Entry','Delivery Note','Purchase Receipt','Delivery Return','Purchase Receipt Return'].includes(r.kind)?result.valueMinor:null,stockMemo:r.kind==='Stock Entry'?JSON.parse(db.rows('SELECT payload FROM w_request WHERE tenant=? AND doc=?',a.tenant,r.id)[0].payload).memo:null,returnedLines:result.returnLink?.lines??[]};
  });
 }
 function accountingAuthority(a,c){
@@ -557,7 +591,7 @@ export function workspacePrint(db,a,id){
   return renderReferencePrintPreview({operationalWorkspace:true,tenant:a.tenant,id,date:trade.date,type:trade.kind,currency:'SAR',company:company.legal_name,party:party.name,subtotalMinor:c.subtotalMinor,discountMinor:c.discountMinor,netMinor:c.netMinor,taxMinor:c.taxMinor,totalMinor:c.totalMinor,taxInclusive:cmd.included===true,lines:lines.map((l,i)=>({code:l.item,name:l.name,uom:l.uom,qty:l.quantity,unitMinor:c.lines[i].unitMinor,amountMinor:c.lines[i].amountMinor,netMinor:c.lines[i].netMinor}))},{tenant:a.tenant,capabilities:['print:preview']});
  }
  const d=db.rows('SELECT kind,date,result FROM p_doc WHERE tenant=? AND id=? AND sealed=1',a.tenant,id)[0],m=meta(db,a,id);
- if(!d||!m||!canSee(a,d.kind)||['Stock Entry','Delivery Note','Purchase Receipt','Delivery Return','Purchase Receipt Return'].includes(d.kind))return null;
+ if(!d||!m||!canSee(a,d.kind)||['Stock Entry','Delivery Note','Purchase Receipt','Delivery Return','Purchase Receipt Return','Allocated Payment','Credit Allocation'].includes(d.kind))return null;
  const r=JSON.parse(d.result),c=r.calculation,party=JSON.parse(m.party_json),company=JSON.parse(m.company_json),lines=JSON.parse(m.lines_json);
  if(d.kind==='Payment Entry')return renderReferencePaymentVoucher({tenant:a.tenant,id,date:d.date,company:company.legal_name,party:party.name,invoice:r.ple.invoice,amountMinor:Math.abs(r.ple.amountMinor),direction:r.paymentType??'Receive',currency:'SAR'},{tenant:a.tenant,capabilities:['print:preview']});
  const source=db.rows('SELECT payload FROM p_doc WHERE tenant=? AND id=?',a.tenant,r.original??id)[0],p=JSON.parse(source.payload);
@@ -566,7 +600,7 @@ export function workspacePrint(db,a,id){
 export function workspaceExport(db,a){
  need(a,'backup');
  const tables=RESTORE_TABLES;
- return db.transaction(()=>({format:'NEXT-workspace-export-v1',schemaVersion:12,tenant:a.tenant,exportedAt:isoNow(),data:Object.fromEntries(tables.map(t=>[t,db.rows('SELECT * FROM '+t+' WHERE tenant=?',a.tenant)]))}));
+ return db.transaction(()=>({format:'NEXT-workspace-export-v1',schemaVersion:13,tenant:a.tenant,exportedAt:isoNow(),data:Object.fromEntries(tables.map(t=>[t,db.rows('SELECT * FROM '+t+' WHERE tenant=?',a.tenant)]))}));
 }
 
 // Restore only into a completely empty, independently authenticated owner
@@ -603,7 +637,7 @@ function insertRow(db,table,row){
 }
 export function restoreWorkspace(db,a,archive){
  need(a,'backup');
- ok(allKeys(archive,['format','schemaVersion','tenant','exportedAt','data'])&&archive.format==='NEXT-workspace-export-v1'&&[3,4,5,6,7,8,9,10,11,12].includes(archive.schemaVersion)&&/^WS-[a-f0-9-]{36}$/.test(archive.tenant)&&validTime(archive.exportedAt)&&allKeys(archive.data,archive.schemaVersion===3?BASE_RESTORE_TABLES:archive.schemaVersion===4?V4_RESTORE_TABLES:archive.schemaVersion<=7?V7_RESTORE_TABLES:archive.schemaVersion===8?V8_RESTORE_TABLES:archive.schemaVersion===9?V9_RESTORE_TABLES:archive.schemaVersion===10?V10_RESTORE_TABLES:archive.schemaVersion===11?V11_RESTORE_TABLES:RESTORE_TABLES),'Invalid workspace archive');
+ ok(allKeys(archive,['format','schemaVersion','tenant','exportedAt','data'])&&archive.format==='NEXT-workspace-export-v1'&&[3,4,5,6,7,8,9,10,11,12,13].includes(archive.schemaVersion)&&/^WS-[a-f0-9-]{36}$/.test(archive.tenant)&&validTime(archive.exportedAt)&&allKeys(archive.data,archive.schemaVersion===3?BASE_RESTORE_TABLES:archive.schemaVersion===4?V4_RESTORE_TABLES:archive.schemaVersion<=7?V7_RESTORE_TABLES:archive.schemaVersion===8?V8_RESTORE_TABLES:archive.schemaVersion===9?V9_RESTORE_TABLES:archive.schemaVersion===10?V10_RESTORE_TABLES:archive.schemaVersion===11?V11_RESTORE_TABLES:RESTORE_TABLES),'Invalid workspace archive');
  const src=archive.tenant,data={...(archive.schemaVersion<12?{w_fulfillment_return:[]}:{}),...(archive.schemaVersion<11?{w_fulfillment_credit:[]}:{}),...(archive.schemaVersion<10?{w_fulfillment:[]}:{}),...(archive.schemaVersion<9?{w_reservation:[]}:{}),...(archive.schemaVersion<8?{w_count:[]}:{}),...(archive.schemaVersion<5?{g_account:[],g_journal:[],g_line:[],g_sequence:[]}:{}),...(archive.schemaVersion===3?{w_trade:[],w_trade_seq:[],w_trade_link:[]}:{}),...archive.data};
  ok(data.w_company.length===1&&data.p_doc.length<=1000,'Invalid archive workspace size');
  for(const t of RESTORE_TABLES){
@@ -624,10 +658,10 @@ export function restoreWorkspace(db,a,archive){
    insertRow(db,'w_item',mapped(r));
   }
   const auditRows=data.w_audit.slice().sort((x,y)=>x.seq-y.seq);
-  const actions=['company.create','company.update','warehouse.save','party.save','item.save','invoice.post','receipt.post','supplier.payment','return.post','backup.restore','trade.create','trade.invoice','account.create','journal.post','stock.post','stock.count','reservation.post','reservation.consume','account.clearing','fulfillment.post','fulfillment.bill','fulfillment.credit','fulfillment.return'];
+  const actions=['company.create','company.update','warehouse.save','party.save','item.save','invoice.post','receipt.post','supplier.payment','return.post','backup.restore','trade.create','trade.invoice','account.create','journal.post','stock.post','stock.count','reservation.post','reservation.consume','account.clearing','fulfillment.post','fulfillment.bill','fulfillment.credit','fulfillment.return','payment.allocate','credit.allocate'];
   ok(auditRows.length>0&&auditRows[0].action==='company.create','Invalid archive audit history');
   for(let i=0;i<auditRows.length;i++){const r=auditRows[i];ok(r.seq===i+1&&actions.includes(r.action)&&typeof r.actor==='string'&&r.actor.length>0&&r.actor.length<=120&&typeof r.entity==='string'&&r.entity.length>0&&r.entity.length<=256&&validTime(r.created),'Invalid archive audit sequence');}
-  const events=auditRows.filter(r=>['invoice.post','receipt.post','supplier.payment','return.post','stock.post','fulfillment.post','fulfillment.bill','fulfillment.credit','fulfillment.return'].includes(r.action));
+  const events=auditRows.filter(r=>['invoice.post','receipt.post','supplier.payment','return.post','stock.post','fulfillment.post','fulfillment.bill','fulfillment.credit','fulfillment.return','payment.allocate','credit.allocate'].includes(r.action));
   ok(events.length===data.p_doc.length&&data.w_meta.length===events.length&&data.w_request.length===events.length&&new Set(events.map(r=>r.entity)).size===events.length,'Invalid archive document history');
   const chartAuthority={...accountingAuthority(a,mapped(c)),capabilities:['chart:admin','journal:post']};
   seedAccountingChart(nested(db),chartAuthority);
@@ -738,6 +772,13 @@ export function restoreWorkspace(db,a,archive){
     }
     alloc=allocate(db,a,req.request,v,d.kind==='Sales Invoice'?'SI':'PI',iso(v.date));
     result=postReferenceInvoice(nested(db),auth,{id:alloc.id,kind:v.kind,date:v.date,lines:v.lines,discount:v.discount,included:v.included});
+   }else if(['payment.allocate','credit.allocate'].includes(e.action)){
+    const creditMode=e.action==='credit.allocate';paymentAllocationInput(v,creditMode);
+    const original=allocationMeta(db,a,v,creditMode);
+    ok(d.kind===(creditMode?'Credit Allocation':'Allocated Payment')&&display.length===0&&same(JSON.parse(original.party_json),mapped(party))&&same(JSON.parse(original.company_json),mapped(snapshot)),'Invalid archived payment allocation snapshot');
+    const customEvent=customEvents.find(x=>x.entity===v.account);ok(!customEvent||customEvent.seq<e.seq,'Invalid archived payment account chronology');
+    alloc=allocate(db,a,req.request,v,creditMode?'CA':v.direction==='Receive'?'RC':'PV',iso(v.date));
+    result=(creditMode?postReferenceCreditAllocation:postReferenceAllocatedPayment)(nested(db),paymentAllocationAuthority(db,a,mapped(c),v,creditMode),paymentAllocationCommand(alloc.id,v,creditMode));
    }else if(e.action==='receipt.post'||e.action==='supplier.payment'){
     const supplier=e.action==='supplier.payment';
     ok(allKeys(v,['requestId','invoice','amountMinor','date'])&&d.kind==='Payment Entry'&&Number.isSafeInteger(v.amountMinor)&&display.length===0,'Invalid archive receipt');
