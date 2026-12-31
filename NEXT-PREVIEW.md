@@ -545,3 +545,34 @@ Workers and Chromium verified 1,000 eight-line invoices plus a subsequent
 receipt (1,001 documents), balanced ledger, resumable encrypted archive of
 5,644,734 plaintext bytes / 7,526,509 encrypted bytes and exact re-import.
 No production capacity, network or CPU claim follows from local timing.
+
+### Fiscal periods, closing and carry-forward
+The owner explicitly opens/selects a consecutive fiscal period from Settings;
+existing source records and numbering are not rewritten. A prior open period
+can be intentionally reselected, whereas a financially closed period cannot
+be reactivated. Open POS shifts block activation. The company date fields
+cannot bypass the fiscal registry once records exist. The actual Saudi date
+is the default and posting must fall in the selected period. Opening a new
+period does not close the previous one or duplicate opening balances.
+
+An explicit preview computes actual period Income/Expense balances from
+sealed source GL and general journals (excluding reserved closing journals).
+The owner confirms the exact preview; the server recomputes it and verifies
+the fiscal revision, then posts balanced deterministic closing batches to
+retained earnings (3200) and seals the period in the same transaction. A
+reserved close journal cannot be manually posted or reversed. Closing is
+allowed only after the period ends and earlier inactive periods are closed;
+2027 receipts may settle 2026 receivables without changing the original
+fiscal document. Opening balances are derived from prior dated GL, not
+posted again. Period movement and closing balances are displayed separately.
+
+Archive v33 preserves immutable fiscal periods and audit-linked activation/
+closure events; v32 remains readable and is still emitted for legacy tenants
+without a fiscal registry. Historical replay uses each document/journal's
+active period at its actual audit position; closing journals are separately
+validated against the real source ledger, exact plan, ordered posting evidence
+and immutable closure receipt. The full isolated multi-engine fixture tested
+2026→2027 with concurrent activation and closure, previous-year receivable,
+reserved stock order fulfillment, POS guard and full financial recovery.
+This is not tax clearance or Saudi statutory certification, nor a substitute
+for an accountant's approval of the close and financial statements.

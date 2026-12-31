@@ -184,3 +184,5 @@ kbd{white-space:nowrap;border:1px solid #ffffff35;padding:2px 6px;border-radius:
  .app-icon .orb{width:clamp(68px,min(22vw,10.2svh),145px)}
  .app-title{font-size:clamp(12px,2.1vw,16px)}
 }
+
+.fiscal-period-list h4{margin:16px 0 8px}.fiscal-period-list .actions{gap:5px;flex-wrap:nowrap}.fiscal-period-detail{margin-top:15px}.fiscal-period-detail:empty{display:none}.fiscal-period-detail .workspace-panel{background:#fffaf2b5}.fiscal-period-detail .workspace-table{margin-bottom:12px}.fiscal-period-detail .pagination{margin:12px 0}.fiscal-period-list .field-note,.fiscal-period-detail .field-note{font-size:12px;color:#755844}

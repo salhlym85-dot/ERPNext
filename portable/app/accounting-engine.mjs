@@ -2,6 +2,7 @@
 // Integration must preserve existing source-document GL and subledgers.
 const ok=(v,m)=>{if(!v)throw Error(m);};
 const MAX=1_000_000_000_000;
+const FISCAL_CLOSE_PREFIX='NEXT-FISCAL-CLOSE:';
 const integer=n=>Number.isSafeInteger(n)&&n>=0&&n<=MAX;
 const validId=s=>typeof s==='string'&&/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,95}$/.test(s);
 const validDate=s=>typeof s==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(s)&&Number.isFinite(Date.parse(s))&&new Date(s).toISOString().slice(0,10)===s;
@@ -61,6 +62,7 @@ function account(db,a,id){ok(typeof id==='string'&&/^\d{4,12}$/.test(id),'Invali
 export function readJournal(db,a,id){const row=db.rows('SELECT * FROM g_journal WHERE tenant=? AND id=? AND sealed=1',a.tenant,id)[0];if(!row)return null;return {...row,lines:db.rows('SELECT account,debit,credit FROM g_line WHERE tenant=? AND id=? ORDER BY idx',a.tenant,id)};}
 export function postGeneralJournal(db,a,v,restoreCreated=null){
  authorize(a,'journal:post');
+ ok(!String(v?.requestId??'').startsWith(FISCAL_CLOSE_PREFIX)||a.capabilities.includes('fiscal:close')&&v.kind==='Manual Journal','Reserved fiscal closing journal request');
  ok(strict(v,['requestId','kind','date','memo','lines','original'])&&validId(v.requestId)&&['Manual Journal','Opening Balance','Cash Transfer','Reversal'].includes(v.kind)&&validDate(v.date)&&validDate(a.openFrom)&&validDate(a.openTo)&&v.date>=a.openFrom&&v.date<=a.openTo&&a.currency==='SAR'&&typeof v.memo==='string'&&v.memo.trim()===v.memo&&v.memo.length>=1&&v.memo.length<=256,'Invalid journal input');
  return db.transaction(()=>{
   ok(restoreCreated===null||typeof restoreCreated==='string'&&Number.isFinite(Date.parse(restoreCreated))&&new Date(restoreCreated).toISOString()===restoreCreated,'Invalid archived journal timestamp');
@@ -68,7 +70,7 @@ export function postGeneralJournal(db,a,v,restoreCreated=null){
   let lines=v.lines;
   if(v.kind==='Reversal'){
    ok(validId(v.original)&&Array.isArray(lines)&&lines.length===0,'Invalid reversal request');
-   const old=readJournal(db,a,v.original);ok(old&&old.kind!=='Reversal'&&old.kind!=='Opening Balance'&&v.date>=old.date,'Invalid reversal original');
+   const old=readJournal(db,a,v.original);ok(old&&old.kind!=='Reversal'&&old.kind!=='Opening Balance'&&!old.request.startsWith(FISCAL_CLOSE_PREFIX)&&v.date>=old.date,'Invalid reversal original');
    ok(!db.rows('SELECT 1 FROM g_journal WHERE tenant=? AND original=?',a.tenant,v.original).length,'Original journal already reversed');
    lines=old.lines.map(r=>({account:r.account,debit:r.credit,credit:r.debit}));
   }else ok(v.original===null,'Invalid original journal');
