@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {nodeStore} from '../src/node-store.mjs';
-import {initializeWorkspace,saveCompany,saveParty,saveItem,issueStockEntry,createWorkspacePOSTerminal,setWorkspacePOSPrice,openWorkspacePOSShift,postWorkspacePOSSale,postWorkspacePOSRefund,closeWorkspacePOSShift,readWorkspacePOS,workspaceState,workspaceExport,restoreWorkspace,workspacePrint,issueReturn,issueInvoice,issueCreditRefund} from '../app/workspace.mjs';
+import {initializeWorkspace,saveCompany,saveParty,saveItem,issueStockEntry,createWorkspacePOSTerminal,setWorkspacePOSPrice,openWorkspacePOSShift,postWorkspacePOSSale,postWorkspacePOSRefund,closeWorkspacePOSShift,readWorkspacePOS,workspaceState,readWorkspaceNotifications,workspaceExport,restoreWorkspace,workspacePrint,issueReturn,issueInvoice,issueCreditRefund} from '../app/workspace.mjs';
 const owner={tenant:'WS-00000001-0000-4000-8000-000000000000',login:'owner',role:'owner'},cashier={...owner,login:'cashier',role:'sales'},other={...owner,login:'other',role:'sales'},date='2026-12-01';
 test('actual mixed POS sale and partial supervisor refund exactly reconcile shared stock, GL, AR and cash close',()=>{
  const db=nodeStore();try{
@@ -36,7 +36,8 @@ test('actual mixed POS sale and partial supervisor refund exactly reconcile shar
  assert.throws(()=>closeWorkspacePOSShift(db,cashier,close),/requires reason/);const closed=closeWorkspacePOSShift(db,cashier,{...close,reason:'Cash count variance'});
  assert.equal(JSON.parse(closed.result).differenceMinor,-100);assert.deepEqual(workspaceState(db,owner),prior);
  assert.throws(()=>postWorkspacePOSSale(db,cashier,{...sale,requestId:'after'}),/closed/);assert.equal(postWorkspacePOSSale(db,cashier,sale).replayed,true);
- const b={...owner,tenant:'WS-00000002-0000-4000-8000-000000000000'},archive=workspaceExport(db,owner);assert.equal(archive.schemaVersion,29);
+ const nq={includeMuted:false,includeDismissed:false};assert.equal(readWorkspaceNotifications(db,owner,nq).unread,1);assert.equal(readWorkspaceNotifications(db,owner,nq).entries.length,1);assert.equal(readWorkspaceNotifications(db,cashier,nq).unread,0);
+ const b={...owner,tenant:'WS-00000002-0000-4000-8000-000000000000'},archive=workspaceExport(db,owner);assert.equal(archive.schemaVersion,30);
  const tamper=structuredClone(archive);tamper.data.ps_sale[0].result='{}';assert.throws(()=>restoreWorkspace(db,b,tamper),/POS/);assert.equal(workspaceState(db,b).company,null);
  assert.equal(restoreWorkspace(db,b,archive).restored,7);assert.deepEqual(workspaceState(db,b).ledger,prior.ledger);
  assert.equal(readWorkspacePOS(db,b).shifts[0].summary.expectedCashMinor,10000);assert.equal(readWorkspacePOS(db,b).shifts[0].summary.differenceMinor,-100);

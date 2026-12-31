@@ -93,3 +93,15 @@ export function deactivateWorkspaceMember(db,actor,input){
   return {ok:true};
  });
 }
+
+// Directory proof is scoped to the authenticated tenant. Return only the
+// active recipient identity, never credentials or session information.
+export function verifyMessageRecipient(db,a,v){
+ init(db);ok(a&&validLogin(a.login)&&validLogin(v?.recipient)&&v.recipient!==a.login,'Permission denied');
+ const row=db.rows('SELECT login,tenant,active FROM directory_user WHERE login=? AND tenant=? AND active=1',v.recipient,a.tenant)[0];
+ ok(row,'Permission denied');return {login:row.login,tenant:row.tenant,active:true};
+}
+export function listMessageRecipients(db,a){
+ init(db);ok(a&&validLogin(a.login),'Permission denied');
+ return db.rows('SELECT login,role FROM directory_user WHERE tenant=? AND active=1 AND login<>? ORDER BY login',a.tenant,a.login);
+}

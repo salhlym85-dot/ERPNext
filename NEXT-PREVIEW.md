@@ -294,3 +294,37 @@ payment/credit allocation from exact sources. Existing ordinary receipt/
 supplier payment and voucher UI remain unchanged. New multi-reference
 voucher printing, advances, refunds, cross-currency/fees, and screen
 integration follow separately; no incomplete screen is activated.
+
+### Settings, internal communication and factual alerts (archive v30)
+- Company presentation defaults (language, density, page length, display timezone)
+  and notification rules are typed, versioned, owner-controlled. Each user has
+  independent preferences; fiscal company settings are still managed by the
+  existing company engine. Visual settings are API-backed and will be applied by
+  the dedicated Settings/UI phase; this update does not introduce mock screens.
+- Internal text messages are restricted to active users in the authenticated
+  tenant. Reply membership, message read/archive history and derived
+  notifications are enforced server-side. No external mail, push or WhatsApp
+  transport is implied. Notes are author-private in the application, or
+  deliberately shared by authorized staff. A linked document is visible only
+  under its existing read permissions. Notes retain immutable revision history.
+- Owner-only business archives include all messages, notes, and settings (even
+  author-private notes). Private here describes application visibility, **not**
+  a personal secret vault. Archive restoration preserves historical authors
+  and participants; it does not recreate login credentials or assign old
+  private records to the new workspace owner. Do not store credentials or
+  personal secrets in business messages/notes. Recovery identity mapping and
+  external backup automation require separately verified administration work.
+- Stock alerts use the latest actual physical stock balance per item/warehouse
+  with observed movement history (only item/warehouse pairs with recorded
+  stock movements); overdue POS drafts use server creation time and persisted
+  finalization, and cash variance is based on actual shift closing. The first
+  two are evaluated when an authorized accounting user reads the inbox, with
+  an append-only open/resolved episode, not one notification on every poll.
+  They do not promise detection of a transient state between observations.
+  Muting/dismissing is personal and separate from resolution; recurring
+  observed conditions get a new notice. No external delivery or idle scheduled
+  polling is claimed. The archive independently replays policy and observed
+  facts against historic source events.
+- Inbox reads support bounded pages (default and max 100; cursor `before`);
+  older histories are not silently deleted. For notes, use last returned ID as
+  next cursor. Existing preview archive size limits still apply.

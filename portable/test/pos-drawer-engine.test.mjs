@@ -23,7 +23,7 @@ test('supervisor drawer paid-in/out posts balanced cash transfers exactly once a
  const close=closeWorkspacePOSShift(db,cashier,{requestId:'close',shift:shift.id,countedCashMinor:15000,reason:''});assert.equal(JSON.parse(close.result).differenceMinor,0);assert.deepEqual(workspaceState(db,owner),after);
  assert.match(workspacePrint(db,cashier,incoming.id),/50.00/);assert.match(workspacePrint(db,cashier,close.id),/80.00/);
  assert.throws(()=>postWorkspacePOSDrawer(db,owner,{...cmd,requestId:'closed'}),/closed/);
- const b={...owner,tenant:'WS-00000002-0000-4000-8000-000000000000'},archive=workspaceExport(db,owner);assert.equal(archive.schemaVersion,29);
+ const b={...owner,tenant:'WS-00000002-0000-4000-8000-000000000000'},archive=workspaceExport(db,owner);assert.equal(archive.schemaVersion,30);
  const bad=structuredClone(archive);bad.data.ps_drawer[0].result='{}';assert.throws(()=>restoreWorkspace(db,b,bad),/POS archive event parity/);assert.equal(workspaceState(db,b).company,null);
  restoreWorkspace(db,b,archive);assert.deepEqual(workspaceState(db,b).ledger,after.ledger);assert.equal(readWorkspacePOS(db,b).shifts[0].summary.expectedCashMinor,15000);
  }finally{db.close();}

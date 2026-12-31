@@ -96,7 +96,7 @@ try{
  assert.equal(po.result.id,'PO-2026-000001');const beforePO=await state(fourth);
  await data('trade-invoice',{requestId:'po-invoice',order:po.result.id,date},fourth);
  const tradeState=await state(fourth);assert.equal(tradeState.stocks[0].qty,beforePO.stocks[0].qty+1);assert.equal(tradeState.commercial.length,3);assert.equal(tradeState.commercial.find(d=>d.id===o.result.id).linkedInvoice,inv.result.id);
- const tradeArchive=await (await req('/api/export','GET',undefined,fourth)).json();assert.equal(tradeArchive.payload.schemaVersion,29);
+ const tradeArchive=await (await req('/api/export','GET',undefined,fourth)).json();assert.equal(tradeArchive.payload.schemaVersion,30);
  const reg5=await post('register',{login:'owner5'},'');const fifth=reg5.headers.get('set-cookie').split(';')[0];const restoreTrade=await data('restore',tradeArchive,fifth);
  assert.equal(restoreTrade.result.restored,8);const recoveredTrade=await state(fifth);assert.notEqual(recoveredTrade.commercial[0].party.tenant,tradeState.commercial[0].party.tenant);const withoutTenant=x=>x.map(d=>({...d,party:{...d.party,tenant:'mapped'}}));assert.deepEqual(withoutTenant(recoveredTrade.commercial),withoutTenant(tradeState.commercial));assert.deepEqual((await state(fifth)).ledger,tradeState.ledger);
  // Unified general journals and financial source documents in an isolated workspace.
@@ -124,7 +124,7 @@ try{
  assert.deepEqual(ledgerByAccount.get('1102 - الصندوق'),{account:'1102 - الصندوق',debit:116500,credit:25000});
  assert.deepEqual(ledgerByAccount.get('1105 - البنك'),{account:'1105 - البنك',debit:20000,credit:0});
  assert.equal(unified.journals.length,4);assert.equal(unified.ledger.reduce((n,r)=>n+r.debit-r.credit,0),0);
- const journalArchive=await (await req('/api/export','GET',undefined,sixth)).json();assert.equal(journalArchive.payload.schemaVersion,29);
+ const journalArchive=await (await req('/api/export','GET',undefined,sixth)).json();assert.equal(journalArchive.payload.schemaVersion,30);
  const reg7=await post('register',{login:'owner7'},'');const seventh=reg7.headers.get('set-cookie').split(';')[0];
  const corrupt=structuredClone(journalArchive);corrupt.payload.data.g_line[0].debit+=1;corrupt.sha256=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(corrupt.payload)))),x=>x.toString(16).padStart(2,'0')).join('');
  assert.equal((await req('/api/restore','POST',corrupt,seventh)).status,409);assert.equal((await state(seventh)).company,null);
@@ -170,7 +170,7 @@ try{
  const branchNote=(await data('return',{requestId:'branch-return',original:branchInvoice.id,date,lines:[{originalLineIndex:0,quantity:'1'}]},eighth)).result;
  assert.equal(branchNote.stocks[0].valueDiffMinor,5125);assert.equal(branchNote.stocks[0].warehouse,'BRANCH');
  const transferState=await state(eighth);assert.equal(transferState.stocks.find(x=>x.item==='TT'&&x.warehouse==='BRANCH').qty,7);assert.equal(transferState.stocks.find(x=>x.item==='TT'&&x.warehouse==='BRANCH').value,35875);
- const transferArchive=await (await req('/api/export','GET',undefined,eighth)).json();assert.equal(transferArchive.payload.schemaVersion,29);
+ const transferArchive=await (await req('/api/export','GET',undefined,eighth)).json();assert.equal(transferArchive.payload.schemaVersion,30);
  assert.equal(transferArchive.payload.data.p_gl.filter(x=>x.id===tr[0].result.id).length,0);assert.equal(transferArchive.payload.data.p_ple.filter(x=>x.id===tr[0].result.id).length,0);
  const reg9=await post('register',{login:'owner9'},'');const ninth=reg9.headers.get('set-cookie').split(';')[0];
  const wrongTransfer=structuredClone(transferArchive);wrongTransfer.payload.data.p_stock.find(x=>x.id===tr[0].result.id&&x.quantity>0).value_diff+=1;
@@ -192,7 +192,7 @@ try{
  const countZero={requestId:'count-zero',date,differenceAccount:'5300',memo:'No difference',lines:[{item:'TT',warehouse:'MAIN',expectedSeq:counted.stocks.find(x=>x.item==='TT'&&x.warehouse==='MAIN').seq,expectedQuantity:5,countedQuantity:5,receiptRateMinor:null}]};
  const zero=(await data('stock-count',countZero,ninth)).result;assert.equal(zero.id,'SC-2026-000002');assert.equal(zero.receiptDoc,null);assert.equal(zero.issueDoc,null);
  const countFinal=await state(ninth);assert.deepEqual(countFinal.ledger,counted.ledger);assert.deepEqual(countFinal.stocks,counted.stocks);assert.equal(countFinal.inventoryCounts.length,2);
- const countArchive=await (await req('/api/export','GET',undefined,ninth)).json();assert.equal(countArchive.payload.schemaVersion,29);
+ const countArchive=await (await req('/api/export','GET',undefined,ninth)).json();assert.equal(countArchive.payload.schemaVersion,30);
  const reg10=await post('register',{login:'owner10'},'');const tenth=reg10.headers.get('set-cookie').split(';')[0];
  const wrongCount=structuredClone(countArchive);const tamperedResult=JSON.parse(wrongCount.payload.data.w_count[0].result);tamperedResult.lines[0].afterValueMinor+=1;wrongCount.payload.data.w_count[0].result=JSON.stringify(tamperedResult);
  wrongCount.sha256=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(wrongCount.payload)))),x=>x.toString(16).padStart(2,'0')).join('');
@@ -212,7 +212,7 @@ try{
  assert.deepEqual(await state(tenth),afterReserve);
  const converted=(await data('trade-invoice',{requestId:'reserved-invoice',order:reservedOrder.id,date},tenth)).result;
  const consumed=await state(tenth);assert.equal(consumed.stocks.find(x=>x.item==='TT'&&x.warehouse==='MAIN').reserved,0);assert.equal(consumed.stocks.find(x=>x.item==='TT'&&x.warehouse==='MAIN').qty,2);assert.equal(consumed.reservations.find(x=>x.event==='Consume').invoice,converted.id);
- const reservationArchive=await (await req('/api/export','GET',undefined,tenth)).json();assert.equal(reservationArchive.payload.schemaVersion,29);
+ const reservationArchive=await (await req('/api/export','GET',undefined,tenth)).json();assert.equal(reservationArchive.payload.schemaVersion,30);
  const reg11=await post('register',{login:'owner11'},'');const eleventh=reg11.headers.get('set-cookie').split(';')[0];
  const corruptReserve=structuredClone(reservationArchive);const corrupted=JSON.parse(corruptReserve.payload.data.w_reservation[0].result);corrupted.lines[0].afterReserved=9;corruptReserve.payload.data.w_reservation[0].result=JSON.stringify(corrupted);
  corruptReserve.sha256=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(corruptReserve.payload)))),x=>x.toString(16).padStart(2,'0')).join('');
@@ -577,7 +577,48 @@ try{
  const finalProjectResult=await (await req('/api/project-report','POST',reportQuery,twelfth)).json();assert.equal(finalProjectResult.projects.find(p=>p.id===otherProject.id).revenueMinor,49380);
  fs=await state(twelfth);bank=await (await req('/api/bank-state','GET',undefined,twelfth)).json();
 
- const fa=await (await req('/api/export','GET',undefined,twelfth)).json();assert.equal(fa.payload.schemaVersion,29);
+ // Settings, notifications, internal inbox and notes use trusted directory identities.
+ const settings=await data('settings-read',{},twelfth),settingsCmd={scope:'company',expectedRevision:0,value:{...settings.company.value,language:'en',alerts:{...settings.company.value.alerts,stockLow:true,stockThreshold:1}}};
+ assert.equal((await req('/api/settings-save','POST',{...settingsCmd,requestId:'forbidden'},cashierCookie)).status,403);
+ const settingsRace=await Promise.all(Array.from({length:12},(_,i)=>req('/api/settings-save','POST',{...settingsCmd,requestId:'settings-'+i},twelfth)));
+ assert.equal(settingsRace.filter(r=>r.status===200).length,1);assert.equal(settingsRace.filter(r=>r.status===409).length,11);
+ const savedSettings=await data('settings-read',{},twelfth);assert.equal(savedSettings.company.revision,1);
+ const nq={includeMuted:false,includeDismissed:false};
+ const alerts=await Promise.all(Array.from({length:12},()=>data('notifications',nq,twelfth)));for(const x of alerts)assert.deepEqual(x,alerts[0]);
+ assert.equal(alerts[0].entries.filter(x=>x.sourceType==='POSClose').length,1);
+ const low=alerts[0].entries.find(x=>x.sourceType==='StockLow'&&x.sourceId==='POS-A');assert.equal(low.business.fact.quantity,0);
+ assert.equal((await data('notifications',nq,cashierCookie)).entries.length,0);
+ await data('settings-save',{requestId:'disable-low',scope:'company',expectedRevision:1,value:{...savedSettings.company.value,alerts:{...savedSettings.company.value.alerts,stockLow:false}}},twelfth);
+ assert.equal((await data('notifications',nq,twelfth)).entries.filter(x=>x.sourceType==='StockLow').length,0);
+ const resolved=await data('notifications',{...nq,includeResolved:true},twelfth);assert.equal(resolved.entries.find(x=>x.id===low.id).resolved,true);
+ await data('settings-save',{requestId:'enable-low',scope:'company',expectedRevision:2,value:savedSettings.company.value},twelfth);
+ const renewed=await data('notifications',nq,twelfth);assert.notEqual(renewed.entries.find(x=>x.sourceId==='POS-A').id,low.id);
+ const personal={requestId:'personal-dense',scope:'user',expectedRevision:0,value:{language:'ar',density:'compact',pageSize:50,mutedCategories:['messages']}};
+ await data('settings-save',personal,cashierCookie);assert.equal((await data('settings-read',{},cashierCookie)).effective.density,'compact');assert.equal((await data('settings-read',{},twelfth)).effective.density,'comfortable');
+ const recipients=await (await req('/api/message-recipients','GET',undefined,twelfth)).json();assert.ok(recipients.recipients.some(x=>x.login==='poscashier'));assert.ok(!recipients.recipients.some(x=>x.login==='journalviewer'||x.key_hash));
+ const mc={requestId:'send-message',recipient:'poscashier',parent:null,subject:'رسالة داخلية',body:'Plain <b>text</b>'};
+ assert.equal((await req('/api/message-send','POST',{...mc,recipient:'journalviewer'},twelfth)).status,403);
+ const mr=await Promise.all(Array.from({length:12},()=>data('message-send',mc,twelfth)));assert.equal(mr.filter(x=>!x.result.replayed).length,1);
+ const msg=mr[0].result;assert.equal((await data('messages',{includeArchived:false},cashierCookie)).messages[0].body,mc.body);
+ assert.equal((await data('messages',{includeArchived:false},vc)).messages.length,0);
+ assert.equal((await data('notifications',nq,cashierCookie)).entries.length,0);
+ const muted=await data('notifications',{...nq,includeMuted:true},cashierCookie);assert.equal(muted.entries.length,1);assert.ok(!JSON.stringify(muted).includes(mc.body));
+ await data('message-mark',{requestId:'read-message',message:msg.id,state:'Read'},cashierCookie);
+ assert.equal((await data('notifications',{...nq,includeMuted:true},cashierCookie)).unread,0);
+ await data('message-send',{requestId:'reply-message',recipient:'owner12',parent:msg.id,subject:'Re',body:'Confirmed'},cashierCookie);
+ const own={requestId:'private-note',visibility:'Private',referenceType:'Workspace',referenceId:null,title:'My note',body:'Private body'};
+ const noteEntry=(await data('note-create',own,cashierCookie)).result;
+ assert.equal((await data('notes',{includeArchived:false},twelfth)).length,0);
+ assert.equal((await req('/api/note-revise','POST',{requestId:'steal-note',note:noteEntry.id,expectedRevision:1,title:'Bad',body:'Bad',archived:false},twelfth)).status,403);
+ const team=(await data('note-create',{...own,requestId:'team-note',visibility:'Team',referenceType:'Document',referenceId:posSale.invoice,title:'Linked note'},twelfth)).result;
+ assert.equal((await data('notes',{includeArchived:false},cashierCookie)).find(x=>x.id===team.id).referenceId,posSale.invoice);
+ const purchaseNote=(await data('note-create',{...own,requestId:'purchase-note',visibility:'Team',referenceType:'Document',referenceId:bp[0].result.id,title:'Purchase only'},twelfth)).result;
+ assert.ok(!(await data('notes',{includeArchived:false},cashierCookie)).some(x=>x.id===purchaseNote.id));
+ assert.equal((await req('/api/note-create','POST',{...own,requestId:'forbidden-document-note',referenceType:'Document',referenceId:bp[0].result.id},cashierCookie)).status,403);
+ const inactive=await data('member/create',{login:'inactivecontact',role:'viewer'},twelfth);await data('member/deactivate',{login:inactive.login},twelfth);
+ assert.equal((await req('/api/message-send','POST',{...mc,recipient:inactive.login,requestId:'inactive'},twelfth)).status,403);
+ const messageFinal=await data('messages',{includeArchived:false},cashierCookie),noticeFinal=await data('notifications',{...nq,includeMuted:true},cashierCookie),noteFinal=await data('notes',{includeArchived:false},cashierCookie);
+ const fa=await (await req('/api/export','GET',undefined,twelfth)).json();assert.equal(fa.payload.schemaVersion,30);
  assert.equal(fa.payload.data.p_stock.filter(x=>x.id===billF.id||x.id===bp[0].result.id).length,0);
  assert.equal(fa.payload.data.p_ple.filter(x=>[rp[0].result.id,r2.id,dp[0].result.id].includes(x.id)).length,0);
  const reg13=await post('register',{login:'owner13'},'');const thirteenth=reg13.headers.get('set-cookie').split(';')[0];
@@ -627,6 +668,9 @@ try{
  const cartTamper=structuredClone(fa);cartTamper.payload.data.ps_cart_final[0].result='{}';
  cartTamper.sha256=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(cartTamper.payload)))),x=>x.toString(16).padStart(2,'0')).join('');
  assert.equal((await req('/api/restore','POST',cartTamper,thirteenth)).status,409);assert.equal((await state(thirteenth)).company,null);
+ const alertTamper=structuredClone(fa);alertTamper.payload.data.z_alert[0].input='{}';
+ alertTamper.sha256=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(alertTamper.payload)))),x=>x.toString(16).padStart(2,'0')).join('');
+ assert.equal((await req('/api/restore','POST',alertTamper,thirteenth)).status,409);assert.equal((await state(thirteenth)).company,null);
  const drawerTamper=structuredClone(fa);drawerTamper.payload.data.ps_drawer[0].result='{}';
  drawerTamper.sha256=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(drawerTamper.payload)))),x=>x.toString(16).padStart(2,'0')).join('');
  assert.equal((await req('/api/restore','POST',drawerTamper,thirteenth)).status,409);assert.equal((await state(thirteenth)).company,null);
@@ -661,6 +705,9 @@ try{
  await post('logout',{},cookie);assert.equal((await req('/api/state')).status,401);
  const login=await post('login',{login:'owner',key:account.key},'');cookie=login.headers.get('set-cookie').split(';')[0];assert.deepEqual(await state(),st);
  await mf.dispose();mf=start();assert.deepEqual(await state(),st);assert.equal((await state(other)).documents.length,5);assert.deepEqual((await state(fourth)).ledger,tradeState.ledger);assert.deepEqual((await state(sixth)).ledger,unified.ledger);assert.equal((await state(seventh)).journals.length,5);assert.deepEqual((await state(eighth)).stocks,transferState.stocks);assert.deepEqual((await state(ninth)).stocks,countFinal.stocks);assert.equal((await state(tenth)).inventoryCounts.length,3);assert.deepEqual((await state(eleventh)).reservations,consumed.reservations);assert.deepEqual((await state(twelfth)).stocks,fs.stocks);assert.deepEqual((await state(thirteenth)).ledger,fs.ledger);
+ assert.deepEqual(await data('messages',{includeArchived:false},cashierCookie),messageFinal);
+ assert.deepEqual(await data('notifications',{...nq,includeMuted:true},cashierCookie),noticeFinal);
+ assert.deepEqual(await data('notes',{includeArchived:false},cashierCookie),noteFinal);
  assert.deepEqual(await (await req('/api/pos-carts','POST',{},twelfth)).json(),cartFinal);
  assert.deepEqual(await (await req('/api/pos-read','POST',{},twelfth)).json(),posFinal);
  assert.deepEqual(await (await req('/api/manufacturing-read','POST',{},twelfth)).json(),manufacturingFinal);
@@ -676,5 +723,5 @@ try{
  assert.deepEqual(await (await req('/api/bank-state','GET',undefined,twelfth)).json(),bank);
  assert.deepEqual((await (await req('/api/bank-state','GET',undefined,thirteenth)).json()).legs,bank.legs);
  if(process.env.NEXT_BROWSER_PROOF==='1'){const url=String(await mf.ready).replace('0.0.0.0','127.0.0.1');const r=await promisify(execFile)('python3',[join(here,'workspace-browser.py'),url],{cwd:repo,maxBuffer:1024*1024,timeout:90000});console.log(r.stdout);}
- console.log('PASS: persistent workspace signup, invoice, return, supplier payment, voucher print, commercial order conversion, unified chart/general journal/transfer/reversal, stock receipt/issue/transfer/count/reservation FIFO, separate physical fulfillment, partial billing, financial cancellation, physical source returns, multi-invoice payment and explicit credit settlement, cash credit refund and advance application, direct paid expense and reversal, private employment, compensation, attendance, payroll settlement and employee reimbursements, fixed assets depreciation and disposal, project income/cost attribution, tasks and time overlap protection, rental booking/return and exact once linked billing, atomic BOM manufacturing FIFO conversion, POS mixed tender and supervisor refund/close, persistent table drafts and kitchen delta/atomic checkout, cash drawer transfer/correction, bank statement reconciliation and release, immutable historical names, encrypted archive restore replay, tamper rejection/empty-only/role/tenant isolation, re-export/recovery, post-recovery sequence, logout and restart');
+ console.log('PASS: persistent workspace signup, invoice, return, supplier payment, voucher print, commercial order conversion, unified chart/general journal/transfer/reversal, stock receipt/issue/transfer/count/reservation FIFO, separate physical fulfillment, partial billing, financial cancellation, physical source returns, multi-invoice payment and explicit credit settlement, cash credit refund and advance application, direct paid expense and reversal, private employment, compensation, attendance, payroll settlement and employee reimbursements, fixed assets depreciation and disposal, project income/cost attribution, tasks and time overlap protection, rental booking/return and exact once linked billing, atomic BOM manufacturing FIFO conversion, POS mixed tender and supervisor refund/close, persistent table drafts and kitchen delta/atomic checkout, cash drawer transfer/correction, settings concurrency, internal messages/notes scopes, observed stock alerts/resolution/reopening, bank statement reconciliation and release, immutable historical names, encrypted archive restore replay, tamper rejection/empty-only/role/tenant isolation, re-export/recovery, post-recovery sequence, logout and restart');
 }finally{await mf?.dispose();rmSync(root,{recursive:true,force:true});}
