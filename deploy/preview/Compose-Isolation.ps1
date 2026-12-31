@@ -95,8 +95,18 @@ function Assert-NextResourceLabels {
     param([Parameter(Mandatory)]$Resource,[string]$Project,[string]$Kind,[string]$Key)
     if ($Resource.Name -cne ($Project+'_'+$Key) -or
         $Resource.Labels.'com.docker.compose.project' -cne $Project -or
-        $Resource.Labels.("com.docker.compose."+$Kind) -cne $Key -or
-        @($Resource.Options.PSObject.Properties | Where-Object {$_}).Count) { throw "Resource ownership mismatch: $Kind/$Key" }
+        $Resource.Labels.("com.docker.compose."+$Kind) -cne $Key) { throw "Resource ownership mismatch: $Kind/$Key" }
+    # Compose 5 / Docker Desktop materializes these two default bridge options.
+    # Admit only the observed non-shared IPv4 bridge profile; no arbitrary driver options.
+    foreach ($option in @($Resource.Options.PSObject.Properties | Where-Object {$_})) {
+        if ($Kind -cne 'network' -or -not (
+            ($option.Name -ceq 'com.docker.network.enable_ipv4' -and [string]$option.Value -ceq 'true') -or
+            ($option.Name -ceq 'com.docker.network.enable_ipv6' -and [string]$option.Value -ceq 'false')
+        )) { throw "Unexpected resource driver option: $Kind/$Key" }
+    }
+    if ($Kind -ceq 'network' -and ($Resource.Internal -or $Resource.Attachable -or $Resource.EnableIPv6 -or $Resource.EnableIPv4 -eq $false)) {
+        throw "Unexpected network profile: $Key"
+    }
 }
 function Assert-NextDockerOwnership {
     param([string]$Project,[switch]$Fresh)

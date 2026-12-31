@@ -72,6 +72,16 @@ Reject 'external Redis target' {param($m) $m.services.'queue-long'.environment=@
 Reject 'incorrect site' {param($m) $m.services.frontend.environment.FRAPPE_SITE_NAME_HEADER='production'}
 function New-Resource { [pscustomobject]@{Name='sumou-preview_sites';Labels=[pscustomobject]@{'com.docker.compose.project'=$project;'com.docker.compose.volume'='sites'};Options=$null} }
 Pass 'resource owned by project' { Assert-NextResourceLabels (New-Resource) $project volume sites }
+Pass 'actual Compose 5 bridge defaults' {
+    $n=[pscustomobject]@{Name='sumou-preview_frappe_network';Labels=[pscustomobject]@{'com.docker.compose.project'=$project;'com.docker.compose.network'='frappe_network'};Options=[pscustomobject]@{'com.docker.network.enable_ipv4'='true';'com.docker.network.enable_ipv6'='false'};EnableIPv4=$true;EnableIPv6=$false}
+    Assert-NextResourceLabels $n $project network frappe_network
+    $n.Options.'com.docker.network.enable_ipv6'='true'
+    $denied=$false;try {Assert-NextResourceLabels $n $project network frappe_network} catch {$denied=$true};if(-not $denied){throw 'IPv6 profile accepted'}
+}
+Pass 'reject arbitrary network driver option' {
+    $n=[pscustomobject]@{Name='sumou-preview_frappe_network';Labels=[pscustomobject]@{'com.docker.compose.project'=$project;'com.docker.compose.network'='frappe_network'};Options=[pscustomobject]@{'com.docker.network.bridge.name'='other'}}
+    $denied=$false;try {Assert-NextResourceLabels $n $project network frappe_network} catch {$denied=$true};if(-not $denied){throw 'Arbitrary network option accepted'}
+}
 Pass 'reject resource with foreign owner' {
     $r=New-Resource; $r.Labels.'com.docker.compose.project'='erpnext'
     $denied=$false
