@@ -49,9 +49,10 @@ code_only_modules = {
 
 develop_version = "15.x.x-develop"
 
-app_include_js = ["erpnext.bundle.js", "/assets/erpnext/js/sumou_native_desk.js", "/assets/erpnext/js/next_internal_desk.js"]
-app_include_css = ["erpnext.bundle.css", "/assets/erpnext/css/sumou_native_desk.css", "/assets/erpnext/css/next_internal_desk.css"]
-web_include_css = ["erpnext-web.bundle.css", "/assets/erpnext/css/next_login.css"]
+app_include_js = ["erpnext.bundle.js", "/assets/erpnext/js/sumou_native_desk.js", "/assets/erpnext/js/next_internal_desk.js", "/assets/erpnext/js/next_login_transition.js"]
+app_include_css = ["erpnext.bundle.css", "/assets/erpnext/css/sumou_native_desk.css", "/assets/erpnext/css/next_internal_desk.css", "/assets/erpnext/css/next_login_transition.css"]
+web_include_css = ["erpnext-web.bundle.css", "/assets/erpnext/css/next_login.css", "/assets/erpnext/css/next_login_transition.css"]
+web_include_js = ["/assets/erpnext/js/next_login.js", "/assets/erpnext/js/next_login_transition.js"]
 email_css = "email_erpnext.bundle.css"
 
 app_include_icons = [

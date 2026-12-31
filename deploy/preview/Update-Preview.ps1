@@ -80,9 +80,12 @@ foreach($line in $changes) {
         'erpnext/patches.txt',
         'erpnext/public/js/sumou_native_desk.js',
         'erpnext/public/js/next_internal_desk.js',
+        'erpnext/public/js/next_login.js',
+        'erpnext/public/js/next_login_transition.js',
         'erpnext/public/css/next_internal_desk.css',
         'erpnext/public/css/sumou_native_desk.css',
         'erpnext/public/css/next_login.css',
+        'erpnext/public/css/next_login_transition.css',
         'erpnext/locale/ar.po',
         'erpnext/public/images/next-theme/next-mark.svg',
         'erpnext/public/images/next-theme/reference-icon0.svg',
@@ -236,7 +239,7 @@ docker compose -p $project -f $candidate run --rm --no-deps backend bench --site
 Assert-Native 'Verify preview PDF renderer'
 # Verify or copy reviewed NEXT presentation assets into the shared assets directory.
 # Fixed Linux paths have no spaces; avoid embedded quotes in Windows PowerShell 5.1 native arguments.
-$assetSync='set -e; for p in js/sumou_native_desk.js js/next_internal_desk.js css/sumou_native_desk.css css/next_internal_desk.css css/next_login.css images/next-theme/next-mark.svg images/next-theme/dunes.svg images/next-theme/reference-icon0.svg images/next-theme/reference-icon1.svg images/next-theme/reference-icon2.svg images/next-theme/reference-icon3.svg images/next-theme/reference-icon4.svg images/next-theme/reference-icon5.svg images/next-theme/reference-icon6.svg images/next-theme/reference-icon7.svg images/next-theme/reference-icon8.svg images/next-theme/reference-icon9.svg images/next-theme/reference-icon10.svg images/next-theme/reference-icon11.svg images/next-theme/NotoSansArabic-Regular.ttf images/next-theme/NotoSansArabic-Bold.ttf images/next-theme/fonts.txt; do src=apps/erpnext/erpnext/public/$p; dst=sites/assets/erpnext/$p; test -f $src; mkdir -p $(dirname $dst); if ! test $src -ef $dst; then cp $src $dst; fi; test -s $dst; done'
+$assetSync='set -e; for p in js/sumou_native_desk.js js/next_internal_desk.js js/next_login.js js/next_login_transition.js css/sumou_native_desk.css css/next_internal_desk.css css/next_login.css css/next_login_transition.css images/next-theme/next-mark.svg images/next-theme/dunes.svg images/next-theme/reference-icon0.svg images/next-theme/reference-icon1.svg images/next-theme/reference-icon2.svg images/next-theme/reference-icon3.svg images/next-theme/reference-icon4.svg images/next-theme/reference-icon5.svg images/next-theme/reference-icon6.svg images/next-theme/reference-icon7.svg images/next-theme/reference-icon8.svg images/next-theme/reference-icon9.svg images/next-theme/reference-icon10.svg images/next-theme/reference-icon11.svg images/next-theme/NotoSansArabic-Regular.ttf images/next-theme/NotoSansArabic-Bold.ttf images/next-theme/fonts.txt; do src=apps/erpnext/erpnext/public/$p; dst=sites/assets/erpnext/$p; test -f $src; mkdir -p $(dirname $dst); if ! test $src -ef $dst; then cp $src $dst; fi; test -s $dst; done'
 docker compose -p $project -f $candidate run --rm --no-deps backend bash -c $assetSync
 Assert-Native 'Verify native Desk assets in shared site volume'
 Copy-Item -LiteralPath $candidate -Destination $compose -Force

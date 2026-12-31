@@ -1,0 +1,23 @@
+/* A single native Vertical Cut after successful login; reduced motion and
+   browsers lacking typed view transitions retain the native navigation. */
+@view-transition { navigation: auto; }
+html:active-view-transition-type(next-login-cut)::view-transition-old(root) {
+  animation: next-login-cut-out 320ms cubic-bezier(.22,.8,.24,1) both;
+  z-index:2;
+}
+html:active-view-transition-type(next-login-cut)::view-transition-new(root) {
+  animation: next-login-cut-in 320ms cubic-bezier(.22,.8,.24,1) both;
+  z-index:1;
+}
+@keyframes next-login-cut-out {
+  from {clip-path:inset(0 0 0 0);}
+  to {clip-path:inset(0 0 100% 0);}
+}
+@keyframes next-login-cut-in {
+  from {clip-path:inset(0 0 0 0);}
+  to {clip-path:inset(0 0 0 0);}
+}
+@media (prefers-reduced-motion:reduce) {
+  html:active-view-transition-type(next-login-cut)::view-transition-old(root),
+  html:active-view-transition-type(next-login-cut)::view-transition-new(root) {animation:none;}
+}

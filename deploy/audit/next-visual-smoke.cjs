@@ -62,6 +62,16 @@ async function routeList(page,dt) {
 }
 async function login(page){
   await page.goto(base+'/login',{waitUntil:'domcontentloaded'});
+  // Verify the actual native rendered login template before entering credentials.
+  await page.locator('body.next-login-split .next-login-brand-panel').waitFor({timeout:20000});
+  const presentation=await page.evaluate(()=>({
+    brandCount:document.querySelectorAll('.next-login-brand-panel').length,
+    nativeForm:!!document.querySelector('.for-login .form-login #login_email')&&!!document.querySelector('.for-login .form-login #login_password'),
+    horizontalOverflow:document.documentElement.scrollWidth-innerWidth,
+    split:getComputedStyle(document.querySelector('.page-content-wrapper'),'::before').clipPath,
+    frosted:getComputedStyle(document.querySelector('.for-login .page-card')).backdropFilter,
+  }));
+  if(presentation.brandCount!==1||!presentation.nativeForm||presentation.horizontalOverflow>3||!presentation.split.includes('polygon')||presentation.frosted==='none')throw Error('NEXT login presentation verification failed: '+JSON.stringify(presentation));
   await page.locator('#login_email').fill('Administrator');
   await page.locator('#login_password').fill(password);
   await page.screenshot({path:path.join(out,'login.png')});
