@@ -30,7 +30,7 @@ test('owner-only HR API domain and chronologically verified encrypted archive pa
   updateWorkspaceEmployment(db,owner,{requestId:'promote',employee:emp.employee,effective:'2026-03-01',kind:'Update',name:'Test Employee',department:'Operations',designation:'Manager'});
   const query={date:'2026-04-01'},current=readWorkspaceHR(db,owner,query);assert.equal(current[0].designation,'Manager');assert.equal(current[0].compensation.baseMinor,300000);
   assert.throws(()=>readWorkspaceHR(db,{...owner,role:'accountant'},query),/Permission denied/);assert.ok(!JSON.stringify(workspaceState(db,{...owner,role:'viewer'})).includes('Test Employee'));
-  const archive=workspaceExport(db,owner);assert.equal(archive.schemaVersion,22);const tamper=structuredClone(archive);tamper.data.h_employee[0].number='TAMPER';
+  const archive=workspaceExport(db,owner);assert.equal(archive.schemaVersion,23);const tamper=structuredClone(archive);tamper.data.h_employee[0].number='TAMPER';
   assert.throws(()=>restoreWorkspace(db,target,tamper),/Invalid HR archive parity/);assert.equal(workspaceState(db,target).company,null);
   assert.equal(restoreWorkspace(db,target,archive).restored,0);assert.deepEqual(readWorkspaceHR(db,target,query),current);
  }finally{db.close();}
