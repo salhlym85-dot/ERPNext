@@ -1,3 +1,4 @@
+import {hasModule,permittedDocument} from './entitlement-policy.mjs';
 import {initializeAlerts,alertConditionKey,activeAlertEpisodes,recordAlertEvent} from './alert-engine.mjs';
 // Operational workspace. The trusted actor is resolved by the server-side
 // directory, never accepted from browser input. All financial mutations
@@ -808,8 +809,8 @@ export function readWorkspaceSettings(db,a){const auth=settingsAuthority(a);retu
 export function readWorkspaceSettingsHistory(db,a,v){ok(allKeys(v,['scope']),'Invalid settings history');return settingsHistory(db,settingsAuthority(a),v.scope);}
 export function saveWorkspaceSettings(db,a,v){const auth=settingsAuthority(a);return db.transaction(()=>{const r=saveSettings(nested(db),auth,v);if(!r.replayed)audit(db,a,'settings.save',r.id);return r;});}
 function collaborationAuthority(a){actor(a);return {...a,capabilities:['collaboration:use',...(can(a,'accounting')?['collaboration:share']:[])]};}
-function noticeAuthority(a){actor(a);return {...a,capabilities:['notice:read','settings:read']};}
-function allowedNoteDocument(db,a,id){return !!db.rows('SELECT kind FROM p_doc WHERE tenant=? AND id=? AND sealed=1',a.tenant,id).some(r=>canSee(a,r.kind));}
+function noticeAuthority(a){actor(a);return {...a,capabilities:['notice:read','settings:read'],allowedNoticeCategories:['messages','notes','system',...(hasModule(a,'inventory')?['inventory']:[]),...(hasModule(a,'pos')?['pos']:[])]};}
+function allowedNoteDocument(db,a,id){return permittedDocument(db,a,id)&&!!db.rows('SELECT kind FROM p_doc WHERE tenant=? AND id=? AND sealed=1',a.tenant,id).some(r=>canSee(a,r.kind));}
 export function sendWorkspaceMessage(db,a,v,verifiedRecipient){const auth=collaborationAuthority(a);return db.transaction(()=>{const r=sendInternalMessage(nested(db),auth,v,verifiedRecipient);if(!r.replayed)audit(db,a,'message.send',r.id);return r;});}
 export function markWorkspaceMessage(db,a,v){const auth=collaborationAuthority(a);return db.transaction(()=>{const r=markInternalMessage(nested(db),auth,v);if(!r.replayed)audit(db,a,'message.mark',r.id);return r;});}
 export function readWorkspaceMessages(db,a,v){return internalMessages(db,collaborationAuthority(a),v);}
@@ -820,7 +821,7 @@ function drawerVarianceNotice(id,recipient){return {recipient,category:'pos',sou
 export function refreshWorkspaceNotifications(db,a){
  const auth=noticeAuthority(a);if(!can(a,'accounting'))return {created:0};
  return db.transaction(()=>{let created=0;
-  if(settingsState(db,settingsAuthority(a)).company.value.alerts.drawerVariance){
+  if(hasModule(a,'pos')&&settingsState(db,settingsAuthority(a)).company.value.alerts.drawerVariance){
    for(const row of db.rows("SELECT c.id FROM ps_close c WHERE c.tenant=? AND json_extract(c.result,'$.differenceMinor')<>0 AND NOT EXISTS(SELECT 1 FROM z_notice n WHERE n.tenant=c.tenant AND n.recipient=? AND n.source_type='POSClose' AND n.source_id=c.id AND n.event_key='variance') ORDER BY c.id",a.tenant,a.login)){
     const r=emitNotification(nested(db),{...auth,capabilities:['notice:emit']},drawerVarianceNotice(row.id,a.login));if(!r.replayed){audit(db,a,'notice.emit',r.id);created++;}
    }
@@ -832,9 +833,9 @@ export function refreshWorkspaceNotifications(db,a){
   };
   const targets=new Map();
   const add=t=>targets.set(alertConditionKey(t),t);
-  for(const row of activeAlertEpisodes(db,a))add(JSON.parse(row.input).target);
-  if(policy.stockLow)for(const r of db.rows("SELECT s.item,s.warehouse FROM p_stock s WHERE s.tenant=? AND s.balance_qty<=? AND s.seq=(SELECT MAX(x.seq) FROM p_stock x WHERE x.tenant=s.tenant AND x.item=s.item AND x.warehouse=s.warehouse) ORDER BY s.item,s.warehouse",a.tenant,policy.stockThreshold))add({type:'StockLow',item:r.item,warehouse:r.warehouse});
-  if(policy.staleDraft)for(const r of db.rows("SELECT c.id FROM ps_cart c WHERE c.tenant=? AND c.created<=? AND NOT EXISTS(SELECT 1 FROM ps_cart_final f WHERE f.tenant=c.tenant AND f.cart=c.id) ORDER BY c.id",a.tenant,new Date(Date.parse(observedAt)-policy.staleDraftHours*3600000).toISOString()))add({type:'StaleCart',cart:r.id});
+  for(const row of activeAlertEpisodes(db,a)){const target=JSON.parse(row.input).target;if(hasModule(a,target.type==='StockLow'?'inventory':'pos'))add(target);}
+  if(hasModule(a,'inventory')&&policy.stockLow)for(const r of db.rows("SELECT s.item,s.warehouse FROM p_stock s WHERE s.tenant=? AND s.balance_qty<=? AND s.seq=(SELECT MAX(x.seq) FROM p_stock x WHERE x.tenant=s.tenant AND x.item=s.item AND x.warehouse=s.warehouse) ORDER BY s.item,s.warehouse",a.tenant,policy.stockThreshold))add({type:'StockLow',item:r.item,warehouse:r.warehouse});
+  if(hasModule(a,'pos')&&policy.staleDraft)for(const r of db.rows("SELECT c.id FROM ps_cart c WHERE c.tenant=? AND c.created<=? AND NOT EXISTS(SELECT 1 FROM ps_cart_final f WHERE f.tenant=c.tenant AND f.cart=c.id) ORDER BY c.id",a.tenant,new Date(Date.parse(observedAt)-policy.staleDraftHours*3600000).toISOString()))add({type:'StaleCart',cart:r.id});
   for(const target of targets.values()){
    const row=recordAlertEvent(nested(db),{...auth,capabilities:['notice:emit']},target,policy,sources,observedAt);
    if(row){audit(db,a,'alert.observe',row.id);if(row.kind==='Open')created++;}
@@ -843,7 +844,7 @@ export function refreshWorkspaceNotifications(db,a){
  });
 }
 export function readWorkspaceNotifications(db,a,v){noticeAuthority(a);validateNotificationQuery(v);refreshWorkspaceNotifications(db,a);return notificationInbox(db,noticeAuthority(a),v);}
-export function markWorkspaceNotification(db,a,v){ok(!String(v?.requestId??'').startsWith('msg-notice:'),'Reserved message notification request');const auth=noticeAuthority(a);return db.transaction(()=>{const r=markNotification(nested(db),auth,v);if(!r.replayed)audit(db,a,'notice.mark',r.id);return r;});}
+export function markWorkspaceNotification(db,a,v){ok(!String(v?.requestId??'').startsWith('msg-notice:'),'Reserved message notification request');const auth=noticeAuthority(a);if(a.entitlement?.managed){const row=db.rows('SELECT category FROM z_notice WHERE tenant=? AND recipient=? AND id=?',a.tenant,a.login,v?.notice??'')[0];ok(row&&auth.allowedNoticeCategories.includes(row.category),'Permission denied');}return db.transaction(()=>{const r=markNotification(nested(db),auth,v);if(!r.replayed)audit(db,a,'notice.mark',r.id);return r;});}
 function workspaceLedger(db,a){
  return db.rows("SELECT account,SUM(debit) debit,SUM(credit) credit FROM (SELECT account,debit,credit FROM p_gl WHERE tenant=? UNION ALL SELECT x.code||' - '||x.name account,l.debit,l.credit FROM g_line l JOIN g_account x ON x.tenant=l.tenant AND x.code=l.account JOIN g_journal j ON j.tenant=l.tenant AND j.id=l.id WHERE l.tenant=? AND j.sealed=1) GROUP BY account ORDER BY account",a.tenant,a.tenant);
 }
@@ -1536,7 +1537,7 @@ export function restoreWorkspace(db,a,archive){
   for(const e of collabEvents){
    const t={'settings.save':'z_setting','message.send':'z_message','message.mark':'z_message_state','note.create':'z_note','note.revise':'z_note_rev','notice.mark':'z_notice_state','notice.emit':'z_notice','alert.observe':'z_alert'}[e.action],row=data[t].find(r=>r.id===e.entity),historicalActor=row?.actor??row?.sender??row?.author;
    ok(row&&historicalActor===e.actor&&validTime(row.created),'Invalid collaboration archive event');
-   const v=JSON.parse(row.input),aHistorical={...a,login:historicalActor};let r;
+   const v=JSON.parse(row.input),aHistorical={...a,entitlement:undefined,login:historicalActor};let r;
    if(t==='z_setting')r=saveSettings(nested(db),settingsAuthority(aHistorical),v,row.created);
    if(t==='z_message')r=sendInternalMessage(nested(db),collaborationAuthority(aHistorical),v,{login:v.recipient,tenant:a.tenant,active:true},row.created);
    if(t==='z_message_state')r=markInternalMessage(nested(db),collaborationAuthority(aHistorical),v,row.created);

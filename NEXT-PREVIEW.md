@@ -328,3 +328,33 @@ integration follow separately; no incomplete screen is activated.
 - Inbox reads support bounded pages (default and max 100; cursor `before`);
   older histories are not silently deleted. For notes, use last returned ID as
   next cursor. Existing preview archive size limits still apply.
+
+### Independent platform plans and entitlements
+- Platform administration requires an existing authenticated owner identity
+  matching **both** deployment variables `NEXT_PLATFORM_ADMIN_LOGIN` and
+  `NEXT_PLATFORM_ADMIN_TENANT`. Neither is configured in the published
+  preview by this change. An ordinary tenant owner is not a platform admin,
+  and platform admin endpoints never access other workspaces' financial data.
+- Custom plan revisions define bilingual names, enabled operational modules,
+  annual SAR price metadata and active-user quota, without changing core
+  financial posting. A subscription pins a specific plan revision and dates;
+  an explicit revision changes it. Trial/Active/Scheduled/Suspended/Expired
+  are evaluated in Saudi local calendar time. No automatic billing or paid
+  service is activated. Existing unassigned preview workspaces explicitly
+  remain LegacyPreview; a commercial onboarding/default-plan policy is
+  required before a production launch.
+- Authorization is enforced at the browser-facing service boundary and
+  document/notification/note read projections, separately from the existing
+  server role checks. Under a POS-only plan, the real invoice, FIFO movement,
+  VAT, receivable, payment and balanced journal still run in the private
+  engine; direct accounting/stock screens and operations are not enabled.
+  Downgrades do not delete prior data or deactivate existing users; quotas
+  block new user creation. Suspension stops new operational writes while
+  authorized history and owner backup remain available.
+- Directory metadata and plan history persist across restarts; business
+  archives preserve business records independently but do not carry or
+  recreate platform subscriptions, credentials or directory identities.
+  Platform-wide disaster recovery, branch model/quotas, role customization,
+  billing and owner UI remain separate implementation phases. User counts
+  remain subject to the existing hard preview cap of 30 stored accounts
+  per tenant, including deactivated accounts.

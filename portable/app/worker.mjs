@@ -1,3 +1,5 @@
+import {workspaceEntitlement,savePlatformPlan,savePlatformSubscription,platformCatalog,isPlatformAdmin} from './entitlement-engine.mjs';
+import {enforceWorkspaceEntitlement,projectEntitledState} from './entitlement-policy.mjs';
 import {verifyArchivePayload} from './web/archive-crypto.mjs';
 import {DurableObject} from 'cloudflare:workers';
 import {durableStore} from '../src/do-store.mjs';
@@ -34,7 +36,11 @@ export class WorkspaceDirectory extends DurableObject{
    if(path==='/login')return js({ok:true,...await signInWorkspace(db,v)});
    if(path==='/logout')return js(await signOutWorkspace(db,v.session));
    const actor=await authenticateWorkspace(db,v.session);if(!actor)return err('Authentication required',401);
-   if(path==='/validate')return js({ok:true,actor});
+   const config={login:this.env.NEXT_PLATFORM_ADMIN_LOGIN,tenant:this.env.NEXT_PLATFORM_ADMIN_TENANT};
+   if(path==='/validate')return js({ok:true,actor:{...actor,entitlement:workspaceEntitlement(db,actor.tenant),platformAdmin:isPlatformAdmin(actor,config)}});
+   if(path==='/platform/catalog')return js(platformCatalog(db,actor,config,v.input));
+   if(path==='/platform/plan')return js({ok:true,result:savePlatformPlan(db,actor,config,v.input)});
+   if(path==='/platform/subscription')return js({ok:true,result:savePlatformSubscription(db,actor,config,v.input)});
    if(path==='/message-recipient')return js({ok:true,recipient:verifyMessageRecipient(db,actor,v.input)});
    if(path==='/message-recipients')return js({ok:true,recipients:listMessageRecipients(db,actor)});
    if(path==='/members')return js({ok:true,members:listWorkspaceMembers(db,actor)});
@@ -54,7 +60,8 @@ export class OperationalWorkspace extends DurableObject{
    const {actor,input,verifiedRecipient}=await body(request,path==='/restore'?RESTORE_MAX+1024:65536);
    if(!actor||typeof actor.tenant!=='string')return err('Permission denied',403);
    initializeWorkspace(db);
-   if(path==='/state')return js(workspaceState(db,actor));
+   enforceWorkspaceEntitlement(db,actor,path.slice(1),input);
+   if(path==='/state')return js(projectEntitledState(db,actor,workspaceState(db,actor)));
    if(path==='/company')return js({ok:true,company:saveCompany(db,actor,input)});
    if(path==='/warehouse')return js({ok:true,result:saveWarehouse(db,actor,input)});
    if(path==='/party')return js({ok:true,result:saveParty(db,actor,input)});
@@ -194,6 +201,8 @@ export default {async fetch(r,env){
   }
   if(!path.startsWith('/api/'))return notFound();
   if(!actor)return err('Authentication required',401);
+  if(path==='/api/entitlement'&&method==='GET')return js({entitlement:actor.entitlement,platformAdmin:actor.platformAdmin});
+  if(['/api/platform/catalog','/api/platform/plan','/api/platform/subscription'].includes(path)&&method==='POST')return internal(directory,path.slice(4),{session,input:await body(r)});
   if(path==='/api/members'&&method==='GET')return internal(directory,'/members',{session});
   if(['/api/member/create','/api/member/deactivate'].includes(path)&&method==='POST')return internal(directory,path.slice(4),{session,input:await body(r)});
   if(path==='/api/message-recipients'&&method==='GET')return internal(directory,'/message-recipients',{session});

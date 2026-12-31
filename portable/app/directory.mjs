@@ -1,3 +1,4 @@
+import {workspaceEntitlement,HARD_MEMBER_LIMIT} from './entitlement-engine.mjs';
 // Persistent tenant directory. Generated 256-bit login keys (not user-chosen
 // passwords) are hashed, never stored or logged. Each session is independent.
 const ok=(v,msg)=>{if(!v)throw Error(msg);};
@@ -71,10 +72,12 @@ export async function createWorkspaceMember(db,actor,input,now=Date.now()){
  init(db);ok(actor?.role==='owner','Permission denied');
  ok(input&&Object.keys(input).every(k=>['login','role'].includes(k))&&validLogin(input.login)&&validRole(input.role)&&input.role!=='owner','Invalid member policy');
  const key='nxk_'+token(),hash=await digest(key);
+ const entitlement=workspaceEntitlement(db,actor.tenant,new Date(now).toISOString());
+ ok(entitlement.canWrite,'Permission denied');
  return db.transaction(()=>{
   const owner=db.rows('SELECT role,tenant,active FROM directory_user WHERE login=?',actor.login)[0];
   ok(owner?.active===1&&owner.role==='owner'&&owner.tenant===actor.tenant,'Permission denied');
-  ok(db.rows('SELECT COUNT(*) n FROM directory_user WHERE tenant=?',actor.tenant)[0].n<30,'Member limit reached');
+  ok(db.rows('SELECT COUNT(*) n FROM directory_user WHERE tenant=?',actor.tenant)[0].n<HARD_MEMBER_LIMIT&&db.rows('SELECT COUNT(*) n FROM directory_user WHERE tenant=? AND active=1',actor.tenant)[0].n<entitlement.maxUsers,'Member limit reached');
   ok(!db.rows('SELECT 1 FROM directory_user WHERE login=?',input.login).length,'Account name unavailable');
   db.run('INSERT INTO directory_user VALUES(?,?,?,?,1,?)',input.login,actor.tenant,input.role,hash,now);
   return {login:input.login,role:input.role,key};
