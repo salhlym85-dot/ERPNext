@@ -35,6 +35,7 @@ try{
  const routes=['fifo-proof','posting-proof','returns-proof'];
  mf=start(0);const before=await Promise.all(routes.map(get));console.log('LEGACY',JSON.stringify(before));await mf.dispose();mf=undefined;
  mf=start(1);const after=await Promise.all(routes.map(get));assert.deepEqual(after,before);console.log('UPGRADED',JSON.stringify(after));
+ const multi=await get('multiline-service-proof');assert.deepEqual(multi,{state:'PASS',checked:8,documents:8,gl:24,ple:8,stock:0,rollback:true});console.log('MULTILINE',JSON.stringify(multi));
  const migration=await get('migration-proof');assert.deepEqual(migration,{state:'PASS',version:1,legacyDocuments:4,legacySnapshots:4,missingSnapshotRejected:true});console.log('MIGRATION',JSON.stringify(migration));await mf.dispose();mf=undefined;
- mf=start(1);assert.deepEqual(await get('migration-proof'),migration);console.log('RESTART',JSON.stringify(migration));
+ mf=start(1);assert.deepEqual(await get('multiline-service-proof'),multi);assert.deepEqual(await get('migration-proof'),migration);console.log('RESTART',JSON.stringify(migration));
 }finally{await mf?.dispose();rmSync(root,{recursive:true,force:true});}

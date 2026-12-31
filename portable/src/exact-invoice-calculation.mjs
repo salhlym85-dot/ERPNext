@@ -25,10 +25,11 @@ export function calculateReferenceInvoice({lines,wholeUnit,taxRateBps,discount,i
  guard(Number.isSafeInteger(taxRateBps)&&taxRateBps>=0&&taxRateBps<=10000,"Invalid configured tax rate");
  const bp=BigInt(taxRateBps),denom=10000n+bp;
  const parsed=lines.map(row=>{
-  guard(row&&typeof row==="object","Invalid invoice line");
+  guard(row&&typeof row==="object"&&!Array.isArray(row),"Invalid invoice line");
+  guard(row.wholeUnit===undefined||typeof row.wholeUnit==="boolean","Invalid line quantity policy");
   const q=parseDecimal(row.quantity,6,"quantity"),rate=minorStr(row.unitPrice,"price");
   guard(q.n>0n&&q.n<=1000000000n*q.d&&rate<=LIMIT,"Invalid line quantity or price");
-  guard(!wholeUnit||q.n%q.d===0n,"Quantity cannot be a fraction for whole unit");
+  guard(!(wholeUnit||row.wholeUnit)||q.n%q.d===0n,"Quantity cannot be a fraction for whole unit");
   const gross=roundLegacy(q.n*rate,q.d);
   return {q,rate,gross};
  });

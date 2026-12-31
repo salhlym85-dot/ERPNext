@@ -61,6 +61,33 @@ export class ReferenceProof extends DurableObject {
   constructor(ctx,env){super(ctx,env);this.db=durableStore(ctx.storage);this.db.transaction(()=>{initialize(this.db);initializeCatalog(this.db);});initializePosting(this.db);}
   async fetch(request){
     const path=new URL(request.url).pathname;
+    if(path==="/multiline-service-proof"){
+      const auth={...postingAuth,tenant:"synthetic-multiline-service-worker",items:{HOURS:{wholeUnit:false,stock:false},WHOLE:{wholeUnit:true,stock:false},STOCK:{wholeUnit:true,stock:true,warehouse:"Stores"}}};
+      let checked=0;
+      for(const r of nativeCalculations.filter(c=>!c.error)){
+        for(const kind of ["Sales Invoice","Purchase Invoice"]){
+          const item=r.input.uom==="Nos"?"WHOLE":"HOURS";
+          const cmd={id:r.input.label+"-"+kind.replace(" ","-"),kind,date:"2026-12-31",lines:r.input.lines.map(([quantity,unitPrice])=>({item,quantity,unitPrice})),discount:String(r.input.discount),included:r.input.included};
+          const a=postReferenceInvoice(this.db,auth,cmd);
+          const minor=v=>Math.round(Number(v)*100);
+          check(same([a.calculation.netMinor,a.calculation.taxMinor,a.calculation.totalMinor],[minor(r.net_total),minor(r.tax),minor(r.grand)]),"Multi-line total mismatch");
+          check(same(a.calculation.lines,r.items.map(i=>({amountMinor:minor(i.amount),netMinor:minor(i.net_amount),netRateMinor:minor(i.net_rate),unitMinor:minor(i.rate)}))),"Multi-line amount mismatch");
+          check(invoiceOutstanding(this.db,auth,cmd.id)===minor(r.grand),"Multi-line outstanding mismatch");
+          const sales=kind==="Sales Invoice",accounts=auth.accounts;
+          const expected=sales?[{account:accounts.receivable,debit:minor(r.grand),credit:0},{account:accounts.revenue,debit:0,credit:minor(r.net_total)},{account:accounts.outputTax,debit:0,credit:minor(r.tax)}]:[{account:accounts.expense,debit:minor(r.net_total),credit:0},{account:accounts.payable,debit:0,credit:minor(r.grand)},{account:accounts.inputTax,debit:minor(r.tax),credit:0}];
+          check(same(a.gl,expected),"Multi-line ledger mismatch");
+          check(postReferenceInvoice(this.db,auth,cmd).replayed,"Multi-line replay duplicated");
+          checked++;
+        }
+      }
+      const count=table=>this.db.rows("SELECT COUNT(*) AS n FROM "+table+" WHERE tenant=?",auth.tenant)[0].n;
+      const before=count("p_doc");
+      const cmd={id:"multiline-failed",kind:"Sales Invoice",date:"2026-12-31",lines:[{item:"HOURS",quantity:"2.5",unitPrice:"10.50"},{item:"WHOLE",quantity:"2",unitPrice:"5"}],discount:"0"};
+      const wrapper={...this.db,run:(sql,...args)=>{if(sql.startsWith("INSERT INTO p_ple"))throw Error("forced multiline ledger failure");return this.db.run(sql,...args);}};
+      let rejected=false;try{postReferenceInvoice(wrapper,auth,cmd);}catch(e){rejected=String(e).includes("forced multiline ledger failure");}
+      check(rejected&&before===checked&&count("p_doc")===checked&&count("p_gl")===checked*3&&count("p_ple")===checked&&count("p_stock")===0,"Multi-line rollback or replay failed");
+      return Response.json({state:"PASS",checked,documents:before,gl:count("p_gl"),ple:count("p_ple"),stock:count("p_stock"),rollback:true});
+    }
     if(path==="/migration-proof"){
       const auth={...postingAuth,tenant:"synthetic-fifo-v1",items:{STOCK:{wholeUnit:true,stock:true,warehouse:"Stores",valuationMethod:"FIFO"}}};
       const version=this.db.rows("SELECT version FROM p_schema_version WHERE slot=1")[0]?.version;
@@ -200,6 +227,7 @@ export default {async fetch(request,env){
   const url=new URL(request.url);
   // Deliberately local-only test harness. Never publish this test worker.
   if(url.hostname!=="127.0.0.1" || env.LOCAL_PROOF!=="local-synthetic-only")return new Response("Not found",{status:404});
+  if(url.pathname==="/multiline-service-proof")return env.REFERENCE.getByName("fixed-synthetic-multiline-service").fetch(request);
   if(url.pathname==="/fifo-proof"||url.pathname==="/migration-proof")return env.REFERENCE.getByName("fixed-synthetic-fifo-v1").fetch(request);
   if(url.pathname==="/returns-proof")return env.REFERENCE.getByName("fixed-synthetic-returns-v1").fetch(request);
   if(url.pathname==="/posting-proof"||url.pathname==="/posting-replay")return env.REFERENCE.getByName("fixed-synthetic-posting").fetch(request);

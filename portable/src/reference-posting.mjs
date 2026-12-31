@@ -106,8 +106,18 @@ function persist(db,a,doc,kind,date,payload,result){
  return {...result,replayed:false};
 }
 function line(acc,debit,credit){cents(debit);cents(credit);OK((debit>0)!==(credit>0),"Zero or contradictory posting");return {account:acc,debit,credit};}
+function appendInvoiceGL(gl,a,calc,sales,stockPurchase,party,vat){
+ if(sales){
+  gl.push(line(party,calc.totalMinor,0),line(account(a,"revenue"),0,calc.netMinor));
+  if(calc.taxMinor)gl.push(line(vat,0,calc.taxMinor));
+ }else{
+  gl.push(line(account(a,stockPurchase?"inventory":"expense"),calc.netMinor,0),line(party,0,calc.totalMinor));
+  if(calc.taxMinor)gl.push(line(vat,calc.taxMinor,0));
+ }
+}
 export function postReferenceInvoice(db,a,command){
  OK(command&&typeof command==="object"&&!Array.isArray(command),"Invalid invoice");
+ if(Object.hasOwn(command,"lines"))return postServiceLines(db,a,command);
  const {id:doc,kind,date,item,quantity,unitPrice,discount,included=false}=command;
  id(doc);id(item);authority(a,"invoice:post",date);currency(a);
  OK(Object.keys(command).every(k=>["id","kind","date","item","quantity","unitPrice","discount","included"].includes(k)),"Unsupported invoice input");
@@ -160,15 +170,38 @@ export function postReferenceInvoice(db,a,command){
    stock={item,warehouse,seq:(prev?.seq||0)+1,quantity:sales?-q:q,balanceQty,rateMinor:rate,balanceValueMinor:balanceValue,valueDiffMinor:valueDiff};
    }
   }
-  if(sales){
-   gl.push(line(party,calc.totalMinor,0),line(account(a,"revenue"),0,calc.netMinor));
-   if(calc.taxMinor)gl.push(line(vat,0,calc.taxMinor));
-  }else{
-   gl.push(line(account(a,itemPolicy.stock?"inventory":"expense"),calc.netMinor,0),line(party,0,calc.totalMinor));
-   if(calc.taxMinor)gl.push(line(vat,calc.taxMinor,0));
-  }
+  appendInvoiceGL(gl,a,calc,sales,itemPolicy.stock,party,vat);
   const result={id:doc,kind,date,calculation:calc,gl,ple:{invoice:doc,account:party,amountMinor:calc.totalMinor},stock};
   return persist(db,a,doc,kind,date,payload,result);
+ });
+}
+// Reuse the same calculation, authority, persistence, accounting and seal.
+// Stock-bearing multi-line documents are deliberately refused until the
+// per-line SLE/COGS native workflow and migration have been proven.
+function postServiceLines(db,a,command){
+ const {id:doc,kind,date,lines,discount,included=false}=command;
+ id(doc);authority(a,"invoice:post",date);currency(a);
+ OK(Object.keys(command).every(k=>["id","kind","date","lines","discount","included"].includes(k)),"Unsupported invoice input");
+ OK(["Sales Invoice","Purchase Invoice"].includes(kind),"Unsupported invoice type");
+ OK(Array.isArray(lines)&&lines.length>0&&lines.length<=500,"Invalid invoice line count");
+ const items=lines.map(row=>{
+  OK(row&&typeof row==="object"&&!Array.isArray(row)&&Object.keys(row).every(k=>["item","quantity","unitPrice"].includes(k)),"Unsupported invoice line");
+  const item=id(row.item),policy=a.items[item];
+  OK(policy&&typeof policy.wholeUnit==="boolean"&&typeof policy.stock==="boolean","Unauthorized item");
+  OK(!policy.stock,"Multi-line stock posting requires native contract");
+  return {item,quantity:row.quantity,unitPrice:row.unitPrice,policy};
+ });
+ const taxRate=a.taxRateBps;OK(Number.isInteger(taxRate),"Tax policy unavailable");
+ const calc=calculateReferenceInvoice({lines:items.map(r=>({quantity:r.quantity,unitPrice:r.unitPrice,wholeUnit:r.policy.wholeUnit})),wholeUnit:false,taxRateBps:taxRate,discount,included});
+ OK(calc.netMinor>0&&calc.totalMinor>0,"Zero invoice not supported");
+ const payload=JSON.stringify({command:{doc,kind,date,lines:items.map(({item,quantity,unitPrice})=>({item,quantity,unitPrice})),discount,included},policy:{taxRate,accounts:a.accounts,items:items.map(r=>r.policy),currency:a.currency}});
+ return db.transaction(()=>{
+  const prior=existing(db,a,doc,payload);if(prior)return prior;
+  const sales=kind==="Sales Invoice",party=account(a,sales?"receivable":"payable"),vat=account(a,sales?"outputTax":"inputTax");
+  // The reference adapter has one authorized income/expense account and no
+  // dimensions. Native merge_similar_entries combines identical dimensions.
+  const gl=[];appendInvoiceGL(gl,a,calc,sales,false,party,vat);
+  return persist(db,a,doc,kind,date,payload,{id:doc,kind,date,calculation:calc,gl,ple:{invoice:doc,account:party,amountMinor:calc.totalMinor},stock:null});
  });
 }
 export function invoiceOutstanding(db,a,invoice){
