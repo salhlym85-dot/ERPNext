@@ -1,0 +1,170 @@
+{
+  "tenant": "reference-hrms-synthetic",
+  "company": "NEXT Visual Test Company",
+  "rangeFrom": "2026-12-29",
+  "rangeTo": "2026-12-31",
+  "employee": {
+    "id": "HR-EMP-00002",
+    "name": "NEXT Fixture Employee"
+  },
+  "salary": {
+    "id": "Sal Slip/HR-EMP-00002/00001",
+    "employee": "HR-EMP-00002",
+    "dateFrom": "2026-12-01",
+    "dateTo": "2026-12-31",
+    "currency": "SAR",
+    "paymentDays": 30.0,
+    "grossMinor": 350000,
+    "deductionsMinor": 20000,
+    "netMinor": 330000,
+    "loanMinor": 0,
+    "earnings": [
+      {
+        "component": "NEXT Fixture Basic",
+        "amountMinor": 300000
+      },
+      {
+        "component": "NEXT Fixture Allowance",
+        "amountMinor": 50000
+      }
+    ],
+    "deductions": [
+      {
+        "component": "NEXT Fixture Deduction",
+        "amountMinor": 20000
+      }
+    ]
+  },
+  "attendance": [
+    {
+      "employee": "HR-EMP-00002",
+      "date": "2026-12-29",
+      "status": "Present"
+    },
+    {
+      "employee": "HR-EMP-00002",
+      "date": "2026-12-30",
+      "status": "Absent"
+    },
+    {
+      "employee": "HR-EMP-00002",
+      "date": "2026-12-31",
+      "status": "Present"
+    }
+  ],
+  "expense": {
+    "id": "HR-EXP-2026-00001",
+    "employee": "HR-EMP-00002",
+    "date": "2026-12-31",
+    "claimedMinor": 30000,
+    "sanctionedMinor": 25000,
+    "reimbursedMinor": 0,
+    "isPaid": false,
+    "ple": [
+      {
+        "type": "Expense Claim",
+        "id": "HR-EXP-2026-00001",
+        "againstType": "Expense Claim",
+        "againstId": "HR-EXP-2026-00001",
+        "minor": 25000,
+        "delinked": false
+      }
+    ]
+  },
+  "timesheet": {
+    "id": "TS-2026-00001",
+    "employee": "HR-EMP-00002",
+    "status": "Submitted",
+    "hours": 5.0,
+    "billableMinor": 50000,
+    "costMinor": 20000,
+    "lines": [
+      {
+        "from": "2026-12-29 08:00:00",
+        "to": "2026-12-29 13:00:00",
+        "hours": 5.0,
+        "activity": "NEXT Fixture Engineering",
+        "task": "TASK-2026-00001",
+        "project": "PROJ-0001",
+        "billableMinor": 50000,
+        "costMinor": 20000
+      }
+    ]
+  },
+  "project": {
+    "id": "PROJ-0001",
+    "name": "NEXT Fixture Project",
+    "status": "Open",
+    "complete": 0.0,
+    "start": "2026-12-01",
+    "end": "2026-12-31",
+    "projectType": null,
+    "tasks": [
+      {
+        "id": "TASK-2026-00001",
+        "status": "Working"
+      }
+    ]
+  },
+  "expected": {
+    "salary": [
+      {
+        "id": "Sal Slip/HR-EMP-00002/00001",
+        "employee": "HR-EMP-00002",
+        "paymentDays": 30.0,
+        "grossMinor": 350000,
+        "deductionMinor": 20000,
+        "netMinor": 330000,
+        "basicMinor": 300000,
+        "allowanceMinor": 50000,
+        "fixtureDeductionMinor": 20000
+      }
+    ],
+    "attendance": [
+      {
+        "employee": "HR-EMP-00002",
+        "present": 2.0,
+        "absent": 1.0,
+        "leaves": 0.0,
+        "holiday": 0.0,
+        "unmarked": 0.0
+      }
+    ],
+    "expense": [
+      {
+        "id": "HR-EXP-2026-00001",
+        "employee": "HR-EMP-00002",
+        "sanctionedMinor": 25000,
+        "reimbursedMinor": 0,
+        "outstandingMinor": 25000
+      }
+    ],
+    "timesheet": [
+      {
+        "id": "TS-2026-00001",
+        "employee": "HR-EMP-00002",
+        "from": "2026-12-29 08:00:00",
+        "to": "2026-12-29 13:00:00",
+        "hours": 5.0,
+        "activity": "NEXT Fixture Engineering",
+        "task": "TASK-2026-00001",
+        "project": "PROJ-0001",
+        "status": "Submitted"
+      }
+    ],
+    "project": [
+      {
+        "id": "PROJ-0001",
+        "name": "NEXT Fixture Project",
+        "status": "Open",
+        "complete": 0.0,
+        "start": "2026-12-01",
+        "end": "2026-12-31",
+        "projectType": null,
+        "totalTasks": 1,
+        "completedTasks": 0,
+        "overdueTasks": 0
+      }
+    ]
+  }
+}

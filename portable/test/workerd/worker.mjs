@@ -1,3 +1,5 @@
+import nativePeople from "../native-hrms-reference.json";
+import {openReferencePeopleRead} from "../../src/native-people-read.mjs";
 import nativeFinancial from "../native-financial-reference.json";
 import {openNativeFinancialRead} from "../../src/native-financial-read.mjs";
 import catalogReference from "../native-catalog-reference.json";
@@ -103,6 +105,18 @@ export default {async fetch(request,env){
   const url=new URL(request.url);
   // Deliberately local-only test harness. Never publish this test worker.
   if(url.hostname!=="127.0.0.1" || env.LOCAL_PROOF!=="local-synthetic-only")return new Response("Not found",{status:404});
+  if(url.pathname==="/people-proof"){
+    const {expected,...source}=nativePeople;
+    const auth={tenant:source.tenant,employeeIds:[source.employee.id],projectIds:[source.project.id],capabilities:["payroll:read","attendance:read","expenses:read","timesheet:read","project:read"]};
+    const m=openReferencePeopleRead(source,auth);
+    for(const [method,report] of [["salary","salary"],["attendance","attendance"],["expenses","expense"],["timesheet","timesheet"],["project","project"]])check(same(m[method](),expected[report]),"Native people report parity failed");
+    const restricted=openReferencePeopleRead(source,{...auth,capabilities:["project:read"]});
+    check(same(restricted.project(),expected.project),"Project report parity failed");
+    let blocked=0;
+    for(const method of ["salary","attendance","expenses","timesheet"]){try{restricted[method]();}catch(error){if(error.message==="Access denied")blocked++;else throw error;}}
+    check(blocked===4,"Protected HR data exposed");
+    return Response.json({state:"PASS",reports:5,restrictedModulesDenied:blocked});
+  }
   if(url.pathname==="/financial-proof"){
     const {expected,...source}=nativeFinancial;
     const m=openNativeFinancialRead(source,source.tenant);
