@@ -83,7 +83,7 @@ test('workspace allocations use protected actual bank account and same party, cr
   assert.equal(state.documents.find(d=>d.id===note.id).outstanding,0);assert.equal(state.documents.find(d=>d.id===s1.id).outstanding,16000);assert.equal(state.documents.find(d=>d.id===s2.id).outstanding,10000);
   const pi1=issueInvoice(db,owner,inv('p1','Purchase Invoice','S',2)),pi2=issueInvoice(db,owner,inv('p2','Purchase Invoice','S',1));
   const pp=issueAllocatedPayment(db,owner,{requestId:'supplier-batch',date,direction:'Pay',party:'S',account:'1102',amountMinor:20000,allocations:[r(pi1.id,15000),r(pi2.id,5000)]});assert.equal(pp.id,'PV-2026-000001');
-  const archive=workspaceExport(db,owner);assert.equal(archive.schemaVersion,13);
+  const archive=workspaceExport(db,owner);assert.equal(archive.schemaVersion,14);
   const tamper=structuredClone(archive);tamper.data.p_ple.find(r=>r.id===allocation.id&&r.invoice===note.id).amount++;
   assert.throws(()=>restoreWorkspace(db,recovery,tamper),/Invalid archive financial parity/);assert.equal(workspaceState(db,recovery).company,null);
   assert.equal(restoreWorkspace(db,recovery,archive).restored,workspaceState(db,owner).documents.length);
