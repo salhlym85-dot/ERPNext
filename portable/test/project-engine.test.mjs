@@ -36,7 +36,7 @@ test('project analytic assignment is permission-scoped and restores source linka
  const allocation={requestId:'assignment',project:p.id,leg:'P:'+si.id+':'+idx,amountMinor:40000,reason:'Project revenue'};
  assert.throws(()=>assignWorkspaceProject(db,{...owner,role:'sales'},allocation),/Permission denied/);assignWorkspaceProject(db,owner,allocation);
  const q={from:date,to:date};assert.equal(reportWorkspaceProjects(db,{...owner,role:'viewer'},q).projects[0].revenueMinor,40000);assert.throws(()=>reportWorkspaceProjects(db,{...owner,role:'sales'},q),/Permission denied/);
- const archive=workspaceExport(db,owner);assert.equal(archive.schemaVersion,26);
+ const archive=workspaceExport(db,owner);assert.equal(archive.schemaVersion,27);
  const bad=structuredClone(archive);bad.data.x_project_alloc[0].amount++;assert.throws(()=>restoreWorkspace(db,target,bad),/Invalid project archive event parity/);assert.equal(workspaceState(db,target).company,null);
  assert.equal(restoreWorkspace(db,target,archive).restored,1);assert.deepEqual(reportWorkspaceProjects(db,target,q).total,reportWorkspaceProjects(db,owner,q).total);assert.deepEqual(workspaceState(db,target).ledger,workspaceState(db,owner).ledger);
  }finally{db.close();}

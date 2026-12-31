@@ -36,7 +36,7 @@ test('private project time archive exact even when an earlier recorded time is v
  assert.throws(()=>recordWorkspaceTime(db,{...owner,role:'accountant'},v),/Permission denied/);
  const time=recordWorkspaceTime(db,owner,v);voidWorkspaceTime(db,owner,{requestId:'void',original:time.id,reason:'Correction'});
  updateWorkspaceEmployment(db,owner,{requestId:'end',employee,effective:day,kind:'End',reason:'Contract ended'});
- const q={project:p.id,from:day,to:day},report=readWorkspaceTime(db,owner,q),archive=workspaceExport(db,owner);assert.equal(archive.schemaVersion,26);
+ const q={project:p.id,from:day,to:day},report=readWorkspaceTime(db,owner,q),archive=workspaceExport(db,owner);assert.equal(archive.schemaVersion,27);
  const bad=structuredClone(archive);bad.data.x_time[0].result='{}';assert.throws(()=>restoreWorkspace(db,target,bad),/Invalid project archive event parity/);assert.equal(workspaceState(db,target).company,null);
  assert.equal(restoreWorkspace(db,target,archive).restored,0);assert.deepEqual(readWorkspaceTime(db,target,q).totals,report.totals);assert.equal(readWorkspaceTime(db,target,q).rows[0].void_id,report.rows[0].void_id);
  }finally{db.close();}

@@ -1,0 +1,46 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {nodeStore} from '../src/node-store.mjs';
+import {initializeWorkspace,saveCompany,saveParty,saveItem,issueStockEntry,createWorkspacePOSTerminal,setWorkspacePOSPrice,openWorkspacePOSShift,postWorkspacePOSSale,postWorkspacePOSRefund,closeWorkspacePOSShift,readWorkspacePOS,workspaceState,workspaceExport,restoreWorkspace,workspacePrint,issueReturn,issueInvoice,issueCreditRefund} from '../app/workspace.mjs';
+const owner={tenant:'WS-00000001-0000-4000-8000-000000000000',login:'owner',role:'owner'},cashier={...owner,login:'cashier',role:'sales'},other={...owner,login:'other',role:'sales'},date='2026-12-01';
+test('actual mixed POS sale and partial supervisor refund exactly reconcile shared stock, GL, AR and cash close',()=>{
+ const db=nodeStore();try{
+ initializeWorkspace(db);saveCompany(db,owner,{name:'Shop',legalName:'Shop',vat:'',city:'',openFrom:'2026-01-01',openTo:'2026-12-31',taxRateBps:1500});
+ saveParty(db,owner,{code:'WALK',kind:'Customer',name:'Walk in',vat:'',city:''});saveItem(db,owner,{code:'STOCK',name:'Product',stock:true,wholeUnit:true,warehouse:'MAIN'});
+ issueStockEntry(db,owner,{requestId:'stock',date,purpose:'Material Receipt',differenceAccount:'5101',memo:'Opening',lines:[{item:'STOCK',warehouse:'MAIN',quantity:'4',rateMinor:4000}]});
+ const config={requestId:'terminal',number:'T1',name:'Till',warehouse:'MAIN',customer:'WALK',taxInclusive:true,operators:['cashier','owner'],methods:[{method:'CASH',kind:'Cash',account:'1102'},{method:'MADA',kind:'Electronic',account:'1105'}]};
+ const t=createWorkspacePOSTerminal(db,owner,config);assert.equal(createWorkspacePOSTerminal(db,owner,config).replayed,true);
+ assert.throws(()=>createWorkspacePOSTerminal(db,cashier,{...config,requestId:'bad',number:'T2'}),/Permission/);
+ const price={requestId:'price',terminal:t.id,item:'STOCK',date,priceMinor:11500};setWorkspacePOSPrice(db,owner,price);
+ assert.throws(()=>setWorkspacePOSPrice(db,cashier,{...price,requestId:'tamper',priceMinor:1}),/Permission/);
+ const open={requestId:'open',terminal:t.id,date,openingCashMinor:5000};assert.throws(()=>openWorkspacePOSShift(db,other,open),/Permission/);
+ const shift=openWorkspacePOSShift(db,cashier,open);assert.throws(()=>openWorkspacePOSShift(db,owner,{...open,requestId:'another'}),/open shift/);
+ const sale={requestId:'sale',shift:shift.id,customer:null,lines:[{item:'STOCK',quantity:'2'}],payments:[{method:'CASH',amountMinor:10000,tenderedMinor:12000},{method:'MADA',amountMinor:13000,tenderedMinor:13000}]};
+ const before=workspaceState(db,owner);
+ assert.throws(()=>postWorkspacePOSSale(db,cashier,{...sale,payments:[{method:'CASH',amountMinor:1,tenderedMinor:1}]}),/equal invoice/);assert.deepEqual(workspaceState(db,owner),before);
+ assert.throws(()=>postWorkspacePOSSale(db,other,sale),/Permission/);
+ const sold=postWorkspacePOSSale(db,cashier,sale),result=JSON.parse(sold.result);assert.equal(result.totalMinor,23000);assert.equal(result.changeMinor,2000);assert.equal(postWorkspacePOSSale(db,cashier,sale).replayed,true);
+ assert.equal(workspaceState(db,owner).stocks.find(r=>r.item==='STOCK').qty,2);assert.equal(workspaceState(db,owner).documents.find(r=>r.id===sold.invoice).outstanding,0);
+ assert.throws(()=>issueReturn(db,owner,{requestId:'generic',original:sold.invoice,date,lines:[{originalLineIndex:0,quantity:'1'}]}),/POS refund flow/);
+ assert.throws(()=>issueInvoice(db,owner,{requestId:'pos-sale:fake',kind:'Sales Invoice',date,party:'WALK',lines:[{item:'STOCK',warehouse:'MAIN',quantity:'1',unitPrice:'1.00'}],included:false,discount:'0'}),/Reserved POS/);
+ const refund={requestId:'refund',shift:shift.id,sale:sold.id,lines:[{originalLineIndex:0,quantity:'1'}],payments:[{method:'CASH',amountMinor:5000},{method:'MADA',amountMinor:6500}],reason:'Customer return'};
+ assert.throws(()=>postWorkspacePOSRefund(db,cashier,refund),/Permission/);
+ const refundBefore=workspaceState(db,owner);assert.throws(()=>postWorkspacePOSRefund(db,owner,{...refund,payments:[{method:'CASH',amountMinor:11500}]}),/exceeds original/);assert.deepEqual(workspaceState(db,owner),refundBefore);
+ const credited=postWorkspacePOSRefund(db,owner,refund);assert.equal(JSON.parse(credited.result).totalMinor,11500);assert.equal(postWorkspacePOSRefund(db,owner,refund).replayed,true);
+ assert.equal(workspaceState(db,owner).stocks.find(r=>r.item==='STOCK').qty,3);
+ assert.equal(workspaceState(db,owner).documents.find(r=>r.id===credited.credit).outstanding,0);
+ assert.throws(()=>issueCreditRefund(db,owner,{requestId:'generic-refund',date,direction:'Pay',party:'WALK',account:'1102',amountMinor:1,allocations:[{credit:credited.credit,amountMinor:1}]}),/POS refund flow/);
+ const st=readWorkspacePOS(db,cashier);assert.equal(st.shifts[0].summary.expectedCashMinor,10000);assert.equal(st.shifts[0].summary.differenceMinor,null);assert.equal(st.sales.length,1);assert.equal(readWorkspacePOS(db,other).sales.length,0);
+ assert.equal(JSON.parse(st.terminals[0].input).operators,undefined);assert.equal(JSON.parse(st.sales[0].result).payments[0].account,undefined);
+ const close={requestId:'close',shift:shift.id,countedCashMinor:9900,reason:''},prior=workspaceState(db,owner);
+ assert.throws(()=>closeWorkspacePOSShift(db,cashier,close),/requires reason/);const closed=closeWorkspacePOSShift(db,cashier,{...close,reason:'Cash count variance'});
+ assert.equal(JSON.parse(closed.result).differenceMinor,-100);assert.deepEqual(workspaceState(db,owner),prior);
+ assert.throws(()=>postWorkspacePOSSale(db,cashier,{...sale,requestId:'after'}),/closed/);assert.equal(postWorkspacePOSSale(db,cashier,sale).replayed,true);
+ const b={...owner,tenant:'WS-00000002-0000-4000-8000-000000000000'},archive=workspaceExport(db,owner);assert.equal(archive.schemaVersion,27);
+ const tamper=structuredClone(archive);tamper.data.ps_sale[0].result='{}';assert.throws(()=>restoreWorkspace(db,b,tamper),/POS/);assert.equal(workspaceState(db,b).company,null);
+ assert.equal(restoreWorkspace(db,b,archive).restored,7);assert.deepEqual(workspaceState(db,b).ledger,prior.ledger);
+ assert.equal(readWorkspacePOS(db,b).shifts[0].summary.expectedCashMinor,10000);assert.equal(readWorkspacePOS(db,b).shifts[0].summary.differenceMinor,-100);
+ const bill=workspacePrint(db,cashier,sold.id),refundPrint=workspacePrint(db,owner,credited.id),shiftPrint=workspacePrint(db,cashier,closed.id);
+ assert.match(bill,/230.00/);assert.match(bill,/20.00/);assert.match(refundPrint,/115.00/);assert.match(shiftPrint,/-1.00/);assert.equal(workspacePrint(db,other,sold.id),null);
+ }finally{db.close();}
+});
