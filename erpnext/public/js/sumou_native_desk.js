@@ -99,11 +99,43 @@
     if(route[0]!=="Form"||route[1]!==frm?.doctype||!frm?.doc)return;
     stopWatching();renderStrip(frm.form_wrapper,frm.doctype,frm.doc);
   }
+  function renderLauncher(desktop){
+    const route=frappe.get_route?.()||[];
+    if(String(route[0]||"").toLowerCase()!=="desktop")return;
+    const host=desktop?.wrapper?.length?desktop.wrapper:$(".desktop-container:visible").first();
+    if(!host?.length||!host.is(":visible"))return;
+    const entries=Object.entries(frappe.boot?.module_sidebars||{}).filter(([shell,mod])=>
+      ["erpnext","hrms"].includes(mod.app)&&mod.items?.length&&
+      frappe.app.sidebar.module_landing_route(shell));
+    const priority=["Accounts","Selling","Buying","Stock","Manufacturing","Projects","Assets","CRM","Support","Quality Management","HR","Payroll","Setup"];
+    const rank=module=>{const i=priority.indexOf(module);return i<0?priority.length:i};
+    entries.sort((a,b)=>rank(a[1].module)-rank(b[1].module)||String(a[1].label||a[0]).localeCompare(String(b[1].label||b[0])));
+    const prior=host.children(".next-module-launcher");
+    const signature=JSON.stringify([isArabic(),entries.map(([id,mod])=>[id,mod.label,mod.header_icon])]);
+    if(prior.length===1&&prior.attr("data-next-launcher")===signature)return;
+    prior.remove();
+    if(!entries.length)return;
+    const section=$("<section>").addClass("next-module-launcher").attr("data-next-launcher",signature).appendTo(host);
+    const title=$("<header>").appendTo(section);
+    $("<h1>").text(isArabic()?"وحدات الأعمال":"Business workspace").appendTo(title);
+    $("<p>").text(isArabic()?"انتقل مباشرة إلى إحدى الوحدات المتاحة لك.":"Open any of your available business modules.").appendTo(title);
+    const grid=$("<div>").addClass("next-module-grid").appendTo(section);
+    for(const [shell,mod] of entries){
+      const tile=$("<button type='button'>").addClass("next-module-tile").attr("data-next-shell",shell).appendTo(grid);
+      const availableIcon=frappe.get_module_icon?.(shell)||mod.header_icon||"folder";
+      const icon=/^[a-zA-Z0-9_-]+$/.test(availableIcon)?availableIcon:"folder";
+      $("<span>").addClass("next-module-icon").html(frappe.utils.icon(icon,"lg")).appendTo(tile);
+      $("<span>").addClass("next-module-title").text(__(mod.label||shell)).appendTo(tile);
+      tile.on("click",()=>{if(frappe.boot.module_sidebars?.[shell])frappe.app.sidebar.open_module(shell);});
+    }
+  }
   function init(){
     if(window.__sumouNativeDesk)return;
     window.__sumouNativeDesk=true;
     document.body.classList.add("sumou-native-desk");
     $(document).on("form-refresh.sumouNative",(_e,frm)=>form(frm));
+    $(document).on("desktop_screen.sumouNative",(_e,data)=>renderLauncher(data?.desktop));
+    renderLauncher(frappe.pages?.desktop?.desktop_page);
     $(document).on("page-change.sumouNative",onRoute);
     frappe.router.on("change",onRoute);
     scheduleList();

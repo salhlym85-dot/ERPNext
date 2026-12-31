@@ -81,6 +81,7 @@ foreach($line in $changes) {
         'erpnext/public/js/sumou_native_desk.js',
         'erpnext/public/css/sumou_native_desk.css',
         'erpnext/public/css/next_login.css',
+        'erpnext/locale/ar.po',
         'erpnext/public/images/next-theme/next-mark.svg',
         'erpnext/public/images/next-theme/dunes.svg',
         'erpnext/public/images/next-theme/NotoSansArabic-Regular.ttf',

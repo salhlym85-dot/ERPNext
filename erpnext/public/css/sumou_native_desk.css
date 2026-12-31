@@ -154,3 +154,28 @@ html:not([data-theme="dark"]) body.sumou-native-desk:has(.desktop-icon) #page-De
 @media print {
   .sumou-native-flow {display:none!important;}
 }
+
+/* The native desktop retains its app links and user menu. Only permitted,
+   server-resolved business modules appear in this additional module grid. */
+body.sumou-native-desk .next-module-launcher {max-width:1160px;margin:24px auto 48px;padding:0 24px;position:relative;}
+body.sumou-native-desk .next-module-launcher header {margin-block-end:18px;}
+body.sumou-native-desk .next-module-launcher h1 {font-size:clamp(22px,3vw,30px);font-weight:750;color:var(--next-ink);margin-block-end:5px;}
+body.sumou-native-desk .next-module-launcher p {color:var(--next-muted);margin:0;}
+body.sumou-native-desk .next-module-grid {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(160px,100%),1fr));gap:12px;}
+body.sumou-native-desk .next-module-tile {display:flex;align-items:center;gap:12px;min-height:86px;text-align:start;padding:16px;border-radius:14px;border:1px solid var(--next-line);background:var(--next-glass);color:var(--next-ink);box-shadow:var(--next-shadow);font-weight:700;}
+body.sumou-native-desk .next-module-tile:hover {border-color:var(--next-accent);background:var(--next-soft);}
+body.sumou-native-desk .next-module-tile:focus-visible {outline:2px solid var(--next-accent);outline-offset:2px;}
+body.sumou-native-desk .next-module-icon {width:38px;height:38px;flex:none;display:grid;place-items:center;background:var(--next-soft);color:var(--next-accent);border-radius:10px;}
+body.sumou-native-desk .next-module-icon svg {width:24px;height:24px;stroke:currentColor;color:inherit;}
+body.sumou-native-desk .next-module-title {min-width:0;overflow-wrap:anywhere;}
+body.sumou-native-desk .page-head .primary-action:not(.btn-danger) {background:var(--next-accent);border-color:var(--next-accent);color:white;}
+body.sumou-native-desk .page-head .primary-action:not(.btn-danger):hover {background:var(--next-accent-hover);}
+html[data-theme="dark"] body.sumou-native-desk .page-head .primary-action:not(.btn-danger) {color:#2c1f17;}
+@media(max-width:575px){body.sumou-native-desk .next-module-launcher {padding:0 12px;margin-block-start:16px;} body.sumou-native-desk .next-module-grid {grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;} body.sumou-native-desk .next-module-tile {flex-direction:column;justify-content:center;text-align:center;padding:12px 6px;min-height:96px;}}
+/* Native quick-entry dialogs and full forms must expose editable fields
+   against white cards. Preserve validation, disabled and read-only states. */
+body.sumou-native-desk :is(.std-form-layout,.modal) .form-group:not(.has-error):not(.invalid) :is(input,textarea,select):is(.form-control,.input-with-feedback):not([type="checkbox"]):not([type="radio"]):not([type="hidden"]):not(:disabled):not([readonly]):not(.is-invalid):not([aria-invalid="true"]) {
+  border:1px solid var(--next-field-line);background:var(--next-paper);color:var(--next-ink);
+}
+body.sumou-native-desk .modal .modal-footer :is(.btn-primary,.primary-action):not(.btn-danger) {background:var(--next-accent);color:#fff;border-color:var(--next-accent);}
+html[data-theme="dark"] body.sumou-native-desk .modal .modal-footer :is(.btn-primary,.primary-action):not(.btn-danger) {color:#2c1f17;}

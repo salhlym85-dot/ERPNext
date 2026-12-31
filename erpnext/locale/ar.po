@@ -78074,3 +78074,13 @@ msgstr "{} {} مرتبط بالفعل بـ {} {}"
 msgid "{} {} is not affecting bank account {}"
 msgstr "{} {} لا يؤثر على الحساب البنكي {}"
 
+
+# NEXT: complete missing native login translations.
+msgid "Sign In"
+msgstr "تسجيل الدخول"
+
+msgid "Welcome! Please sign in to continue."
+msgstr "مرحبًا بك! سجّل الدخول للمتابعة."
+
+msgid "Forgot password?"
+msgstr "هل نسيت كلمة المرور؟"

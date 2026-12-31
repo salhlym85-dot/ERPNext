@@ -39,14 +39,24 @@ async function check(page, name, action) {
   } catch(e) {
     results.push({name,status:'FAIL',ms:Date.now()-time,error:String(e)});
     await page.screenshot({path:path.join(out,safeName(name)+'-error.png'),fullPage:false}).catch(()=>{});
+    if(await page.locator('.modal.show').count()) await page.keyboard.press('Escape').catch(()=>{});
   }
   fs.writeFileSync(path.join(out,'results.json'),JSON.stringify({results,errors},null,2));
 }
 async function routeList(page,dt) {
-  await page.evaluate(type=>frappe.set_route('List',type),dt);
-  await page.waitForFunction(type=>frappe.get_route()[0]==='List' &&
-    frappe.get_route()[1]===type && window.cur_list?.doctype===type &&
-    window.cur_list?.page?.main?.is(':visible'),dt,{timeout:40000});
+  const tree=['Account','Warehouse'].includes(dt);
+  await page.evaluate(({type,tree})=>frappe.set_route(tree?'Tree':'List',type),{type:dt,tree});
+  if(tree){
+    await page.waitForFunction(type=>frappe.get_route()[0]==='Tree'&&frappe.get_route()[1]===type&&
+      frappe.views.trees?.[type]?.tree&&frappe.views.trees[type].page?.main?.is(':visible'),dt,{timeout:40000});
+  }else{
+    await page.waitForFunction(type=>frappe.get_route()[0]==='List' &&
+      frappe.get_route()[1]===type && window.cur_list?.doctype===type &&
+      window.cur_list?.page?.main?.is(':visible'),dt,{timeout:40000});
+  }
+  await page.waitForFunction(()=>!frappe.request?.ajax_count,{},{timeout:15000});
+  const fixture={'Customer':'NEXT Visual Test Customer','Supplier':'NEXT Visual Test Supplier','Item':'NEXT-VISUAL-SERVICE'};
+  if(fixture[dt]) await page.getByText(fixture[dt],{exact:true}).first().waitFor({timeout:15000});
   await page.locator('.page-container:visible .page-head:visible').last().waitFor({timeout:10000});
   assert.equal(await page.locator('.sumou-native-flow:visible').count()<=1,true,'Duplicate workflow navigation');
 }
@@ -70,6 +80,20 @@ async function login(page){
   try {
     await login(page);
     await page.screenshot({path:path.join(out,'desk-en.png')});
+    await check(page,'native-module-launcher',async()=>{
+      await page.locator('.next-module-launcher:visible').waitFor({timeout:20000});
+      const got=await page.locator('.next-module-tile:visible').evaluateAll(els=>els.map(e=>e.dataset.nextShell).sort());
+      const expected=await page.evaluate(()=>Object.entries(frappe.boot.module_sidebars).filter(([shell,m])=>
+        ['erpnext','hrms'].includes(m.app)&&m.items?.length&&frappe.app.sidebar.module_landing_route(shell)).map(([shell])=>shell).sort());
+      assert.deepEqual(got,expected);
+      assert.ok(got.length>5,'Expected real business modules');
+      const first=page.locator('.next-module-tile:visible').first();
+      const shell=await first.getAttribute('data-next-shell');
+      await first.click();
+      await page.waitForFunction(s=>frappe.app.sidebar.current_module===s&&String(frappe.get_route()[0]).toLowerCase()!=='desktop',shell,{timeout:20000});
+      await page.evaluate(()=>frappe.set_route('desktop'));
+      await page.locator('.next-module-launcher:visible').waitFor({timeout:20000});
+    });
     for(const [section,types] of Object.entries(routes)) for(const dt of types) {
       await check(page,'en-'+section+'-'+dt,async()=>{
         await routeList(page,dt);
@@ -90,6 +114,11 @@ async function login(page){
         await routeList(page,dt);
         const button=page.locator('.page-container:visible .primary-action:visible').last();
         await button.click();
+        // Some native modules open a valid Quick Entry dialog first.
+        await page.waitForFunction(type=>(frappe.get_route()[0]==='Form'&&window.cur_frm?.doctype===type&&window.cur_frm?.doc?.__islocal)||
+          [...document.querySelectorAll('.modal.show')].some(el=>el.querySelector('.modal-title')?.textContent.includes(type)),dt,{timeout:30000});
+        const full=page.locator('.modal.show').getByText('Edit Full Form',{exact:true});
+        if(await full.isVisible()) await full.click();
         await page.waitForFunction(type=>frappe.get_route()[0]==='Form'&&window.cur_frm?.doctype===type&&window.cur_frm?.doc?.__islocal,dt,{timeout:30000});
         await page.screenshot({path:path.join(out,safeName('form-'+dt)+'.png')});
       });

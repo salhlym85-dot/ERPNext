@@ -43,3 +43,6 @@ body:is([data-path="login"],[data-path="/login"]) .form-login .page-card-actions
   body:is([data-path="login"],[data-path="/login"]) .page-content-wrapper {padding:20px 12px;}
   body:is([data-path="login"],[data-path="/login"]) .page-card {min-height:0;padding:24px;}
 }
+
+body:is([data-path="login"],[data-path="/login"]) .page-card-head {text-align:center;}
+body:is([data-path="login"],[data-path="/login"]) .page-card-head .app-logo {width:52px;height:52px;margin-inline:auto;}
