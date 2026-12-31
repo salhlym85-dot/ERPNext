@@ -4,6 +4,7 @@
 // ERPNext. Actor/file namespaces and row tenant keys both isolate data.
 import {initializePosting,postReferencePhysicalFulfillment,postReferencePhysicalReturn,postReferenceFulfillmentBilling,postReferenceFulfillmentCredit,postReferenceAllocatedPayment,postReferenceCreditAllocation,postReferenceCreditRefund,postReferenceAdvance,referenceAdvanceBalance,postReferenceInvoice,postReferenceReceipt,postReferenceSupplierPayment,postReferenceStockEntry,postReferenceReturn,invoiceOutstanding,referenceReturnBalance} from '../src/reference-posting.mjs';
 import {initializeAccounting,ensureReceiptClearingAccount,seedAccountingChart,addAccountingAccount,postGeneralJournal,readJournal,CORE_CHART} from './accounting-engine.mjs';
+import {initializeHR,hireEmployee,updateEmployment,setCompensation,employeeDirectory} from './hr-engine.mjs';
 import {initializeExpenses,postDirectExpense,reverseDirectExpense,expenseState,verifyExpenseArchive} from './expense-engine.mjs';
 import {initializeBank,importBankStatement,postBankAllocation,releaseBankAllocation,bankState} from './bank-engine.mjs';
 import {planReservation,assertReservedWithdrawal,planFullReservationConsumption} from './reservation-engine.mjs';
@@ -59,7 +60,7 @@ const s=[
   "CREATE TRIGGER IF NOT EXISTS "+t+"_delete BEFORE DELETE ON "+t+" BEGIN SELECT RAISE(ABORT,'Immutable workspace record'); END"])
 ];
 export function initializeWorkspace(db){
- initializePosting(db);initializeAccounting(db);initializeBank(db);initializeExpenses(db);
+ initializePosting(db);initializeAccounting(db);initializeBank(db);initializeExpenses(db);initializeHR(db);
  db.transaction(()=>{for(const q of s)db.run(q);
   // Add chart only for previously configured workspaces on migration.
   // The static source-document account labels/rows remain unmodified.
@@ -620,6 +621,15 @@ function workspaceExpenseMutation(db,a,v,operation,action){
 export function issueWorkspaceExpense(db,a,v){return workspaceExpenseMutation(db,a,v,postDirectExpense,'expense.post');}
 export function reverseWorkspaceExpense(db,a,v){return workspaceExpenseMutation(db,a,v,reverseDirectExpense,'expense.reverse');}
 export function readWorkspaceExpenses(db,a){actor(a);ok(financial(a),'Permission denied');return expenseState(db,expenseAuthority(a,company(db,a)));}
+function hrAuthority(a){actor(a);ok(a.role==='owner','Permission denied');return {...a,capabilities:['hr:admin','hr:read']};}
+function workspaceHRMutation(db,a,v,op,action){
+ const auth=hrAuthority(a);company(db,a);
+ return db.transaction(()=>{const row=op(nested(db),auth,v);if(!row.replayed)audit(db,a,action,row.employee+':'+(row.revision??row.effective));return row;});
+}
+export function hireWorkspaceEmployee(db,a,v){return workspaceHRMutation(db,a,v,hireEmployee,'hr.hire');}
+export function updateWorkspaceEmployment(db,a,v){return workspaceHRMutation(db,a,v,updateEmployment,'hr.profile');}
+export function setWorkspaceCompensation(db,a,v){return workspaceHRMutation(db,a,v,setCompensation,'hr.compensation');}
+export function readWorkspaceHR(db,a,v){const auth=hrAuthority(a);company(db,a);ok(allKeys(v,['date']),'Invalid HR query');return employeeDirectory(db,auth,iso(v.date));}
 function workspaceLedger(db,a){
  return db.rows("SELECT account,SUM(debit) debit,SUM(credit) credit FROM (SELECT account,debit,credit FROM p_gl WHERE tenant=? UNION ALL SELECT x.code||' - '||x.name account,l.debit,l.credit FROM g_line l JOIN g_account x ON x.tenant=l.tenant AND x.code=l.account JOIN g_journal j ON j.tenant=l.tenant AND j.id=l.id WHERE l.tenant=? AND j.sealed=1) GROUP BY account ORDER BY account",a.tenant,a.tenant);
 }
@@ -669,7 +679,7 @@ export function workspacePrint(db,a,id){
 export function workspaceExport(db,a){
  need(a,'backup');
  const tables=RESTORE_TABLES;
- return db.transaction(()=>({format:'NEXT-workspace-export-v1',schemaVersion:17,tenant:a.tenant,exportedAt:isoNow(),data:Object.fromEntries(tables.map(t=>[t,db.rows('SELECT * FROM '+t+' WHERE tenant=?',a.tenant)]))}));
+ return db.transaction(()=>({format:'NEXT-workspace-export-v1',schemaVersion:18,tenant:a.tenant,exportedAt:isoNow(),data:Object.fromEntries(tables.map(t=>[t,db.rows('SELECT * FROM '+t+' WHERE tenant=?',a.tenant)]))}));
 }
 
 // Restore only into a completely empty, independently authenticated owner
@@ -688,7 +698,9 @@ const V13_RESTORE_TABLES=[...V11_RESTORE_TABLES,'w_fulfillment_return'];
 const BANK_TABLES=['b_statement','b_event','b_line'];
 const V16_RESTORE_TABLES=[...V13_RESTORE_TABLES,...BANK_TABLES];
 const EXPENSE_TABLES=['e_expense','e_reversal'];
-const RESTORE_TABLES=[...V16_RESTORE_TABLES,...EXPENSE_TABLES];
+const V17_RESTORE_TABLES=[...V16_RESTORE_TABLES,...EXPENSE_TABLES];
+const HR_TABLES=['h_employee','h_profile','h_compensation'];
+const RESTORE_TABLES=[...V17_RESTORE_TABLES,...HR_TABLES];
 const FINANCIAL_TABLES=['p_doc','p_gl','p_ple','p_stock','p_fifo','p_return','p_return_line','w_seq'];
 const same=(a,b)=>canonical(a)===canonical(b);
 const allKeys=(v,keys)=>exact(v,keys)&&Object.keys(v).length===keys.length;
@@ -710,8 +722,8 @@ function insertRow(db,table,row){
 }
 export function restoreWorkspace(db,a,archive){
  need(a,'backup');
- ok(allKeys(archive,['format','schemaVersion','tenant','exportedAt','data'])&&archive.format==='NEXT-workspace-export-v1'&&[3,4,5,6,7,8,9,10,11,12,13,14,15,16,17].includes(archive.schemaVersion)&&/^WS-[a-f0-9-]{36}$/.test(archive.tenant)&&validTime(archive.exportedAt)&&allKeys(archive.data,archive.schemaVersion===3?BASE_RESTORE_TABLES:archive.schemaVersion===4?V4_RESTORE_TABLES:archive.schemaVersion<=7?V7_RESTORE_TABLES:archive.schemaVersion===8?V8_RESTORE_TABLES:archive.schemaVersion===9?V9_RESTORE_TABLES:archive.schemaVersion===10?V10_RESTORE_TABLES:archive.schemaVersion===11?V11_RESTORE_TABLES:archive.schemaVersion<=13?V13_RESTORE_TABLES:archive.schemaVersion<=16?V16_RESTORE_TABLES:RESTORE_TABLES),'Invalid workspace archive');
- const src=archive.tenant,data={...(archive.schemaVersion<17?{e_expense:[],e_reversal:[]}:{}),...(archive.schemaVersion<14?{b_statement:[],b_event:[],b_line:[]}:{}),...(archive.schemaVersion<12?{w_fulfillment_return:[]}:{}),...(archive.schemaVersion<11?{w_fulfillment_credit:[]}:{}),...(archive.schemaVersion<10?{w_fulfillment:[]}:{}),...(archive.schemaVersion<9?{w_reservation:[]}:{}),...(archive.schemaVersion<8?{w_count:[]}:{}),...(archive.schemaVersion<5?{g_account:[],g_journal:[],g_line:[],g_sequence:[]}:{}),...(archive.schemaVersion===3?{w_trade:[],w_trade_seq:[],w_trade_link:[]}:{}),...archive.data};
+ ok(allKeys(archive,['format','schemaVersion','tenant','exportedAt','data'])&&archive.format==='NEXT-workspace-export-v1'&&[3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18].includes(archive.schemaVersion)&&/^WS-[a-f0-9-]{36}$/.test(archive.tenant)&&validTime(archive.exportedAt)&&allKeys(archive.data,archive.schemaVersion===3?BASE_RESTORE_TABLES:archive.schemaVersion===4?V4_RESTORE_TABLES:archive.schemaVersion<=7?V7_RESTORE_TABLES:archive.schemaVersion===8?V8_RESTORE_TABLES:archive.schemaVersion===9?V9_RESTORE_TABLES:archive.schemaVersion===10?V10_RESTORE_TABLES:archive.schemaVersion===11?V11_RESTORE_TABLES:archive.schemaVersion<=13?V13_RESTORE_TABLES:archive.schemaVersion<=16?V16_RESTORE_TABLES:archive.schemaVersion===17?V17_RESTORE_TABLES:RESTORE_TABLES),'Invalid workspace archive');
+ const src=archive.tenant,data={...(archive.schemaVersion<18?{h_employee:[],h_profile:[],h_compensation:[]}:{}),...(archive.schemaVersion<17?{e_expense:[],e_reversal:[]}:{}),...(archive.schemaVersion<14?{b_statement:[],b_event:[],b_line:[]}:{}),...(archive.schemaVersion<12?{w_fulfillment_return:[]}:{}),...(archive.schemaVersion<11?{w_fulfillment_credit:[]}:{}),...(archive.schemaVersion<10?{w_fulfillment:[]}:{}),...(archive.schemaVersion<9?{w_reservation:[]}:{}),...(archive.schemaVersion<8?{w_count:[]}:{}),...(archive.schemaVersion<5?{g_account:[],g_journal:[],g_line:[],g_sequence:[]}:{}),...(archive.schemaVersion===3?{w_trade:[],w_trade_seq:[],w_trade_link:[]}:{}),...archive.data};
  ok(data.w_company.length===1&&data.p_doc.length<=1000,'Invalid archive workspace size');
  for(const t of RESTORE_TABLES){
   const rows=data[t];ok(Array.isArray(rows)&&rows.length<=100000&&rows.every(r=>r&&typeof r==='object'&&!Array.isArray(r)&&r.tenant===src),'Invalid archive tenant or table');
@@ -731,7 +743,7 @@ export function restoreWorkspace(db,a,archive){
    insertRow(db,'w_item',mapped(r));
   }
   const auditRows=data.w_audit.slice().sort((x,y)=>x.seq-y.seq);
-  const actions=['company.create','company.update','warehouse.save','party.save','item.save','invoice.post','receipt.post','supplier.payment','return.post','backup.restore','trade.create','trade.invoice','account.create','journal.post','stock.post','stock.count','reservation.post','reservation.consume','account.clearing','fulfillment.post','fulfillment.bill','fulfillment.credit','fulfillment.return','payment.allocate','credit.allocate','credit.refund','advance.post','bank.import','bank.allocate','bank.release','expense.post','expense.reverse'];
+  const actions=['company.create','company.update','warehouse.save','party.save','item.save','invoice.post','receipt.post','supplier.payment','return.post','backup.restore','trade.create','trade.invoice','account.create','journal.post','stock.post','stock.count','reservation.post','reservation.consume','account.clearing','fulfillment.post','fulfillment.bill','fulfillment.credit','fulfillment.return','payment.allocate','credit.allocate','credit.refund','advance.post','bank.import','bank.allocate','bank.release','expense.post','expense.reverse','hr.hire','hr.profile','hr.compensation'];
   ok(auditRows.length>0&&auditRows[0].action==='company.create','Invalid archive audit history');
   for(let i=0;i<auditRows.length;i++){const r=auditRows[i];ok(r.seq===i+1&&actions.includes(r.action)&&typeof r.actor==='string'&&r.actor.length>0&&r.actor.length<=120&&typeof r.entity==='string'&&r.entity.length>0&&r.entity.length<=256&&validTime(r.created),'Invalid archive audit sequence');}
   const events=auditRows.filter(r=>['invoice.post','receipt.post','supplier.payment','return.post','stock.post','fulfillment.post','fulfillment.bill','fulfillment.credit','fulfillment.return','payment.allocate','credit.allocate','credit.refund','advance.post'].includes(r.action));
@@ -1025,6 +1037,18 @@ export function restoreWorkspace(db,a,archive){
   }
   for(const expense of data.e_expense){const reversal=data.g_journal.find(j=>j.original===expense.id&&j.kind==='Reversal');ok(!reversal||data.e_reversal.some(r=>r.id===reversal.id&&r.original===expense.id),'Missing expense reversal evidence');}
   for(const t of EXPENSE_TABLES)ok(sameRows(db.rows('SELECT * FROM '+t+' WHERE tenant=?',a.tenant),data[t].map(mapped)),'Invalid expense archive parity '+t);
+  // HR snapshots are private and replay effective-dated events exactly.
+  const hrEvents=auditRows.filter(e=>['hr.hire','hr.profile','hr.compensation'].includes(e.action));
+  ok(hrEvents.length===data.h_profile.length+data.h_compensation.length&&new Set(hrEvents.map(e=>e.entity)).size===hrEvents.length,'Invalid HR audit history');
+  const hp=new Map(data.h_profile.map(r=>[r.employee+':'+r.revision,r])),hc=new Map(data.h_compensation.map(r=>[r.employee+':'+r.effective,r]));
+  for(const e of hrEvents){
+   const row=(e.action==='hr.compensation'?hc:hp).get(e.entity);
+   ok(row&&row.actor===e.actor&&validTime(row.created)&&(e.action==='hr.hire'?row.kind==='Hire':e.action==='hr.profile'?['Update','End'].includes(row.kind):true),'Invalid HR archive row');
+   const auth={...hrAuthority(a),login:row.actor},v=JSON.parse(row.input);
+   const result=(e.action==='hr.hire'?hireEmployee:e.action==='hr.profile'?updateEmployment:setCompensation)(nested(db),auth,v,row.created);
+   const {replayed,...produced}=result;ok(!replayed&&same(produced,mapped(row)),'Invalid HR archive event parity');
+  }
+  for(const t of HR_TABLES)ok(sameRows(db.rows('SELECT * FROM '+t+' WHERE tenant=?',a.tenant),data[t].map(mapped)),'Invalid HR archive parity '+t);
   for(const r of auditRows)insertRow(db,'w_audit',mapped(r));
   audit(db,a,'backup.restore',src);
   return {restored:events.length,items:data.w_item.length,parties:data.w_party.length};
