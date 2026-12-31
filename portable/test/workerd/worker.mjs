@@ -5,6 +5,7 @@ import nativeReturns from "../native-return-reference.json";
 import nativeCalculations from "../native-calculation-draft-reference.json";
 import {calculateReferenceInvoice,calculateReferenceReturn} from "../../src/exact-invoice-calculation.mjs";
 import nativeReturnMulti from "../native-multiline-return-reference.json";
+import {nativeMultilineReturnProof,nativeNoteCommand} from "../native-multiline-return-proof.mjs";
 import {initializePosting,postReferenceInvoice,postReferenceReceipt,invoiceOutstanding,postReferenceReturn,referenceReturnBalance} from "../../src/reference-posting.mjs";
 const postingAuth={tenant:"synthetic-posting-workerd",capabilities:["invoice:post","payment:post","invoice:read"],currency:"SAR",openFrom:"2026-01-01",openTo:"2026-12-31",taxRateBps:1500,accounts:{receivable:"Debtors - NVT",payable:"Creditors - NVT",cash:"Cash - NVT",revenue:"Sales - NVT",expense:"Cost of Goods Sold - NVT",outputTax:"NEXT Fixture Output VAT - NVT",inputTax:"NEXT Fixture Input VAT - NVT",inventory:"Stock In Hand - NVT"},items:{SERVICE:{wholeUnit:true,stock:false},STOCK:{wholeUnit:true,stock:true,warehouse:"Stores"}}};
 const postingCases=[
@@ -64,6 +65,14 @@ export class ReferenceProof extends DurableObject {
   constructor(ctx,env){super(ctx,env);this.db=durableStore(ctx.storage);this.db.transaction(()=>{initialize(this.db);initializeCatalog(this.db);});initializePosting(this.db);}
   async fetch(request){
     const path=new URL(request.url).pathname;
+    if(path==="/native-multiline-return-proof")return Response.json(nativeMultilineReturnProof(this.db,nativeMulti,nativeReturnMulti));
+    if(path==="/native-multiline-return-replay"){
+      const auth={...multilineAuth,tenant:"synthetic-native-multiline-return"};
+      const a=postReferenceReturn(this.db,auth,nativeNoteCommand(nativeReturnMulti.notes[1]));
+      check(a.replayed,"Concurrent note duplicated");
+      const count=t=>this.db.rows("SELECT COUNT(*) n FROM "+t+" WHERE tenant=?",auth.tenant)[0].n;
+      return Response.json({state:"PASS",replayed:true,documents:count("p_doc"),notes:count("p_return"),links:count("p_return_line")});
+    }
     if(path==="/native-multiline-proof")return Response.json(nativeMultilineProof(this.db,nativeMulti));
     if(path==="/native-multiline-replay"){
       const a=postReferenceInvoice(this.db,multilineAuth,nativeMultilineCommand(nativeMulti.cases[3]));
@@ -101,7 +110,7 @@ export class ReferenceProof extends DurableObject {
     if(path==="/migration-proof"){
       const auth={...postingAuth,tenant:"synthetic-fifo-v1",items:{STOCK:{wholeUnit:true,stock:true,warehouse:"Stores",valuationMethod:"FIFO"}}};
       const version=this.db.rows("SELECT version FROM p_schema_version WHERE slot=1")[0]?.version;
-      check(version===2,"missing posting schema migration");
+      check(version===3,"missing posting schema migration");
       const snapshots=this.db.rows("SELECT COUNT(*) AS n FROM p_fifo WHERE tenant=?",auth.tenant)[0].n;
       const before=this.db.rows("SELECT COUNT(*) AS n FROM p_doc WHERE tenant=?",auth.tenant)[0].n;
       check(snapshots===4&&before===4,"historic FIFO data missing");
@@ -237,6 +246,7 @@ export default {async fetch(request,env){
   const url=new URL(request.url);
   // Deliberately local-only test harness. Never publish this test worker.
   if(url.hostname!=="127.0.0.1" || env.LOCAL_PROOF!=="local-synthetic-only")return new Response("Not found",{status:404});
+  if(url.pathname==="/native-multiline-return-proof"||url.pathname==="/native-multiline-return-replay")return env.REFERENCE.getByName("native-multiline-return-v3").fetch(request);
   if(url.pathname==="/native-multiline-proof"||url.pathname==="/native-multiline-replay")return env.REFERENCE.getByName("native-multiline-stock-v2").fetch(request);
   if(url.pathname==="/multiline-service-proof")return env.REFERENCE.getByName("fixed-synthetic-multiline-service").fetch(request);
   if(url.pathname==="/fifo-proof"||url.pathname==="/migration-proof")return env.REFERENCE.getByName("fixed-synthetic-fifo-v1").fetch(request);

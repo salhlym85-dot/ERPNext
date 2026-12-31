@@ -1,0 +1,723 @@
+{
+  "source": "b0ac584b200f24054b30d12e50026c0d8897999a",
+  "ddl": [
+    {
+      "type": "table",
+      "name": "p_doc",
+      "sql": "CREATE TABLE p_doc(tenant TEXT NOT NULL,id TEXT NOT NULL,kind TEXT NOT NULL,date TEXT NOT NULL,payload TEXT NOT NULL,result TEXT NOT NULL,sealed INTEGER NOT NULL CHECK(sealed IN(0,1)),PRIMARY KEY(tenant,id)) STRICT"
+    },
+    {
+      "type": "table",
+      "name": "p_fifo",
+      "sql": "CREATE TABLE \"p_fifo\"(tenant TEXT NOT NULL,id TEXT NOT NULL,item TEXT NOT NULL,warehouse TEXT NOT NULL,queue TEXT NOT NULL,balance_qty INTEGER NOT NULL CHECK(balance_qty>=0),balance_value INTEGER NOT NULL CHECK(balance_value>=0),line_idx INTEGER NOT NULL CHECK(line_idx BETWEEN 0 AND 499),PRIMARY KEY(tenant,id,line_idx),FOREIGN KEY(tenant,id,line_idx) REFERENCES \"p_stock\"(tenant,id,line_idx)) STRICT"
+    },
+    {
+      "type": "table",
+      "name": "p_gl",
+      "sql": "CREATE TABLE p_gl(tenant TEXT NOT NULL,id TEXT NOT NULL,idx INTEGER NOT NULL,account TEXT NOT NULL,debit INTEGER NOT NULL CHECK(debit>=0),credit INTEGER NOT NULL CHECK(credit>=0),CHECK((debit>0 AND credit=0) OR (credit>0 AND debit=0)),PRIMARY KEY(tenant,id,idx),FOREIGN KEY(tenant,id) REFERENCES p_doc(tenant,id)) STRICT"
+    },
+    {
+      "type": "table",
+      "name": "p_ple",
+      "sql": "CREATE TABLE p_ple(tenant TEXT NOT NULL,id TEXT NOT NULL,invoice TEXT NOT NULL,account TEXT NOT NULL,amount INTEGER NOT NULL CHECK(amount<>0),PRIMARY KEY(tenant,id,invoice),FOREIGN KEY(tenant,id) REFERENCES p_doc(tenant,id),FOREIGN KEY(tenant,invoice) REFERENCES p_doc(tenant,id)) STRICT"
+    },
+    {
+      "type": "table",
+      "name": "p_return",
+      "sql": "CREATE TABLE p_return(tenant TEXT NOT NULL,id TEXT NOT NULL,original TEXT NOT NULL,qty INTEGER NOT NULL CHECK(qty>0),total INTEGER NOT NULL CHECK(total>0),PRIMARY KEY(tenant,id),FOREIGN KEY(tenant,id) REFERENCES p_doc(tenant,id),FOREIGN KEY(tenant,original) REFERENCES p_doc(tenant,id)) STRICT"
+    },
+    {
+      "type": "table",
+      "name": "p_schema_version",
+      "sql": "CREATE TABLE p_schema_version(slot INTEGER PRIMARY KEY CHECK(slot=1),version INTEGER NOT NULL CHECK(version>0)) STRICT"
+    },
+    {
+      "type": "table",
+      "name": "p_stock",
+      "sql": "CREATE TABLE \"p_stock\"(tenant TEXT NOT NULL,id TEXT NOT NULL,item TEXT NOT NULL,warehouse TEXT NOT NULL,seq INTEGER NOT NULL,date TEXT NOT NULL,quantity INTEGER NOT NULL CHECK(quantity<>0),balance_qty INTEGER NOT NULL CHECK(balance_qty>=0),value_diff INTEGER NOT NULL,balance_value INTEGER NOT NULL CHECK(balance_value>=0),rate INTEGER NOT NULL CHECK(rate>0),line_idx INTEGER NOT NULL CHECK(line_idx BETWEEN 0 AND 499),PRIMARY KEY(tenant,id,line_idx),UNIQUE(tenant,item,warehouse,seq),FOREIGN KEY(tenant,id) REFERENCES p_doc(tenant,id)) STRICT"
+    },
+    {
+      "type": "index",
+      "name": "p_ple_invoice",
+      "sql": "CREATE INDEX p_ple_invoice ON p_ple(tenant,invoice)"
+    },
+    {
+      "type": "index",
+      "name": "p_return_original",
+      "sql": "CREATE INDEX p_return_original ON p_return(tenant,original)"
+    },
+    {
+      "type": "trigger",
+      "name": "p_doc_del",
+      "sql": "CREATE TRIGGER p_doc_del BEFORE DELETE ON p_doc BEGIN SELECT RAISE(ABORT,'Immutable document'); END"
+    },
+    {
+      "type": "trigger",
+      "name": "p_doc_insert",
+      "sql": "CREATE TRIGGER p_doc_insert BEFORE INSERT ON p_doc WHEN NEW.sealed<>0 OR EXISTS(SELECT 1 FROM p_doc WHERE tenant=NEW.tenant AND id=NEW.id) BEGIN SELECT RAISE(ABORT,'Document exists or sealed'); END"
+    },
+    {
+      "type": "trigger",
+      "name": "p_doc_seal",
+      "sql": "CREATE TRIGGER p_doc_seal BEFORE UPDATE ON p_doc WHEN\n OLD.sealed<>0 OR NEW.sealed<>1 OR NEW.tenant<>OLD.tenant OR NEW.id<>OLD.id OR NEW.kind<>OLD.kind OR NEW.date<>OLD.date OR NEW.payload<>OLD.payload OR NEW.result<>OLD.result\n OR json_valid(OLD.result)=0 OR COALESCE(json_array_length(OLD.result,'$.gl'),0)<2\n OR (SELECT COUNT(*) FROM p_gl g WHERE g.tenant=OLD.tenant AND g.id=OLD.id)<>json_array_length(OLD.result,'$.gl')\n OR (SELECT COALESCE(SUM(debit-credit),0) FROM p_gl WHERE tenant=OLD.tenant AND id=OLD.id)<>0\n OR EXISTS(SELECT 1 FROM p_gl g WHERE g.tenant=OLD.tenant AND g.id=OLD.id AND NOT EXISTS(SELECT 1 FROM json_each(OLD.result,'$.gl') j WHERE CAST(j.key AS INTEGER)=g.idx AND json_extract(j.value,'$.account') IS g.account AND json_extract(j.value,'$.debit') IS g.debit AND json_extract(j.value,'$.credit') IS g.credit))\n OR (SELECT COUNT(*) FROM p_ple WHERE tenant=OLD.tenant AND id=OLD.id)<>1\n OR NOT EXISTS(SELECT 1 FROM p_ple p WHERE p.tenant=OLD.tenant AND p.id=OLD.id AND p.invoice IS json_extract(OLD.result,'$.ple.invoice') AND p.account IS json_extract(OLD.result,'$.ple.account') AND p.amount IS json_extract(OLD.result,'$.ple.amountMinor'))\n OR (SELECT COUNT(*) FROM p_return WHERE tenant=OLD.tenant AND id=OLD.id)<>CASE WHEN OLD.kind IN ('Sales Return','Purchase Return') THEN 1 ELSE 0 END\n OR EXISTS(SELECT 1 FROM p_return r WHERE r.tenant=OLD.tenant AND r.id=OLD.id AND NOT(r.original IS json_extract(OLD.result,'$.returnLink.original') AND r.qty IS json_extract(OLD.result,'$.returnLink.quantity') AND r.total IS json_extract(OLD.result,'$.returnLink.absoluteTotalMinor')))\n OR (json_type(OLD.result,'$.stocks')='array' AND json_type(OLD.result,'$.stock')='object')\n OR (SELECT COUNT(*) FROM p_stock WHERE tenant=OLD.tenant AND id=OLD.id)<>json_array_length(CASE WHEN json_type(OLD.result,'$.stocks')='array' THEN json_extract(OLD.result,'$.stocks') WHEN json_type(OLD.result,'$.stock')='object' THEN json_array(json_extract(OLD.result,'$.stock')) ELSE json_array() END)\n OR EXISTS(SELECT 1 FROM p_stock s WHERE s.tenant=OLD.tenant AND s.id=OLD.id AND NOT EXISTS(SELECT 1 FROM json_each(CASE WHEN json_type(OLD.result,'$.stocks')='array' THEN json_extract(OLD.result,'$.stocks') WHEN json_type(OLD.result,'$.stock')='object' THEN json_array(json_extract(OLD.result,'$.stock')) ELSE json_array() END) j WHERE\n   s.line_idx IS COALESCE(json_extract(j.value,'$.lineIndex'),0) AND s.item IS json_extract(j.value,'$.item') AND s.warehouse IS json_extract(j.value,'$.warehouse') AND s.seq IS json_extract(j.value,'$.seq') AND s.date IS OLD.date AND s.quantity IS json_extract(j.value,'$.quantity') AND s.balance_qty IS json_extract(j.value,'$.balanceQty') AND s.balance_value IS json_extract(j.value,'$.balanceValueMinor') AND s.value_diff IS json_extract(j.value,'$.valueDiffMinor') AND s.rate IS json_extract(j.value,'$.rateMinor')))\n OR (SELECT COUNT(*) FROM p_fifo WHERE tenant=OLD.tenant AND id=OLD.id)<>(SELECT COUNT(*) FROM json_each(CASE WHEN json_type(OLD.result,'$.stocks')='array' THEN json_extract(OLD.result,'$.stocks') WHEN json_type(OLD.result,'$.stock')='object' THEN json_array(json_extract(OLD.result,'$.stock')) ELSE json_array() END) j WHERE json_type(j.value,'$.fifo')='object')\n OR EXISTS(SELECT 1 FROM p_fifo f WHERE f.tenant=OLD.tenant AND f.id=OLD.id AND NOT EXISTS(SELECT 1 FROM json_each(CASE WHEN json_type(OLD.result,'$.stocks')='array' THEN json_extract(OLD.result,'$.stocks') WHEN json_type(OLD.result,'$.stock')='object' THEN json_array(json_extract(OLD.result,'$.stock')) ELSE json_array() END) j WHERE\n   f.line_idx IS COALESCE(json_extract(j.value,'$.lineIndex'),0) AND f.item IS json_extract(j.value,'$.item') AND f.warehouse IS json_extract(j.value,'$.warehouse') AND f.balance_qty IS json_extract(j.value,'$.balanceQty') AND f.balance_value IS json_extract(j.value,'$.balanceValueMinor') AND json(f.queue) IS json(json_extract(j.value,'$.fifo.layers'))))\n BEGIN SELECT RAISE(ABORT,'Invalid journal seal'); END"
+    },
+    {
+      "type": "trigger",
+      "name": "p_fifo_delete",
+      "sql": "CREATE TRIGGER p_fifo_delete BEFORE DELETE ON p_fifo BEGIN SELECT RAISE(ABORT,'Immutable ledger'); END"
+    },
+    {
+      "type": "trigger",
+      "name": "p_fifo_insert",
+      "sql": "CREATE TRIGGER p_fifo_insert BEFORE INSERT ON p_fifo WHEN COALESCE((SELECT sealed FROM p_doc WHERE tenant=NEW.tenant AND id=NEW.id),-1)<>0 BEGIN SELECT RAISE(ABORT,'Frozen document'); END"
+    },
+    {
+      "type": "trigger",
+      "name": "p_fifo_update",
+      "sql": "CREATE TRIGGER p_fifo_update BEFORE UPDATE ON p_fifo BEGIN SELECT RAISE(ABORT,'Immutable ledger'); END"
+    },
+    {
+      "type": "trigger",
+      "name": "p_gl_delete",
+      "sql": "CREATE TRIGGER p_gl_delete BEFORE DELETE ON p_gl BEGIN SELECT RAISE(ABORT,'Immutable ledger'); END"
+    },
+    {
+      "type": "trigger",
+      "name": "p_gl_insert",
+      "sql": "CREATE TRIGGER p_gl_insert BEFORE INSERT ON p_gl WHEN COALESCE((SELECT sealed FROM p_doc WHERE tenant=NEW.tenant AND id=NEW.id),-1)<>0 BEGIN SELECT RAISE(ABORT,'Frozen document'); END"
+    },
+    {
+      "type": "trigger",
+      "name": "p_gl_update",
+      "sql": "CREATE TRIGGER p_gl_update BEFORE UPDATE ON p_gl BEGIN SELECT RAISE(ABORT,'Immutable ledger'); END"
+    },
+    {
+      "type": "trigger",
+      "name": "p_ple_delete",
+      "sql": "CREATE TRIGGER p_ple_delete BEFORE DELETE ON p_ple BEGIN SELECT RAISE(ABORT,'Immutable ledger'); END"
+    },
+    {
+      "type": "trigger",
+      "name": "p_ple_insert",
+      "sql": "CREATE TRIGGER p_ple_insert BEFORE INSERT ON p_ple WHEN COALESCE((SELECT sealed FROM p_doc WHERE tenant=NEW.tenant AND id=NEW.id),-1)<>0 BEGIN SELECT RAISE(ABORT,'Frozen document'); END"
+    },
+    {
+      "type": "trigger",
+      "name": "p_ple_update",
+      "sql": "CREATE TRIGGER p_ple_update BEFORE UPDATE ON p_ple BEGIN SELECT RAISE(ABORT,'Immutable ledger'); END"
+    },
+    {
+      "type": "trigger",
+      "name": "p_return_delete",
+      "sql": "CREATE TRIGGER p_return_delete BEFORE DELETE ON p_return BEGIN SELECT RAISE(ABORT,'Immutable ledger'); END"
+    },
+    {
+      "type": "trigger",
+      "name": "p_return_insert",
+      "sql": "CREATE TRIGGER p_return_insert BEFORE INSERT ON p_return WHEN COALESCE((SELECT sealed FROM p_doc WHERE tenant=NEW.tenant AND id=NEW.id),-1)<>0 BEGIN SELECT RAISE(ABORT,'Frozen document'); END"
+    },
+    {
+      "type": "trigger",
+      "name": "p_return_update",
+      "sql": "CREATE TRIGGER p_return_update BEFORE UPDATE ON p_return BEGIN SELECT RAISE(ABORT,'Immutable ledger'); END"
+    },
+    {
+      "type": "trigger",
+      "name": "p_stock_delete",
+      "sql": "CREATE TRIGGER p_stock_delete BEFORE DELETE ON p_stock BEGIN SELECT RAISE(ABORT,'Immutable ledger'); END"
+    },
+    {
+      "type": "trigger",
+      "name": "p_stock_insert",
+      "sql": "CREATE TRIGGER p_stock_insert BEFORE INSERT ON p_stock WHEN COALESCE((SELECT sealed FROM p_doc WHERE tenant=NEW.tenant AND id=NEW.id),-1)<>0 BEGIN SELECT RAISE(ABORT,'Frozen document'); END"
+    },
+    {
+      "type": "trigger",
+      "name": "p_stock_update",
+      "sql": "CREATE TRIGGER p_stock_update BEFORE UPDATE ON p_stock BEGIN SELECT RAISE(ABORT,'Immutable ledger'); END"
+    }
+  ],
+  "rows": {
+    "p_doc": [
+      {
+        "tenant": "migration-test",
+        "id": "buy",
+        "kind": "Purchase Invoice",
+        "date": "2026-12-31",
+        "payload": "{\"command\":{\"doc\":\"buy\",\"kind\":\"Purchase Invoice\",\"date\":\"2026-12-31\",\"item\":\"STOCK\",\"quantity\":\"10\",\"unitPrice\":\"50\",\"discount\":\"0\",\"included\":false},\"policy\":{\"taxRate\":1500,\"accounts\":{\"receivable\":\"AR\",\"payable\":\"AP\",\"cash\":\"Cash\",\"revenue\":\"Revenue\",\"expense\":\"COGS\",\"outputTax\":\"Output VAT\",\"inputTax\":\"Input VAT\",\"inventory\":\"Inventory\"},\"item\":{\"wholeUnit\":true,\"stock\":true,\"warehouse\":\"W\"},\"currency\":\"SAR\"}}",
+        "result": "{\"id\":\"buy\",\"kind\":\"Purchase Invoice\",\"date\":\"2026-12-31\",\"calculation\":{\"subtotalMinor\":50000,\"discountMinor\":0,\"netMinor\":50000,\"taxMinor\":7500,\"totalMinor\":57500,\"lines\":[{\"amountMinor\":50000,\"netMinor\":50000,\"netRateMinor\":5000,\"unitMinor\":5000}]},\"gl\":[{\"account\":\"Inventory\",\"debit\":50000,\"credit\":0},{\"account\":\"AP\",\"debit\":0,\"credit\":57500},{\"account\":\"Input VAT\",\"debit\":7500,\"credit\":0}],\"ple\":{\"invoice\":\"buy\",\"account\":\"AP\",\"amountMinor\":57500},\"stock\":{\"item\":\"STOCK\",\"warehouse\":\"W\",\"seq\":1,\"quantity\":10,\"balanceQty\":10,\"rateMinor\":5000,\"balanceValueMinor\":50000,\"valueDiffMinor\":50000}}",
+        "sealed": 1
+      },
+      {
+        "tenant": "migration-test",
+        "id": "note",
+        "kind": "Sales Return",
+        "date": "2026-12-31",
+        "payload": "{\"doc\":\"note\",\"date\":\"2026-12-31\",\"original\":\"sale\",\"quantity\":\"1\",\"kind\":\"Sales Return\",\"policy\":{\"taxRate\":1500,\"accounts\":{\"receivable\":\"AR\",\"payable\":\"AP\",\"cash\":\"Cash\",\"revenue\":\"Revenue\",\"expense\":\"COGS\",\"outputTax\":\"Output VAT\",\"inputTax\":\"Input VAT\",\"inventory\":\"Inventory\"},\"item\":{\"wholeUnit\":true,\"stock\":true,\"warehouse\":\"W\"},\"currency\":\"SAR\"}}",
+        "result": "{\"id\":\"note\",\"kind\":\"Sales Return\",\"nativeType\":\"Sales Invoice\",\"date\":\"2026-12-31\",\"original\":\"sale\",\"returnLink\":{\"original\":\"sale\",\"quantity\":1,\"absoluteTotalMinor\":11500},\"calculation\":{\"netMinor\":-10000,\"taxMinor\":-1500,\"totalMinor\":-11500,\"discountMinor\":0},\"gl\":[{\"account\":\"COGS\",\"debit\":0,\"credit\":5000},{\"account\":\"Inventory\",\"debit\":5000,\"credit\":0},{\"account\":\"Revenue\",\"debit\":10000,\"credit\":0},{\"account\":\"AR\",\"debit\":0,\"credit\":11500},{\"account\":\"Output VAT\",\"debit\":1500,\"credit\":0}],\"ple\":{\"invoice\":\"note\",\"account\":\"AR\",\"amountMinor\":-11500},\"stock\":{\"item\":\"STOCK\",\"warehouse\":\"W\",\"seq\":3,\"quantity\":1,\"balanceQty\":8,\"rateMinor\":5000,\"balanceValueMinor\":40000,\"valueDiffMinor\":5000}}",
+        "sealed": 1
+      },
+      {
+        "tenant": "migration-test",
+        "id": "pay",
+        "kind": "Payment Entry",
+        "date": "2026-12-31",
+        "payload": "{\"doc\":\"pay\",\"date\":\"2026-12-31\",\"invoice\":\"svc\",\"amountMinor\":30000,\"accounts\":{\"receivable\":\"AR\",\"payable\":\"AP\",\"cash\":\"Cash\",\"revenue\":\"Revenue\",\"expense\":\"COGS\",\"outputTax\":\"Output VAT\",\"inputTax\":\"Input VAT\",\"inventory\":\"Inventory\"}}",
+        "result": "{\"id\":\"pay\",\"kind\":\"Payment Entry\",\"date\":\"2026-12-31\",\"gl\":[{\"account\":\"Cash\",\"debit\":30000,\"credit\":0},{\"account\":\"AR\",\"debit\":0,\"credit\":30000}],\"ple\":{\"invoice\":\"svc\",\"account\":\"AR\",\"amountMinor\":-30000},\"stock\":null}",
+        "sealed": 1
+      },
+      {
+        "tenant": "migration-test",
+        "id": "sale",
+        "kind": "Sales Invoice",
+        "date": "2026-12-31",
+        "payload": "{\"command\":{\"doc\":\"sale\",\"kind\":\"Sales Invoice\",\"date\":\"2026-12-31\",\"item\":\"STOCK\",\"quantity\":\"3\",\"unitPrice\":\"100\",\"discount\":\"0\",\"included\":false},\"policy\":{\"taxRate\":1500,\"accounts\":{\"receivable\":\"AR\",\"payable\":\"AP\",\"cash\":\"Cash\",\"revenue\":\"Revenue\",\"expense\":\"COGS\",\"outputTax\":\"Output VAT\",\"inputTax\":\"Input VAT\",\"inventory\":\"Inventory\"},\"item\":{\"wholeUnit\":true,\"stock\":true,\"warehouse\":\"W\"},\"currency\":\"SAR\"}}",
+        "result": "{\"id\":\"sale\",\"kind\":\"Sales Invoice\",\"date\":\"2026-12-31\",\"calculation\":{\"subtotalMinor\":30000,\"discountMinor\":0,\"netMinor\":30000,\"taxMinor\":4500,\"totalMinor\":34500,\"lines\":[{\"amountMinor\":30000,\"netMinor\":30000,\"netRateMinor\":10000,\"unitMinor\":10000}]},\"gl\":[{\"account\":\"COGS\",\"debit\":15000,\"credit\":0},{\"account\":\"Inventory\",\"debit\":0,\"credit\":15000},{\"account\":\"AR\",\"debit\":34500,\"credit\":0},{\"account\":\"Revenue\",\"debit\":0,\"credit\":30000},{\"account\":\"Output VAT\",\"debit\":0,\"credit\":4500}],\"ple\":{\"invoice\":\"sale\",\"account\":\"AR\",\"amountMinor\":34500},\"stock\":{\"item\":\"STOCK\",\"warehouse\":\"W\",\"seq\":2,\"quantity\":-3,\"balanceQty\":7,\"rateMinor\":5000,\"balanceValueMinor\":35000,\"valueDiffMinor\":-15000}}",
+        "sealed": 1
+      },
+      {
+        "tenant": "migration-test",
+        "id": "svc",
+        "kind": "Sales Invoice",
+        "date": "2026-12-31",
+        "payload": "{\"command\":{\"doc\":\"svc\",\"kind\":\"Sales Invoice\",\"date\":\"2026-12-31\",\"item\":\"SERVICE\",\"quantity\":\"2\",\"unitPrice\":\"500\",\"discount\":\"0\",\"included\":false},\"policy\":{\"taxRate\":1500,\"accounts\":{\"receivable\":\"AR\",\"payable\":\"AP\",\"cash\":\"Cash\",\"revenue\":\"Revenue\",\"expense\":\"COGS\",\"outputTax\":\"Output VAT\",\"inputTax\":\"Input VAT\",\"inventory\":\"Inventory\"},\"item\":{\"wholeUnit\":true,\"stock\":false},\"currency\":\"SAR\"}}",
+        "result": "{\"id\":\"svc\",\"kind\":\"Sales Invoice\",\"date\":\"2026-12-31\",\"calculation\":{\"subtotalMinor\":100000,\"discountMinor\":0,\"netMinor\":100000,\"taxMinor\":15000,\"totalMinor\":115000,\"lines\":[{\"amountMinor\":100000,\"netMinor\":100000,\"netRateMinor\":50000,\"unitMinor\":50000}]},\"gl\":[{\"account\":\"AR\",\"debit\":115000,\"credit\":0},{\"account\":\"Revenue\",\"debit\":0,\"credit\":100000},{\"account\":\"Output VAT\",\"debit\":0,\"credit\":15000}],\"ple\":{\"invoice\":\"svc\",\"account\":\"AR\",\"amountMinor\":115000},\"stock\":null}",
+        "sealed": 1
+      },
+      {
+        "tenant": "synthetic-native-multiline",
+        "id": "ACC-PINV-2026-00002",
+        "kind": "Purchase Invoice",
+        "date": "2026-12-31",
+        "payload": "{\"command\":{\"doc\":\"ACC-PINV-2026-00002\",\"kind\":\"Purchase Invoice\",\"date\":\"2026-12-31\",\"lines\":[{\"item\":\"STOCK-A\",\"quantity\":\"7\",\"unitPrice\":\"50\",\"warehouse\":\"Stores\"},{\"item\":\"STOCK-A\",\"quantity\":\"5\",\"unitPrice\":\"60\",\"warehouse\":\"Stores\"},{\"item\":\"STOCK-B\",\"quantity\":\"6\",\"unitPrice\":\"25\",\"warehouse\":\"Stores\"},{\"item\":\"SERVICE-NOS\",\"quantity\":\"2\",\"unitPrice\":\"100\"},{\"item\":\"STOCK-A\",\"quantity\":\"3\",\"unitPrice\":\"55\",\"warehouse\":\"Finished-Goods\"}],\"discount\":\"0\",\"included\":false},\"policy\":{\"taxRate\":1500,\"accounts\":{\"receivable\":\"Debtors - NSR\",\"payable\":\"Creditors - NSR\",\"cash\":\"Cash - NSR\",\"revenue\":\"Sales - NSR\",\"expense\":\"Cost of Goods Sold - NSR\",\"outputTax\":\"NEXT Output VAT - NSR\",\"inputTax\":\"NEXT Input VAT - NSR\",\"inventory\":\"Stock In Hand - NSR\"},\"items\":[{\"wholeUnit\":true,\"stock\":true,\"warehouse\":\"Stores\",\"warehouses\":[\"Stores\",\"Finished-Goods\"],\"valuationMethod\":\"FIFO\"},{\"wholeUnit\":true,\"stock\":true,\"warehouse\":\"Stores\",\"warehouses\":[\"Stores\",\"Finished-Goods\"],\"valuationMethod\":\"FIFO\"},{\"wholeUnit\":true,\"stock\":true,\"warehouse\":\"Stores\",\"valuationMethod\":\"FIFO\"},{\"wholeUnit\":true,\"stock\":false},{\"wholeUnit\":true,\"stock\":true,\"warehouse\":\"Stores\",\"warehouses\":[\"Stores\",\"Finished-Goods\"],\"valuationMethod\":\"FIFO\"}],\"currency\":\"SAR\"}}",
+        "result": "{\"id\":\"ACC-PINV-2026-00002\",\"kind\":\"Purchase Invoice\",\"date\":\"2026-12-31\",\"calculation\":{\"subtotalMinor\":116500,\"discountMinor\":0,\"netMinor\":116500,\"taxMinor\":17475,\"totalMinor\":133975,\"lines\":[{\"amountMinor\":35000,\"netMinor\":35000,\"netRateMinor\":5000,\"unitMinor\":5000},{\"amountMinor\":30000,\"netMinor\":30000,\"netRateMinor\":6000,\"unitMinor\":6000},{\"amountMinor\":15000,\"netMinor\":15000,\"netRateMinor\":2500,\"unitMinor\":2500},{\"amountMinor\":20000,\"netMinor\":20000,\"netRateMinor\":10000,\"unitMinor\":10000},{\"amountMinor\":16500,\"netMinor\":16500,\"netRateMinor\":5500,\"unitMinor\":5500}]},\"gl\":[{\"account\":\"Stock In Hand - NSR\",\"debit\":96500,\"credit\":0},{\"account\":\"Cost of Goods Sold - NSR\",\"debit\":20000,\"credit\":0},{\"account\":\"Creditors - NSR\",\"debit\":0,\"credit\":133975},{\"account\":\"NEXT Input VAT - NSR\",\"debit\":17475,\"credit\":0}],\"ple\":{\"invoice\":\"ACC-PINV-2026-00002\",\"account\":\"Creditors - NSR\",\"amountMinor\":133975},\"stock\":null,\"stocks\":[{\"item\":\"STOCK-A\",\"warehouse\":\"Stores\",\"seq\":1,\"quantity\":7,\"balanceQty\":7,\"rateMinor\":5000,\"balanceValueMinor\":35000,\"valueDiffMinor\":35000,\"fifo\":{\"layers\":[[7,5000]],\"balanceQty\":7,\"balanceValueMinor\":35000,\"valueDiffMinor\":35000,\"valuationNumerator\":35000,\"valuationDenominator\":7,\"displayRateMinor\":5000},\"lineIndex\":0},{\"item\":\"STOCK-A\",\"warehouse\":\"Stores\",\"seq\":2,\"quantity\":5,\"balanceQty\":12,\"rateMinor\":5417,\"balanceValueMinor\":65000,\"valueDiffMinor\":30000,\"fifo\":{\"layers\":[[7,5000],[5,6000]],\"balanceQty\":12,\"balanceValueMinor\":65000,\"valueDiffMinor\":30000,\"valuationNumerator\":65000,\"valuationDenominator\":12,\"displayRateMinor\":5417},\"lineIndex\":1},{\"item\":\"STOCK-B\",\"warehouse\":\"Stores\",\"seq\":1,\"quantity\":6,\"balanceQty\":6,\"rateMinor\":2500,\"balanceValueMinor\":15000,\"valueDiffMinor\":15000,\"fifo\":{\"layers\":[[6,2500]],\"balanceQty\":6,\"balanceValueMinor\":15000,\"valueDiffMinor\":15000,\"valuationNumerator\":15000,\"valuationDenominator\":6,\"displayRateMinor\":2500},\"lineIndex\":2},{\"item\":\"STOCK-A\",\"warehouse\":\"Finished-Goods\",\"seq\":1,\"quantity\":3,\"balanceQty\":3,\"rateMinor\":5500,\"balanceValueMinor\":16500,\"valueDiffMinor\":16500,\"fifo\":{\"layers\":[[3,5500]],\"balanceQty\":3,\"balanceValueMinor\":16500,\"valueDiffMinor\":16500,\"valuationNumerator\":16500,\"valuationDenominator\":3,\"displayRateMinor\":5500},\"lineIndex\":4}]}",
+        "sealed": 1
+      },
+      {
+        "tenant": "synthetic-native-multiline",
+        "id": "ACC-SINV-2026-00002",
+        "kind": "Sales Invoice",
+        "date": "2026-12-31",
+        "payload": "{\"command\":{\"doc\":\"ACC-SINV-2026-00002\",\"kind\":\"Sales Invoice\",\"date\":\"2026-12-31\",\"lines\":[{\"item\":\"STOCK-A\",\"quantity\":\"4\",\"unitPrice\":\"100\",\"warehouse\":\"Stores\"},{\"item\":\"STOCK-A\",\"quantity\":\"4\",\"unitPrice\":\"110\",\"warehouse\":\"Stores\"},{\"item\":\"STOCK-B\",\"quantity\":\"2\",\"unitPrice\":\"50\",\"warehouse\":\"Stores\"},{\"item\":\"SERVICE\",\"quantity\":\"2.5\",\"unitPrice\":\"33.37\"},{\"item\":\"STOCK-A\",\"quantity\":\"1\",\"unitPrice\":\"100\",\"warehouse\":\"Finished-Goods\"}],\"discount\":\"10\",\"included\":false},\"policy\":{\"taxRate\":1500,\"accounts\":{\"receivable\":\"Debtors - NSR\",\"payable\":\"Creditors - NSR\",\"cash\":\"Cash - NSR\",\"revenue\":\"Sales - NSR\",\"expense\":\"Cost of Goods Sold - NSR\",\"outputTax\":\"NEXT Output VAT - NSR\",\"inputTax\":\"NEXT Input VAT - NSR\",\"inventory\":\"Stock In Hand - NSR\"},\"items\":[{\"wholeUnit\":true,\"stock\":true,\"warehouse\":\"Stores\",\"warehouses\":[\"Stores\",\"Finished-Goods\"],\"valuationMethod\":\"FIFO\"},{\"wholeUnit\":true,\"stock\":true,\"warehouse\":\"Stores\",\"warehouses\":[\"Stores\",\"Finished-Goods\"],\"valuationMethod\":\"FIFO\"},{\"wholeUnit\":true,\"stock\":true,\"warehouse\":\"Stores\",\"valuationMethod\":\"FIFO\"},{\"wholeUnit\":false,\"stock\":false},{\"wholeUnit\":true,\"stock\":true,\"warehouse\":\"Stores\",\"warehouses\":[\"Stores\",\"Finished-Goods\"],\"valuationMethod\":\"FIFO\"}],\"currency\":\"SAR\"}}",
+        "result": "{\"id\":\"ACC-SINV-2026-00002\",\"kind\":\"Sales Invoice\",\"date\":\"2026-12-31\",\"calculation\":{\"subtotalMinor\":112343,\"discountMinor\":1000,\"netMinor\":111343,\"taxMinor\":16701,\"totalMinor\":128044,\"lines\":[{\"amountMinor\":40000,\"netMinor\":39644,\"netRateMinor\":9911,\"unitMinor\":10000},{\"amountMinor\":44000,\"netMinor\":43608,\"netRateMinor\":10902,\"unitMinor\":11000},{\"amountMinor\":10000,\"netMinor\":9911,\"netRateMinor\":4956,\"unitMinor\":5000},{\"amountMinor\":8343,\"netMinor\":8269,\"netRateMinor\":3308,\"unitMinor\":3337},{\"amountMinor\":10000,\"netMinor\":9911,\"netRateMinor\":9911,\"unitMinor\":10000}]},\"gl\":[{\"account\":\"Cost of Goods Sold - NSR\",\"debit\":51500,\"credit\":0},{\"account\":\"Stock In Hand - NSR\",\"debit\":0,\"credit\":51500},{\"account\":\"Debtors - NSR\",\"debit\":128044,\"credit\":0},{\"account\":\"Sales - NSR\",\"debit\":0,\"credit\":111343},{\"account\":\"NEXT Output VAT - NSR\",\"debit\":0,\"credit\":16701}],\"ple\":{\"invoice\":\"ACC-SINV-2026-00002\",\"account\":\"Debtors - NSR\",\"amountMinor\":128044},\"stock\":null,\"stocks\":[{\"item\":\"STOCK-A\",\"warehouse\":\"Stores\",\"seq\":3,\"quantity\":-4,\"balanceQty\":8,\"rateMinor\":5625,\"balanceValueMinor\":45000,\"valueDiffMinor\":-20000,\"fifo\":{\"layers\":[[3,5000],[5,6000]],\"balanceQty\":8,\"balanceValueMinor\":45000,\"valueDiffMinor\":-20000,\"valuationNumerator\":45000,\"valuationDenominator\":8,\"displayRateMinor\":5625},\"lineIndex\":0},{\"item\":\"STOCK-A\",\"warehouse\":\"Stores\",\"seq\":4,\"quantity\":-4,\"balanceQty\":4,\"rateMinor\":6000,\"balanceValueMinor\":24000,\"valueDiffMinor\":-21000,\"fifo\":{\"layers\":[[4,6000]],\"balanceQty\":4,\"balanceValueMinor\":24000,\"valueDiffMinor\":-21000,\"valuationNumerator\":24000,\"valuationDenominator\":4,\"displayRateMinor\":6000},\"lineIndex\":1},{\"item\":\"STOCK-B\",\"warehouse\":\"Stores\",\"seq\":2,\"quantity\":-2,\"balanceQty\":4,\"rateMinor\":2500,\"balanceValueMinor\":10000,\"valueDiffMinor\":-5000,\"fifo\":{\"layers\":[[4,2500]],\"balanceQty\":4,\"balanceValueMinor\":10000,\"valueDiffMinor\":-5000,\"valuationNumerator\":10000,\"valuationDenominator\":4,\"displayRateMinor\":2500},\"lineIndex\":2},{\"item\":\"STOCK-A\",\"warehouse\":\"Finished-Goods\",\"seq\":2,\"quantity\":-1,\"balanceQty\":2,\"rateMinor\":5500,\"balanceValueMinor\":11000,\"valueDiffMinor\":-5500,\"fifo\":{\"layers\":[[2,5500]],\"balanceQty\":2,\"balanceValueMinor\":11000,\"valueDiffMinor\":-5500,\"valuationNumerator\":11000,\"valuationDenominator\":2,\"displayRateMinor\":5500},\"lineIndex\":4}]}",
+        "sealed": 1
+      }
+    ],
+    "p_gl": [
+      {
+        "tenant": "migration-test",
+        "id": "buy",
+        "idx": 0,
+        "account": "Inventory",
+        "debit": 50000,
+        "credit": 0
+      },
+      {
+        "tenant": "migration-test",
+        "id": "buy",
+        "idx": 1,
+        "account": "AP",
+        "debit": 0,
+        "credit": 57500
+      },
+      {
+        "tenant": "migration-test",
+        "id": "buy",
+        "idx": 2,
+        "account": "Input VAT",
+        "debit": 7500,
+        "credit": 0
+      },
+      {
+        "tenant": "migration-test",
+        "id": "note",
+        "idx": 0,
+        "account": "COGS",
+        "debit": 0,
+        "credit": 5000
+      },
+      {
+        "tenant": "migration-test",
+        "id": "note",
+        "idx": 1,
+        "account": "Inventory",
+        "debit": 5000,
+        "credit": 0
+      },
+      {
+        "tenant": "migration-test",
+        "id": "note",
+        "idx": 2,
+        "account": "Revenue",
+        "debit": 10000,
+        "credit": 0
+      },
+      {
+        "tenant": "migration-test",
+        "id": "note",
+        "idx": 3,
+        "account": "AR",
+        "debit": 0,
+        "credit": 11500
+      },
+      {
+        "tenant": "migration-test",
+        "id": "note",
+        "idx": 4,
+        "account": "Output VAT",
+        "debit": 1500,
+        "credit": 0
+      },
+      {
+        "tenant": "migration-test",
+        "id": "pay",
+        "idx": 0,
+        "account": "Cash",
+        "debit": 30000,
+        "credit": 0
+      },
+      {
+        "tenant": "migration-test",
+        "id": "pay",
+        "idx": 1,
+        "account": "AR",
+        "debit": 0,
+        "credit": 30000
+      },
+      {
+        "tenant": "migration-test",
+        "id": "sale",
+        "idx": 0,
+        "account": "COGS",
+        "debit": 15000,
+        "credit": 0
+      },
+      {
+        "tenant": "migration-test",
+        "id": "sale",
+        "idx": 1,
+        "account": "Inventory",
+        "debit": 0,
+        "credit": 15000
+      },
+      {
+        "tenant": "migration-test",
+        "id": "sale",
+        "idx": 2,
+        "account": "AR",
+        "debit": 34500,
+        "credit": 0
+      },
+      {
+        "tenant": "migration-test",
+        "id": "sale",
+        "idx": 3,
+        "account": "Revenue",
+        "debit": 0,
+        "credit": 30000
+      },
+      {
+        "tenant": "migration-test",
+        "id": "sale",
+        "idx": 4,
+        "account": "Output VAT",
+        "debit": 0,
+        "credit": 4500
+      },
+      {
+        "tenant": "migration-test",
+        "id": "svc",
+        "idx": 0,
+        "account": "AR",
+        "debit": 115000,
+        "credit": 0
+      },
+      {
+        "tenant": "migration-test",
+        "id": "svc",
+        "idx": 1,
+        "account": "Revenue",
+        "debit": 0,
+        "credit": 100000
+      },
+      {
+        "tenant": "migration-test",
+        "id": "svc",
+        "idx": 2,
+        "account": "Output VAT",
+        "debit": 0,
+        "credit": 15000
+      },
+      {
+        "tenant": "synthetic-native-multiline",
+        "id": "ACC-PINV-2026-00002",
+        "idx": 0,
+        "account": "Stock In Hand - NSR",
+        "debit": 96500,
+        "credit": 0
+      },
+      {
+        "tenant": "synthetic-native-multiline",
+        "id": "ACC-PINV-2026-00002",
+        "idx": 1,
+        "account": "Cost of Goods Sold - NSR",
+        "debit": 20000,
+        "credit": 0
+      },
+      {
+        "tenant": "synthetic-native-multiline",
+        "id": "ACC-PINV-2026-00002",
+        "idx": 2,
+        "account": "Creditors - NSR",
+        "debit": 0,
+        "credit": 133975
+      },
+      {
+        "tenant": "synthetic-native-multiline",
+        "id": "ACC-PINV-2026-00002",
+        "idx": 3,
+        "account": "NEXT Input VAT - NSR",
+        "debit": 17475,
+        "credit": 0
+      },
+      {
+        "tenant": "synthetic-native-multiline",
+        "id": "ACC-SINV-2026-00002",
+        "idx": 0,
+        "account": "Cost of Goods Sold - NSR",
+        "debit": 51500,
+        "credit": 0
+      },
+      {
+        "tenant": "synthetic-native-multiline",
+        "id": "ACC-SINV-2026-00002",
+        "idx": 1,
+        "account": "Stock In Hand - NSR",
+        "debit": 0,
+        "credit": 51500
+      },
+      {
+        "tenant": "synthetic-native-multiline",
+        "id": "ACC-SINV-2026-00002",
+        "idx": 2,
+        "account": "Debtors - NSR",
+        "debit": 128044,
+        "credit": 0
+      },
+      {
+        "tenant": "synthetic-native-multiline",
+        "id": "ACC-SINV-2026-00002",
+        "idx": 3,
+        "account": "Sales - NSR",
+        "debit": 0,
+        "credit": 111343
+      },
+      {
+        "tenant": "synthetic-native-multiline",
+        "id": "ACC-SINV-2026-00002",
+        "idx": 4,
+        "account": "NEXT Output VAT - NSR",
+        "debit": 0,
+        "credit": 16701
+      }
+    ],
+    "p_ple": [
+      {
+        "tenant": "migration-test",
+        "id": "buy",
+        "invoice": "buy",
+        "account": "AP",
+        "amount": 57500
+      },
+      {
+        "tenant": "migration-test",
+        "id": "note",
+        "invoice": "note",
+        "account": "AR",
+        "amount": -11500
+      },
+      {
+        "tenant": "migration-test",
+        "id": "pay",
+        "invoice": "svc",
+        "account": "AR",
+        "amount": -30000
+      },
+      {
+        "tenant": "migration-test",
+        "id": "sale",
+        "invoice": "sale",
+        "account": "AR",
+        "amount": 34500
+      },
+      {
+        "tenant": "migration-test",
+        "id": "svc",
+        "invoice": "svc",
+        "account": "AR",
+        "amount": 115000
+      },
+      {
+        "tenant": "synthetic-native-multiline",
+        "id": "ACC-PINV-2026-00002",
+        "invoice": "ACC-PINV-2026-00002",
+        "account": "Creditors - NSR",
+        "amount": 133975
+      },
+      {
+        "tenant": "synthetic-native-multiline",
+        "id": "ACC-SINV-2026-00002",
+        "invoice": "ACC-SINV-2026-00002",
+        "account": "Debtors - NSR",
+        "amount": 128044
+      }
+    ],
+    "p_stock": [
+      {
+        "tenant": "migration-test",
+        "id": "buy",
+        "item": "STOCK",
+        "warehouse": "W",
+        "seq": 1,
+        "date": "2026-12-31",
+        "quantity": 10,
+        "balance_qty": 10,
+        "value_diff": 50000,
+        "balance_value": 50000,
+        "rate": 5000,
+        "line_idx": 0
+      },
+      {
+        "tenant": "migration-test",
+        "id": "note",
+        "item": "STOCK",
+        "warehouse": "W",
+        "seq": 3,
+        "date": "2026-12-31",
+        "quantity": 1,
+        "balance_qty": 8,
+        "value_diff": 5000,
+        "balance_value": 40000,
+        "rate": 5000,
+        "line_idx": 0
+      },
+      {
+        "tenant": "migration-test",
+        "id": "sale",
+        "item": "STOCK",
+        "warehouse": "W",
+        "seq": 2,
+        "date": "2026-12-31",
+        "quantity": -3,
+        "balance_qty": 7,
+        "value_diff": -15000,
+        "balance_value": 35000,
+        "rate": 5000,
+        "line_idx": 0
+      },
+      {
+        "tenant": "synthetic-native-multiline",
+        "id": "ACC-PINV-2026-00002",
+        "item": "STOCK-A",
+        "warehouse": "Stores",
+        "seq": 1,
+        "date": "2026-12-31",
+        "quantity": 7,
+        "balance_qty": 7,
+        "value_diff": 35000,
+        "balance_value": 35000,
+        "rate": 5000,
+        "line_idx": 0
+      },
+      {
+        "tenant": "synthetic-native-multiline",
+        "id": "ACC-PINV-2026-00002",
+        "item": "STOCK-A",
+        "warehouse": "Stores",
+        "seq": 2,
+        "date": "2026-12-31",
+        "quantity": 5,
+        "balance_qty": 12,
+        "value_diff": 30000,
+        "balance_value": 65000,
+        "rate": 5417,
+        "line_idx": 1
+      },
+      {
+        "tenant": "synthetic-native-multiline",
+        "id": "ACC-PINV-2026-00002",
+        "item": "STOCK-B",
+        "warehouse": "Stores",
+        "seq": 1,
+        "date": "2026-12-31",
+        "quantity": 6,
+        "balance_qty": 6,
+        "value_diff": 15000,
+        "balance_value": 15000,
+        "rate": 2500,
+        "line_idx": 2
+      },
+      {
+        "tenant": "synthetic-native-multiline",
+        "id": "ACC-PINV-2026-00002",
+        "item": "STOCK-A",
+        "warehouse": "Finished-Goods",
+        "seq": 1,
+        "date": "2026-12-31",
+        "quantity": 3,
+        "balance_qty": 3,
+        "value_diff": 16500,
+        "balance_value": 16500,
+        "rate": 5500,
+        "line_idx": 4
+      },
+      {
+        "tenant": "synthetic-native-multiline",
+        "id": "ACC-SINV-2026-00002",
+        "item": "STOCK-A",
+        "warehouse": "Stores",
+        "seq": 3,
+        "date": "2026-12-31",
+        "quantity": -4,
+        "balance_qty": 8,
+        "value_diff": -20000,
+        "balance_value": 45000,
+        "rate": 5625,
+        "line_idx": 0
+      },
+      {
+        "tenant": "synthetic-native-multiline",
+        "id": "ACC-SINV-2026-00002",
+        "item": "STOCK-A",
+        "warehouse": "Stores",
+        "seq": 4,
+        "date": "2026-12-31",
+        "quantity": -4,
+        "balance_qty": 4,
+        "value_diff": -21000,
+        "balance_value": 24000,
+        "rate": 6000,
+        "line_idx": 1
+      },
+      {
+        "tenant": "synthetic-native-multiline",
+        "id": "ACC-SINV-2026-00002",
+        "item": "STOCK-B",
+        "warehouse": "Stores",
+        "seq": 2,
+        "date": "2026-12-31",
+        "quantity": -2,
+        "balance_qty": 4,
+        "value_diff": -5000,
+        "balance_value": 10000,
+        "rate": 2500,
+        "line_idx": 2
+      },
+      {
+        "tenant": "synthetic-native-multiline",
+        "id": "ACC-SINV-2026-00002",
+        "item": "STOCK-A",
+        "warehouse": "Finished-Goods",
+        "seq": 2,
+        "date": "2026-12-31",
+        "quantity": -1,
+        "balance_qty": 2,
+        "value_diff": -5500,
+        "balance_value": 11000,
+        "rate": 5500,
+        "line_idx": 4
+      }
+    ],
+    "p_return": [
+      {
+        "tenant": "migration-test",
+        "id": "note",
+        "original": "sale",
+        "qty": 1,
+        "total": 11500
+      }
+    ],
+    "p_fifo": [
+      {
+        "tenant": "synthetic-native-multiline",
+        "id": "ACC-PINV-2026-00002",
+        "item": "STOCK-A",
+        "warehouse": "Stores",
+        "queue": "[[7,5000]]",
+        "balance_qty": 7,
+        "balance_value": 35000,
+        "line_idx": 0
+      },
+      {
+        "tenant": "synthetic-native-multiline",
+        "id": "ACC-PINV-2026-00002",
+        "item": "STOCK-A",
+        "warehouse": "Stores",
+        "queue": "[[7,5000],[5,6000]]",
+        "balance_qty": 12,
+        "balance_value": 65000,
+        "line_idx": 1
+      },
+      {
+        "tenant": "synthetic-native-multiline",
+        "id": "ACC-PINV-2026-00002",
+        "item": "STOCK-B",
+        "warehouse": "Stores",
+        "queue": "[[6,2500]]",
+        "balance_qty": 6,
+        "balance_value": 15000,
+        "line_idx": 2
+      },
+      {
+        "tenant": "synthetic-native-multiline",
+        "id": "ACC-PINV-2026-00002",
+        "item": "STOCK-A",
+        "warehouse": "Finished-Goods",
+        "queue": "[[3,5500]]",
+        "balance_qty": 3,
+        "balance_value": 16500,
+        "line_idx": 4
+      },
+      {
+        "tenant": "synthetic-native-multiline",
+        "id": "ACC-SINV-2026-00002",
+        "item": "STOCK-A",
+        "warehouse": "Stores",
+        "queue": "[[3,5000],[5,6000]]",
+        "balance_qty": 8,
+        "balance_value": 45000,
+        "line_idx": 0
+      },
+      {
+        "tenant": "synthetic-native-multiline",
+        "id": "ACC-SINV-2026-00002",
+        "item": "STOCK-A",
+        "warehouse": "Stores",
+        "queue": "[[4,6000]]",
+        "balance_qty": 4,
+        "balance_value": 24000,
+        "line_idx": 1
+      },
+      {
+        "tenant": "synthetic-native-multiline",
+        "id": "ACC-SINV-2026-00002",
+        "item": "STOCK-B",
+        "warehouse": "Stores",
+        "queue": "[[4,2500]]",
+        "balance_qty": 4,
+        "balance_value": 10000,
+        "line_idx": 2
+      },
+      {
+        "tenant": "synthetic-native-multiline",
+        "id": "ACC-SINV-2026-00002",
+        "item": "STOCK-A",
+        "warehouse": "Finished-Goods",
+        "queue": "[[2,5500]]",
+        "balance_qty": 2,
+        "balance_value": 11000,
+        "line_idx": 4
+      }
+    ]
+  }
+}

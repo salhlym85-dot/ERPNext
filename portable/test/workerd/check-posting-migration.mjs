@@ -11,8 +11,8 @@ import {Miniflare,convertV4MiniflareOptions} from 'miniflare';
 const here=dirname(fileURLToPath(import.meta.url)),repo=join(here,'../../..');
 const baseline='ee985bd609f59b9db2ff95fc29dcedb8fa2d59ae';
 const root=mkdtempSync(join(tmpdir(),'next-posting-migration-'));
-const legacy=join(root,'legacy'),v1=join(root,'v1'),persist=join(root,'persist');
-mkdirSync(legacy);mkdirSync(v1);mkdirSync(persist);
+const legacy=join(root,'legacy'),v1=join(root,'v1'),v2=join(root,'v2'),persist=join(root,'persist');
+mkdirSync(legacy);mkdirSync(v1);mkdirSync(v2);mkdirSync(persist);
 let mf;
 try{
  const tar=join(root,'legacy.tar');
@@ -20,7 +20,9 @@ try{
  execFileSync('tar',['-xf',tar,'-C',legacy]);
  writeFileSync(tar,execFileSync('git',['archive','--format=tar','70ecf82d1c29a734b6f4193c3da21e87952a5424','portable'],{cwd:repo,maxBuffer:32*1024*1024}));
  execFileSync('tar',['-xf',tar,'-C',v1]);
- const paths=[join(legacy,'portable/test/workerd/worker.mjs'),join(v1,'portable/test/workerd/worker.mjs'),join(here,'worker.mjs')];
+ writeFileSync(tar,execFileSync('git',['archive','--format=tar','f26e100dc9a16f30a02ac86b8f8596dcfc1782a3','portable'],{cwd:repo,maxBuffer:32*1024*1024}));
+ execFileSync('tar',['-xf',tar,'-C',v2]);
+ const paths=[join(legacy,'portable/test/workerd/worker.mjs'),join(v1,'portable/test/workerd/worker.mjs'),join(v2,'portable/test/workerd/worker.mjs'),join(here,'worker.mjs')];
  const bundles=[];
  for(let i=0;i<paths.length;i++){
   const out=join(root,`worker-${i}.mjs`);
@@ -39,12 +41,16 @@ try{
  mf=start(1);const intermediate=await Promise.all(routes.map(get));assert.deepEqual(intermediate,before);
  const multi=await get('multiline-service-proof');assert.deepEqual(multi,{state:'PASS',checked:8,documents:8,gl:24,ple:8,stock:0,rollback:true});
  assert.equal((await get('migration-proof')).version,1);await mf.dispose();mf=undefined;
- mf=start(2);const after=await Promise.all(routes.map(get));assert.deepEqual(after,before);console.log('UPGRADED V0 -> V1 -> V2',JSON.stringify(after));
+ mf=start(2);const midV2=await Promise.all(routes.map(get));assert.deepEqual(midV2,before);
+ assert.equal((await get('migration-proof')).version,2);const oldProof=await get('native-multiline-proof');await mf.dispose();mf=undefined;
+ mf=start(3);const after=await Promise.all(routes.map(get));assert.deepEqual(after,before);console.log('UPGRADED V0 -> V1 -> V2 -> V3',JSON.stringify(after));
  assert.deepEqual(await get('multiline-service-proof'),multi);console.log('MULTILINE',JSON.stringify(multi));
- const migration=await get('migration-proof');assert.deepEqual(migration,{state:'PASS',version:2,legacyDocuments:4,legacySnapshots:4,missingSnapshotRejected:true});console.log('MIGRATION',JSON.stringify(migration));
+ const migration=await get('migration-proof');assert.deepEqual(migration,{state:'PASS',version:3,legacyDocuments:4,legacySnapshots:4,missingSnapshotRejected:true});console.log('MIGRATION',JSON.stringify(migration));
  assert.deepEqual(await get('return-calculation-proof'),{state:'PASS',notes:3});console.log('NATIVE SIGNED RETURN CALCULATION PASS');
- const proof=await get('native-multiline-proof');assert.deepEqual(proof,{state:'PASS',documents:7,gl:28,ple:7,stock:15,queues:15});console.log('NATIVE POSTED',JSON.stringify(proof));
- const replay=await Promise.all(Array.from({length:100},()=>get('native-multiline-replay')));assert.ok(replay.every(r=>r.replayed&&r.documents===7&&r.stock===15&&r.gl===28));console.log('100 CONCURRENT REPLAY PASS');
+ const proof=await get('native-multiline-proof');assert.deepEqual(proof,oldProof);assert.deepEqual(proof,{state:'PASS',documents:7,gl:28,ple:7,stock:15,queues:15});console.log('NATIVE POSTED',JSON.stringify(proof));
+ const notes=await get('native-multiline-return-proof');assert.equal(notes.notes,3);assert.equal(notes.links,5);assert.equal(notes.documents,7);console.log('NATIVE LINKED NOTES',JSON.stringify(notes));
+ const replay=await Promise.all(Array.from({length:100},()=>get('native-multiline-replay')));assert.ok(replay.every(r=>r.replayed&&r.documents===7&&r.stock===15&&r.gl===28));console.log('100 CONCURRENT INVOICE REPLAY PASS');
+ const replays=await Promise.all(Array.from({length:100},()=>get('native-multiline-return-replay')));assert.ok(replays.every(r=>r.replayed&&r.documents===7&&r.notes===3&&r.links===5));console.log('100 CONCURRENT NOTE REPLAY PASS');
  await mf.dispose();mf=undefined;
- mf=start(2);assert.deepEqual(await get('native-multiline-proof'),proof);assert.deepEqual(await get('multiline-service-proof'),multi);assert.deepEqual(await get('migration-proof'),migration);console.log('RESTART',JSON.stringify(migration));
+ mf=start(3);assert.deepEqual(await get('native-multiline-return-proof'),notes);assert.deepEqual(await get('native-multiline-proof'),proof);assert.deepEqual(await get('multiline-service-proof'),multi);assert.deepEqual(await get('migration-proof'),migration);console.log('RESTART',JSON.stringify(migration));
 }finally{await mf?.dispose();rmSync(root,{recursive:true,force:true});}
