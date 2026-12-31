@@ -1,3 +1,6 @@
+import catalogReference from "../native-catalog-reference.json";
+import catalogManifest from "../native-catalog-manifest.json";
+import {initializeCatalog,beginCatalog,appendCatalogChunk,activateCatalog,catalogPage} from "../../src/catalog-snapshot.mjs";
 import nativeRead from "../native-read-reference.json";
 import printManifest from "../print-fixtures/manifest-verified.json";
 import salesPdf from "../print-fixtures/sales.pdf";
@@ -35,9 +38,27 @@ const testCases=[
 const check=(condition,message)=>{if(!condition)throw new Error(message);};
 const command=(c,id)=>({id,type:c.type,currency:"SAR",netMinor:c.netMinor,totalMinor:c.netMinor,taxMinor:0,discountMinor:0,updateStock:false,isReturn:false});
 export class ReferenceProof extends DurableObject {
-  constructor(ctx,env){super(ctx,env);this.db=durableStore(ctx.storage);this.db.transaction(()=>initialize(this.db));}
+  constructor(ctx,env){super(ctx,env);this.db=durableStore(ctx.storage);this.db.transaction(()=>{initialize(this.db);initializeCatalog(this.db);});}
   async fetch(request){
     const path=new URL(request.url).pathname;
+    if(path.startsWith("/catalog/")){
+      const tenant=catalogReference.tenant,version="native-catalog-v1";
+      try{
+        if(path==="/catalog/begin")return Response.json(beginCatalog(this.db,tenant,version,catalogManifest));
+        if(path==="/catalog/activate")return Response.json(activateCatalog(this.db,tenant,version));
+        if(path==="/catalog/page"){
+          const q=new URL(request.url).searchParams;
+          const cursor=q.has("after")?{version:q.get("version"),after:q.get("after")}:null;
+          return Response.json(catalogPage(this.db,tenant,{limit:50,cursor}));
+        }
+        if(/^\/catalog\/chunk\/\d+$/.test(path)){
+          const index=Number(path.split("/").at(-1));
+          const rows=catalogReference.items.slice(index*100,(index+1)*100);
+          return Response.json(await appendCatalogChunk(this.db,tenant,version,index,rows));
+        }
+      }catch(error){return Response.json({error:String(error.message)}, {status:409});}
+      return new Response("Not found",{status:404});
+    }
     if(path==="/proof"){
       for(const [i,c] of testCases.entries()){
         const id="native-"+i;
@@ -80,6 +101,7 @@ export default {async fetch(request,env){
   const url=new URL(request.url);
   // Deliberately local-only test harness. Never publish this test worker.
   if(url.hostname!=="127.0.0.1" || env.LOCAL_PROOF!=="local-synthetic-only")return new Response("Not found",{status:404});
+  if(url.pathname.startsWith("/catalog/"))return env.REFERENCE.getByName("fixed-synthetic-catalog").fetch(request);
   if(url.pathname==="/read-proof"||/^\/print-proof\/(sales|purchase|quotation)$/.test(url.pathname))return readProof(url.pathname);
   if(!["/proof","/parallel","/parallel-summary"].includes(url.pathname))return new Response("Not found",{status:404});
   return env.REFERENCE.getByName("fixed-synthetic-proof").fetch(request);
