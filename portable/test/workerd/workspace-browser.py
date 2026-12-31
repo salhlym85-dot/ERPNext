@@ -7,8 +7,13 @@ with sync_playwright() as pw:
  ctx=browser.new_context(viewport={'width':1440,'height':950});page=ctx.new_page();errors=[];page.on('pageerror',lambda e:errors.append(str(e)))
  page.goto(url+'/login');expect(page.locator('body')).to_have_class('next-login-split')
  page.screenshot(path='/tmp/next-operational-login.png')
+ expect(page.locator('#key')).to_have_attribute('type','password');page.locator('#toggle-key').click();expect(page.locator('#key')).to_have_attribute('type','text');page.locator('#toggle-key').click();expect(page.locator('#key')).to_have_attribute('type','password')
+ for width in [360,390,768,1024,1440]:
+  page.set_viewport_size({'width':width,'height':850});assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'),f'login overflow at {width}'
+  expect(page.locator('#auth-submit')).to_be_visible()
+ page.set_viewport_size({'width':1440,'height':950})
  page.locator('#switch').click();page.locator('#login').fill('browserowner');page.locator('#auth-submit').click();expect(page.locator('#generated')).to_be_visible()
- key=page.locator('#generated').input_value();assert key.startswith('nxk_');page.locator('#continue').click();page.wait_for_url('**/desk')
+ key=page.locator('#generated').input_value();assert key.startswith('nxk_');expect(page.locator('#continue')).to_be_disabled();page.locator('#key-saved').check();page.locator('#continue').click();page.wait_for_url('**/desk')
  expect(page.get_by_role('heading',name='إعداد مساحة العمل')).to_be_visible()
  def fill(name,value,scope=page):scope.locator('input[name="'+name+'"]').fill(value)
  fill('name','منشأة اختبار');fill('legalName','شركة اختبار');fill('city','الخبر')
@@ -16,6 +21,16 @@ with sync_playwright() as pw:
  page.locator('#screen form button[type=submit]').first.click()
  expect(page.get_by_role('heading',name='مساحة العمل',exact=True)).to_be_visible()
  page.screenshot(path='/tmp/next-operational-home.png',full_page=True)
+ expect(page.locator('.home-metric')).to_have_count(4);expect(page.locator('.modulegrid [data-view=accounting]')).to_have_count(1)
+ # Search goes to the actual permitted module; hidden development links are not clickable.
+ page.locator('#global-search').fill('المبيعات');expect(page.locator('#search-results button')).to_have_count(1);page.locator('#global-search').press('Enter');expect(page.get_by_role('heading',name='المبيعات',exact=True)).to_be_visible()
+ page.locator('#global-search').fill('ليس موجود');expect(page.get_by_text('لا توجد وحدات مطابقة متاحة لحسابك')).to_be_visible();page.keyboard.press('Escape');expect(page.locator('#search-results')).to_be_hidden()
+ # Actual member/session and collaboration engine: notification belongs to the owner.
+ member=page.evaluate("async()=>{const r=await fetch('/api/member/create',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({login:'browserstaff',role:'sales'})});return {status:r.status,data:await r.json()}}");assert member['status']==200,member['status']
+ staffctx=browser.new_context(viewport={'width':390,'height':844});staff=staffctx.new_page();staff.goto(url+'/login');staff.locator('#login').fill('browserstaff');staff.locator('#key').fill(member['data']['key']);staff.locator('#auth-submit').click();staff.wait_for_url('**/desk');expect(staff.get_by_role('heading',name='مساحة العمل',exact=True)).to_be_visible()
+ expect(staff.locator('.modulegrid [data-view=accounting]')).to_have_count(0);expect(staff.locator('.modulegrid [data-view=purchases]')).to_have_count(0);staff.locator('#global-search').fill('المحاسبة');expect(staff.get_by_text('لا توجد وحدات مطابقة متاحة لحسابك')).to_be_visible()
+ msg=staff.evaluate("async()=>{const r=await fetch('/api/message-send',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({requestId:'browser-notice',recipient:'browserowner',parent:null,subject:'تنبيه اختبار',body:'رسالة داخلية'})});return r.status}");assert msg==200,msg
+ staffctx.close();page.locator('#refresh').click();expect(page.locator('#notice-count')).to_have_text('1');page.locator('#notice-button').click();expect(page.locator('#notice-panel .notice-row')).to_have_count(1);page.locator('#notice-panel').get_by_role('button',name='تحديد كمقروء').click();expect(page.locator('#notice-count')).to_be_hidden();page.locator('#notice-panel').get_by_role('button',name='إغلاق').click();expect(page.locator('#notice-panel')).to_be_hidden()
  nav=page.locator('.rail')
  def go(v):nav.locator('button[data-view="'+v+'"]').first.click()
  go('contacts')
@@ -45,11 +60,11 @@ with sync_playwright() as pw:
  printed=pop.value;printed.wait_for_load_state();expect(printed.get_by_text('سند صرف / Payment Voucher')).to_be_visible();printed.close()
  go('accounting');expect(page.get_by_role('heading',name='ميزان المراجعة',exact=True)).to_be_visible()
  page.screenshot(path='/tmp/next-operational-ledger.png',full_page=True)
- page.locator('#logout').click();page.wait_for_url('**/login');page.locator('#login').fill('browserowner');page.locator('#key').fill(key);page.locator('#auth-submit').click();page.wait_for_url('**/desk')
+ page.locator('#logout').click();page.wait_for_url('**/login');page.locator('#login').fill('browserowner');page.locator('#key').fill('nxk_'+'0'*64);page.locator('#auth-submit').click();expect(page.locator('#login-status')).to_contain_text('غير صحيح');expect(page.locator('#switch')).to_be_enabled();page.locator('#key').fill(key);page.locator('#auth-submit').click();page.wait_for_url('**/desk')
  expect(page.get_by_role('heading',name='مساحة العمل',exact=True)).to_be_visible()
  go('sales');expect(page.get_by_text(invoice_id,exact=True)).to_be_visible()
  page.reload();expect(page.get_by_role('heading',name='مساحة العمل',exact=True)).to_be_visible()
- page.set_viewport_size({'width':390,'height':844});page.screenshot(path='/tmp/next-operational-mobile.png',full_page=True)
+ page.set_viewport_size({'width':390,'height':844});expect(page.locator('#global-search')).to_be_visible();page.screenshot(path='/tmp/next-operational-mobile.png',full_page=True)
  assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'),'mobile home overflow'
  page.locator('.mobilenav [data-view=sales]').click();expect(page.get_by_text(invoice_id,exact=True)).to_be_visible()
  assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'),'mobile table overflow'
@@ -61,7 +76,7 @@ with sync_playwright() as pw:
  with page.expect_download() as dl:b.get_by_role('button',name='تنزيل نسخة مشفرة').click()
  archive_path=dl.value.path();assert archive_path and dl.value.suggested_filename.endswith('.nextbackup')
  page.locator('#logout').click();page.wait_for_url('**/login')
- page.locator('#switch').click();page.locator('#login').fill('browserrecover');page.locator('#auth-submit').click();expect(page.locator('#generated')).to_be_visible();page.locator('#continue').click();page.wait_for_url('**/desk')
+ page.locator('#switch').click();page.locator('#login').fill('browserrecover');page.locator('#auth-submit').click();expect(page.locator('#generated')).to_be_visible();page.locator('#key-saved').check();page.locator('#continue').click();page.wait_for_url('**/desk')
  b=page.locator('.workspace-panel').filter(has=page.get_by_role('heading',name='استعادة نسخة محفوظة'));expect(b).to_be_visible()
  b.locator('input[name=archive]').set_input_files(archive_path)
  fill('passphrase','invalid-browser-passphrase',b);b.get_by_role('button',name='استعادة والتحقق').click();expect(b.get_by_text('تعذرت الاستعادة:',exact=False)).to_be_visible()

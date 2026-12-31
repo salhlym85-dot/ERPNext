@@ -15,7 +15,7 @@ try{
  const req=async(path,payload,cookie='',method='POST')=>mf.dispatchFetch('https://next-plan.local/api/'+path,{method,redirect:'manual',headers:{...(cookie?{Cookie:cookie}:{}),...(method==='POST'?{Origin:'https://next-plan.local','Content-Type':'application/json'}:{})},...(payload===undefined?{}:{body:JSON.stringify(payload)})});
  const data=async(path,p,c,m='POST')=>{const r=await req(path,p,c,m);assert.equal(r.status,200,await r.clone().text());return r.json();};
  const account=async(login)=>{const r=await req('register',{login});assert.equal(r.status,200);return {...await r.json(),cookie:r.headers.get('set-cookie').split(';')[0]};};
- const admin=await account('platformowner'),tenant=await account('storeowner'),other=await account('otherowner'),date='2026-12-31',today=new Date().toISOString().slice(0,10);
+ const admin=await account('platformowner'),tenant=await account('storeowner'),other=await account('otherowner'),date='2026-12-31',today=new Date(Date.now()+3*3600000).toISOString().slice(0,10);
  const p={requestId:'plan-pos',code:'POS',expectedRevision:0,nameAr:'نقاط البيع',nameEn:'POS',modules:['pos'],maxUsers:2,annualPriceMinor:10000,enabled:true};
  assert.equal((await req('platform/plan',p,admin.cookie)).status,403);
  await mf.dispose();mf=start({NEXT_PLATFORM_ADMIN_LOGIN:admin.login,NEXT_PLATFORM_ADMIN_TENANT:admin.tenant});

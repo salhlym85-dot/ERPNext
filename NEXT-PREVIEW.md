@@ -472,3 +472,16 @@ integration follow separately; no incomplete screen is activated.
   accounting dimension or profit allocation. General branch journals, payroll,
   project accounting, manufacturing/rental/expense attribution and full
   directory recovery remain separate work.
+
+### User-interface sequence
+The login follows the approved NEXT diagonal beige identity, with the native
+Vertical Cut transition, an explicit new-key saving acknowledgement, password
+visibility control, and responsive layouts. Arabic glyphs use the bundled
+Noto Sans Arabic; Latin text uses system Segoe UI with Arial fallback. The
+launcher derives visible working screens from the effective subscription,
+base role, scoped role and branch restriction. Search opens permitted modules;
+restricted or unfinished modules cannot be opened as if implemented. The top
+bar reads the actual notification inbox and persists read status. Data counts
+are calculated from the already authorized state rather than demo figures.
+Other modules with verified backend engines are completed screen by screen;
+this does not establish production readiness or official ZATCA compliance.
