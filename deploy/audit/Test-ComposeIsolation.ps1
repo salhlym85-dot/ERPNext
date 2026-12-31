@@ -156,4 +156,3 @@ if($ResolvedModel) {
     }
 }
 Write-Host "RESULT $script:count tests PASS (resolved model/labels; daemon queries mocked)"
-
