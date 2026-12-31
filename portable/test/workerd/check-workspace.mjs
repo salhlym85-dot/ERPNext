@@ -96,7 +96,7 @@ try{
  assert.equal(po.result.id,'PO-2026-000001');const beforePO=await state(fourth);
  await data('trade-invoice',{requestId:'po-invoice',order:po.result.id,date},fourth);
  const tradeState=await state(fourth);assert.equal(tradeState.stocks[0].qty,beforePO.stocks[0].qty+1);assert.equal(tradeState.commercial.length,3);assert.equal(tradeState.commercial.find(d=>d.id===o.result.id).linkedInvoice,inv.result.id);
- const tradeArchive=await (await req('/api/export','GET',undefined,fourth)).json();assert.equal(tradeArchive.payload.schemaVersion,25);
+ const tradeArchive=await (await req('/api/export','GET',undefined,fourth)).json();assert.equal(tradeArchive.payload.schemaVersion,26);
  const reg5=await post('register',{login:'owner5'},'');const fifth=reg5.headers.get('set-cookie').split(';')[0];const restoreTrade=await data('restore',tradeArchive,fifth);
  assert.equal(restoreTrade.result.restored,8);const recoveredTrade=await state(fifth);assert.notEqual(recoveredTrade.commercial[0].party.tenant,tradeState.commercial[0].party.tenant);const withoutTenant=x=>x.map(d=>({...d,party:{...d.party,tenant:'mapped'}}));assert.deepEqual(withoutTenant(recoveredTrade.commercial),withoutTenant(tradeState.commercial));assert.deepEqual((await state(fifth)).ledger,tradeState.ledger);
  // Unified general journals and financial source documents in an isolated workspace.
@@ -124,7 +124,7 @@ try{
  assert.deepEqual(ledgerByAccount.get('1102 - الصندوق'),{account:'1102 - الصندوق',debit:116500,credit:25000});
  assert.deepEqual(ledgerByAccount.get('1105 - البنك'),{account:'1105 - البنك',debit:20000,credit:0});
  assert.equal(unified.journals.length,4);assert.equal(unified.ledger.reduce((n,r)=>n+r.debit-r.credit,0),0);
- const journalArchive=await (await req('/api/export','GET',undefined,sixth)).json();assert.equal(journalArchive.payload.schemaVersion,25);
+ const journalArchive=await (await req('/api/export','GET',undefined,sixth)).json();assert.equal(journalArchive.payload.schemaVersion,26);
  const reg7=await post('register',{login:'owner7'},'');const seventh=reg7.headers.get('set-cookie').split(';')[0];
  const corrupt=structuredClone(journalArchive);corrupt.payload.data.g_line[0].debit+=1;corrupt.sha256=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(corrupt.payload)))),x=>x.toString(16).padStart(2,'0')).join('');
  assert.equal((await req('/api/restore','POST',corrupt,seventh)).status,409);assert.equal((await state(seventh)).company,null);
@@ -170,7 +170,7 @@ try{
  const branchNote=(await data('return',{requestId:'branch-return',original:branchInvoice.id,date,lines:[{originalLineIndex:0,quantity:'1'}]},eighth)).result;
  assert.equal(branchNote.stocks[0].valueDiffMinor,5125);assert.equal(branchNote.stocks[0].warehouse,'BRANCH');
  const transferState=await state(eighth);assert.equal(transferState.stocks.find(x=>x.item==='TT'&&x.warehouse==='BRANCH').qty,7);assert.equal(transferState.stocks.find(x=>x.item==='TT'&&x.warehouse==='BRANCH').value,35875);
- const transferArchive=await (await req('/api/export','GET',undefined,eighth)).json();assert.equal(transferArchive.payload.schemaVersion,25);
+ const transferArchive=await (await req('/api/export','GET',undefined,eighth)).json();assert.equal(transferArchive.payload.schemaVersion,26);
  assert.equal(transferArchive.payload.data.p_gl.filter(x=>x.id===tr[0].result.id).length,0);assert.equal(transferArchive.payload.data.p_ple.filter(x=>x.id===tr[0].result.id).length,0);
  const reg9=await post('register',{login:'owner9'},'');const ninth=reg9.headers.get('set-cookie').split(';')[0];
  const wrongTransfer=structuredClone(transferArchive);wrongTransfer.payload.data.p_stock.find(x=>x.id===tr[0].result.id&&x.quantity>0).value_diff+=1;
@@ -192,7 +192,7 @@ try{
  const countZero={requestId:'count-zero',date,differenceAccount:'5300',memo:'No difference',lines:[{item:'TT',warehouse:'MAIN',expectedSeq:counted.stocks.find(x=>x.item==='TT'&&x.warehouse==='MAIN').seq,expectedQuantity:5,countedQuantity:5,receiptRateMinor:null}]};
  const zero=(await data('stock-count',countZero,ninth)).result;assert.equal(zero.id,'SC-2026-000002');assert.equal(zero.receiptDoc,null);assert.equal(zero.issueDoc,null);
  const countFinal=await state(ninth);assert.deepEqual(countFinal.ledger,counted.ledger);assert.deepEqual(countFinal.stocks,counted.stocks);assert.equal(countFinal.inventoryCounts.length,2);
- const countArchive=await (await req('/api/export','GET',undefined,ninth)).json();assert.equal(countArchive.payload.schemaVersion,25);
+ const countArchive=await (await req('/api/export','GET',undefined,ninth)).json();assert.equal(countArchive.payload.schemaVersion,26);
  const reg10=await post('register',{login:'owner10'},'');const tenth=reg10.headers.get('set-cookie').split(';')[0];
  const wrongCount=structuredClone(countArchive);const tamperedResult=JSON.parse(wrongCount.payload.data.w_count[0].result);tamperedResult.lines[0].afterValueMinor+=1;wrongCount.payload.data.w_count[0].result=JSON.stringify(tamperedResult);
  wrongCount.sha256=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(wrongCount.payload)))),x=>x.toString(16).padStart(2,'0')).join('');
@@ -212,7 +212,7 @@ try{
  assert.deepEqual(await state(tenth),afterReserve);
  const converted=(await data('trade-invoice',{requestId:'reserved-invoice',order:reservedOrder.id,date},tenth)).result;
  const consumed=await state(tenth);assert.equal(consumed.stocks.find(x=>x.item==='TT'&&x.warehouse==='MAIN').reserved,0);assert.equal(consumed.stocks.find(x=>x.item==='TT'&&x.warehouse==='MAIN').qty,2);assert.equal(consumed.reservations.find(x=>x.event==='Consume').invoice,converted.id);
- const reservationArchive=await (await req('/api/export','GET',undefined,tenth)).json();assert.equal(reservationArchive.payload.schemaVersion,25);
+ const reservationArchive=await (await req('/api/export','GET',undefined,tenth)).json();assert.equal(reservationArchive.payload.schemaVersion,26);
  const reg11=await post('register',{login:'owner11'},'');const eleventh=reg11.headers.get('set-cookie').split(';')[0];
  const corruptReserve=structuredClone(reservationArchive);const corrupted=JSON.parse(corruptReserve.payload.data.w_reservation[0].result);corrupted.lines[0].afterReserved=9;corruptReserve.payload.data.w_reservation[0].result=JSON.stringify(corrupted);
  corruptReserve.sha256=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(corruptReserve.payload)))),x=>x.toString(16).padStart(2,'0')).join('');
@@ -468,10 +468,37 @@ try{
  const rentalFinal=await (await req('/api/rental-read','POST',{},twelfth)).json();assert.equal(rentalFinal.contracts[0].invoice,rentalInvoice.id);
  const rentalCreditCmd={requestId:'rental-credit',original:rentalInvoice.id,date,lines:[{originalLineIndex:0,quantity:'2'}]};
  const rentalCredits=await Promise.all(Array.from({length:12},()=>data('return',rentalCreditCmd,twelfth)));assert.equal(rentalCredits.filter(x=>!x.result.replayed).length,1);assert.equal(rentalCredits[0].result.calculation.netMinor,-24690);
+ // Manufacturing converts actual raw FIFO value to finished stock without net GL distortion.
+ await data('account',{code:'5209',name:'Manufacturing clearing',root:'Expense',control:'ordinary'},twelfth);
+ for(const code of ['RAW-M','PART-M','FG-M'])await data('item',{code,name:code,stock:true,wholeUnit:true,warehouse:'MAIN'},twelfth);
+ await data('stock-entry',{requestId:'manufacture-raw',date,purpose:'Material Receipt',differenceAccount:'5209',memo:'Raw materials',lines:[{item:'RAW-M',warehouse:'MAIN',quantity:'6',rateMinor:5000},{item:'PART-M',warehouse:'MAIN',quantity:'2',rateMinor:5500}]},twelfth);
+ const mb=(await data('manufacturing-bom',{requestId:'bom',number:'BOM01',name:'Test assembly',output:'FG-M',batchSize:2,materials:[{item:'RAW-M',quantity:3},{item:'PART-M',quantity:1}]},twelfth)).result;
+ const mw=(await data('manufacturing-order',{requestId:'work-order',bom:mb.id,quantity:4,sourceWarehouse:'MAIN',targetWarehouse:'MAIN',date},twelfth)).result;
+ const manufacture={requestId:'completion',order:mw.id,date,differenceAccount:'5209',quantity:4},beforeManufacture=await state(twelfth);
+ const manufacturingRace=await Promise.all(Array.from({length:12},()=>data('manufacturing-complete',manufacture,twelfth)));assert.equal(manufacturingRace.filter(x=>!x.result.replayed).length,1);
+ const completed=manufacturingRace[0].result;assert.equal(JSON.parse(completed.result).valueMinor,41000);
+ const currentProduction=await state(twelfth);assert.equal(currentProduction.stocks.find(x=>x.item==='FG-M').value,41000);
+ assert.deepEqual(currentProduction.ledger.map(r=>[r.account,r.debit-r.credit]),beforeManufacture.ledger.map(r=>[r.account,r.debit-r.credit]));
+ assert.equal((await req('/api/manufacturing-complete','POST',{...manufacture,requestId:'duplicate'},twelfth)).status,409);assert.equal((await req('/api/manufacturing-read','POST',{},vc)).status,403);
+ const m2=(await data('manufacturing-order',{requestId:'work-order2',bom:mb.id,quantity:4,sourceWarehouse:'MAIN',targetWarehouse:'MAIN',date},twelfth)).result;
+ assert.equal((await req('/api/manufacturing-complete','POST',{...manufacture,requestId:'insufficient',order:m2.id},twelfth)).status,409);assert.deepEqual(await state(twelfth),currentProduction);
+ // Twelve distinct requests compete for two whole batches, not just idempotent replay.
+ await data('stock-entry',{requestId:'manufacture-raw2',date,purpose:'Material Receipt',differenceAccount:'5209',memo:'Raw materials second batch',lines:[{item:'RAW-M',warehouse:'MAIN',quantity:'6',rateMinor:5000},{item:'PART-M',warehouse:'MAIN',quantity:'2',rateMinor:5500}]},twelfth);
+ const partialResults=await Promise.all(Array.from({length:12},(_,i)=>req('/api/manufacturing-complete','POST',{...manufacture,requestId:'partial-'+i,order:m2.id,quantity:2},twelfth)));
+ assert.equal(partialResults.filter(x=>x.status===200).length,2);assert.equal(partialResults.filter(x=>x.status===409).length,10);
+ const partialState=await state(twelfth);assert.equal(partialState.stocks.find(x=>x.item==='FG-M').value,82000);
+ const m3=(await data('manufacturing-order',{requestId:'work-order3',bom:mb.id,quantity:4,sourceWarehouse:'MAIN',targetWarehouse:'MAIN',date},twelfth)).result;
+ const cancelM={requestId:'manufacture-cancel',order:m3.id,date,reason:'Cancelled demand'};
+ const cancelledM=await data('manufacturing-cancel',cancelM,twelfth);assert.equal(JSON.parse(cancelledM.result.result).cancelled,4);
+ assert.equal((await data('manufacturing-cancel',cancelM,twelfth)).result.replayed,true);assert.deepEqual(await state(twelfth),partialState);
+ assert.equal((await req('/api/manufacturing-complete','POST',{...manufacture,requestId:'cancelled',order:m3.id},twelfth)).status,409);
+ const mPrint=await req('/api/print/'+mw.id,'GET',undefined,twelfth);assert.equal(mPrint.status,200);const mHtml=await mPrint.text();assert.match(mHtml,/410.00/);assert.ok(mHtml.includes(completed.issue_doc));assert.ok(mHtml.includes(completed.receipt_doc));
+ const bPrint=await req('/api/print/'+mb.id,'GET',undefined,twelfth);assert.equal(bPrint.status,200);assert.match(await bPrint.text(),/Bill of Materials/);assert.equal((await req('/api/print/'+mw.id,'GET',undefined,vc)).status,404);
+ const manufacturingFinal=await (await req('/api/manufacturing-read','POST',{},twelfth)).json();assert.equal(manufacturingFinal.orders[1].status,'Completed');assert.equal(manufacturingFinal.orders[1].completions.length,2);assert.equal(manufacturingFinal.orders[2].status,'Cancelled');
  const finalProjectResult=await (await req('/api/project-report','POST',reportQuery,twelfth)).json();assert.equal(finalProjectResult.projects.find(p=>p.id===otherProject.id).revenueMinor,49380);
  fs=await state(twelfth);bank=await (await req('/api/bank-state','GET',undefined,twelfth)).json();
 
- const fa=await (await req('/api/export','GET',undefined,twelfth)).json();assert.equal(fa.payload.schemaVersion,25);
+ const fa=await (await req('/api/export','GET',undefined,twelfth)).json();assert.equal(fa.payload.schemaVersion,26);
  assert.equal(fa.payload.data.p_stock.filter(x=>x.id===billF.id||x.id===bp[0].result.id).length,0);
  assert.equal(fa.payload.data.p_ple.filter(x=>[rp[0].result.id,r2.id,dp[0].result.id].includes(x.id)).length,0);
  const reg13=await post('register',{login:'owner13'},'');const thirteenth=reg13.headers.get('set-cookie').split(';')[0];
@@ -512,7 +539,11 @@ try{
  const rentalTamper=structuredClone(fa);rentalTamper.payload.data.r_invoice[0].result='{}';
  rentalTamper.sha256=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(rentalTamper.payload)))),x=>x.toString(16).padStart(2,'0')).join('');
  assert.equal((await req('/api/restore','POST',rentalTamper,thirteenth)).status,409);assert.equal((await state(thirteenth)).company,null);
+ const manufactureTamper=structuredClone(fa);manufactureTamper.payload.data.m_completion[0].result='{}';
+ manufactureTamper.sha256=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(manufactureTamper.payload)))),x=>x.toString(16).padStart(2,'0')).join('');
+ assert.equal((await req('/api/restore','POST',manufactureTamper,thirteenth)).status,409);assert.equal((await state(thirteenth)).company,null);
  assert.equal((await data('restore',fa,thirteenth)).result.restored,fs.documents.length);
+ assert.equal((await (await req('/api/manufacturing-read','POST',{},thirteenth)).json()).orders[0].completion,completed.id);
  assert.equal((await (await req('/api/rental-read','POST',{},thirteenth)).json()).contracts[0].invoice,rentalInvoice.id);
  assert.deepEqual((await (await req('/api/time-read','POST',timeQuery,thirteenth)).json()).totals,times.totals);
 
@@ -539,6 +570,7 @@ try{
  await post('logout',{},cookie);assert.equal((await req('/api/state')).status,401);
  const login=await post('login',{login:'owner',key:account.key},'');cookie=login.headers.get('set-cookie').split(';')[0];assert.deepEqual(await state(),st);
  await mf.dispose();mf=start();assert.deepEqual(await state(),st);assert.equal((await state(other)).documents.length,5);assert.deepEqual((await state(fourth)).ledger,tradeState.ledger);assert.deepEqual((await state(sixth)).ledger,unified.ledger);assert.equal((await state(seventh)).journals.length,5);assert.deepEqual((await state(eighth)).stocks,transferState.stocks);assert.deepEqual((await state(ninth)).stocks,countFinal.stocks);assert.equal((await state(tenth)).inventoryCounts.length,3);assert.deepEqual((await state(eleventh)).reservations,consumed.reservations);assert.deepEqual((await state(twelfth)).stocks,fs.stocks);assert.deepEqual((await state(thirteenth)).ledger,fs.ledger);
+ assert.deepEqual(await (await req('/api/manufacturing-read','POST',{},twelfth)).json(),manufacturingFinal);
  assert.deepEqual(await (await req('/api/rental-read','POST',{},twelfth)).json(),rentalFinal);
  assert.deepEqual(await (await req('/api/time-read','POST',timeQuery,twelfth)).json(),times);
  assert.deepEqual(await (await req('/api/project-report','POST',reportQuery,twelfth)).json(),finalProjectResult);
@@ -551,5 +583,5 @@ try{
  assert.deepEqual(await (await req('/api/bank-state','GET',undefined,twelfth)).json(),bank);
  assert.deepEqual((await (await req('/api/bank-state','GET',undefined,thirteenth)).json()).legs,bank.legs);
  if(process.env.NEXT_BROWSER_PROOF==='1'){const url=String(await mf.ready).replace('0.0.0.0','127.0.0.1');const r=await promisify(execFile)('python3',[join(here,'workspace-browser.py'),url],{cwd:repo,maxBuffer:1024*1024,timeout:90000});console.log(r.stdout);}
- console.log('PASS: persistent workspace signup, invoice, return, supplier payment, voucher print, commercial order conversion, unified chart/general journal/transfer/reversal, stock receipt/issue/transfer/count/reservation FIFO, separate physical fulfillment, partial billing, financial cancellation, physical source returns, multi-invoice payment and explicit credit settlement, cash credit refund and advance application, direct paid expense and reversal, private employment, compensation, attendance, payroll settlement and employee reimbursements, fixed assets depreciation and disposal, project income/cost attribution, tasks and time overlap protection, rental booking/return and exact once linked billing, bank statement reconciliation and release, immutable historical names, encrypted archive restore replay, tamper rejection/empty-only/role/tenant isolation, re-export/recovery, post-recovery sequence, logout and restart');
+ console.log('PASS: persistent workspace signup, invoice, return, supplier payment, voucher print, commercial order conversion, unified chart/general journal/transfer/reversal, stock receipt/issue/transfer/count/reservation FIFO, separate physical fulfillment, partial billing, financial cancellation, physical source returns, multi-invoice payment and explicit credit settlement, cash credit refund and advance application, direct paid expense and reversal, private employment, compensation, attendance, payroll settlement and employee reimbursements, fixed assets depreciation and disposal, project income/cost attribution, tasks and time overlap protection, rental booking/return and exact once linked billing, atomic BOM manufacturing FIFO conversion, bank statement reconciliation and release, immutable historical names, encrypted archive restore replay, tamper rejection/empty-only/role/tenant isolation, re-export/recovery, post-recovery sequence, logout and restart');
 }finally{await mf?.dispose();rmSync(root,{recursive:true,force:true});}

@@ -4,6 +4,7 @@
 // ERPNext. Actor/file namespaces and row tenant keys both isolate data.
 import {initializePosting,postReferencePhysicalFulfillment,postReferencePhysicalReturn,postReferenceFulfillmentBilling,postReferenceFulfillmentCredit,postReferenceAllocatedPayment,postReferenceCreditAllocation,postReferenceCreditRefund,postReferenceAdvance,referenceAdvanceBalance,postReferenceInvoice,postReferenceReceipt,postReferenceSupplierPayment,postReferenceStockEntry,postReferenceReturn,invoiceOutstanding,referenceReturnBalance} from '../src/reference-posting.mjs';
 import {initializeAccounting,ensureReceiptClearingAccount,seedAccountingChart,addAccountingAccount,postGeneralJournal,readJournal,CORE_CHART} from './accounting-engine.mjs';
+import {initializeManufacturing,createManufacturingBOM,createManufacturingOrder,completeManufacturingOrder,cancelManufacturingOrder,manufacturingState,manufacturingRecord} from './manufacturing-engine.mjs';
 import {initializeRentals,registerRentalUnit,bookRental,operateRental,rentalState,rentalRecord,rentalBillEvidence,rentalInvoiceCommand,rentalInvoiceReplay,linkRentalInvoice} from './rental-engine.mjs';
 import {initializeProjectTime,createProjectTask,setTaskStatus,recordProjectTime,voidProjectTime,projectTasks,projectTimes} from './project-time-engine.mjs';
 import {initializeProjects,createProject,setProjectStatus,assignProjectGL,releaseProjectGL,projectReport} from './project-engine.mjs';
@@ -18,7 +19,7 @@ import {planReservation,assertReservedWithdrawal,planFullReservationConsumption}
 import {planPhysicalFulfillment,planFulfillmentBilling,planDeliveryReservationConsumption} from './fulfillment-engine.mjs';
 import {planStockCount,finishStockCount} from './stock-count-engine.mjs';
 import {calculateReferenceInvoice} from '../src/exact-invoice-calculation.mjs';
-import {renderReferencePrintPreview,renderReferencePaymentVoucher,renderReferenceAllocationVoucher,renderReferenceAdvanceVoucher,renderReferenceExpenseVoucher,renderReferencePayrollSlip,renderReferenceClaimVoucher,renderReferenceAssetVoucher,renderReferenceRentalRecord} from '../src/reference-print-preview.mjs';
+import {renderReferencePrintPreview,renderReferencePaymentVoucher,renderReferenceAllocationVoucher,renderReferenceAdvanceVoucher,renderReferenceExpenseVoucher,renderReferencePayrollSlip,renderReferenceClaimVoucher,renderReferenceAssetVoucher,renderReferenceRentalRecord,renderReferenceManufacturingRecord} from '../src/reference-print-preview.mjs';
 const ok=(v,msg)=>{if(!v)throw Error(msg);};
 const code=v=>{ok(typeof v==='string'&&/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,95}$/.test(v),'Invalid code');return v;};
 const text=(v,max=120)=>{ok(typeof v==='string'&&v.trim().length>0&&v.trim().length<=max&&!/[\u0000-\u001f\u007f]/.test(v),'Invalid text');return v.trim();};
@@ -67,7 +68,7 @@ const s=[
   "CREATE TRIGGER IF NOT EXISTS "+t+"_delete BEFORE DELETE ON "+t+" BEGIN SELECT RAISE(ABORT,'Immutable workspace record'); END"])
 ];
 export function initializeWorkspace(db){
- initializePosting(db);initializeAccounting(db);initializeBank(db);initializeExpenses(db);initializeHR(db);initializeAttendance(db);initializePayroll(db);initializeClaims(db);initializeAssets(db);initializeProjects(db);initializeProjectTime(db);initializeRentals(db);
+ initializePosting(db);initializeAccounting(db);initializeBank(db);initializeExpenses(db);initializeHR(db);initializeAttendance(db);initializePayroll(db);initializeClaims(db);initializeAssets(db);initializeProjects(db);initializeProjectTime(db);initializeRentals(db);initializeManufacturing(db);
  db.transaction(()=>{for(const q of s)db.run(q);
   // Add chart only for previously configured workspaces on migration.
   // The static source-document account labels/rows remain unmodified.
@@ -573,6 +574,7 @@ function stockDisplay(db,a,v){
 function internalStockParty(a){return {tenant:a.tenant,code:'INTERNAL',kind:'Internal',name:'حركة مخزون داخلية',vat:'',city:''};}
 export function issueStockEntry(db,a,v,internalCount=false){
  need(a,'stockPost');stockInput(v);
+ if(v.requestId.startsWith('MFG-')&&!internalCount)ok(!!db.rows('SELECT 1 FROM w_request WHERE tenant=? AND request=?',a.tenant,v.requestId).length,'Invalid reserved manufacturing request');
  if(v.requestId.startsWith('COUNT-')&&!internalCount)ok(!!db.rows('SELECT 1 FROM w_request WHERE tenant=? AND request=?',a.tenant,v.requestId).length,'Invalid reserved stock count request');
  return db.transaction(()=>{
   const c=company(db,a),auth=stockAuthority(db,a,c,v.differenceAccount),display=stockDisplay(db,a,v);
@@ -731,6 +733,19 @@ export function invoiceWorkspaceRental(db,a,v){
   const r=linkRentalInvoice(nested(db),auth,v,result.id);audit(db,a,'rental.invoice',r.id);return r;
  });
 }
+function manufacturingAuthority(a){need(a,'accounting');return {...a,capabilities:['manufacture:post']};}
+function manufacturingMutation(db,a,v,op,action){const auth=manufacturingAuthority(a);company(db,a);return db.transaction(()=>{const r=op(nested(db),auth,v);if(!r.replayed)audit(db,a,action,r.id);return r;});}
+export function createWorkspaceBOM(db,a,v){return manufacturingMutation(db,a,v,createManufacturingBOM,'manufacturing.bom');}
+export function createWorkspaceWorkOrder(db,a,v){manufacturingAuthority(a);const c=company(db,a);ok(v.date>=c.open_from&&v.date<=c.open_to,'Posting period closed');return manufacturingMutation(db,a,v,createManufacturingOrder,'manufacturing.order');}
+export function completeWorkspaceWorkOrder(db,a,v){
+ const auth=manufacturingAuthority(a);company(db,a);
+ return db.transaction(()=>{
+  const r=completeManufacturingOrder(nested(db),auth,v,command=>{ok(!db.rows('SELECT 1 FROM w_request WHERE tenant=? AND request=?',a.tenant,command.requestId).length,'Manufacturing stock source already exists');return issueStockEntry(nested(db),a,command,true);});
+  if(!r.replayed)audit(db,a,'manufacturing.complete',r.id);return r;
+ });
+}
+export function cancelWorkspaceWorkOrder(db,a,v){manufacturingAuthority(a);const c=company(db,a);ok(v.date>=c.open_from&&v.date<=c.open_to,'Posting period closed');return manufacturingMutation(db,a,v,cancelManufacturingOrder,'manufacturing.cancel');}
+export function readWorkspaceManufacturing(db,a){return manufacturingState(db,manufacturingAuthority(a));}
 function workspaceLedger(db,a){
  return db.rows("SELECT account,SUM(debit) debit,SUM(credit) credit FROM (SELECT account,debit,credit FROM p_gl WHERE tenant=? UNION ALL SELECT x.code||' - '||x.name account,l.debit,l.credit FROM g_line l JOIN g_account x ON x.tenant=l.tenant AND x.code=l.account JOIN g_journal j ON j.tenant=l.tenant AND j.id=l.id WHERE l.tenant=? AND j.sealed=1) GROUP BY account ORDER BY account",a.tenant,a.tenant);
 }
@@ -746,6 +761,10 @@ export function workspaceState(db,a){
 }
 export function workspacePrint(db,a,id){
  actor(a);code(id);
+ if(id.startsWith('BOM-')||id.startsWith('WO-')){
+  if(!can(a,'accounting'))return null;
+  const record=manufacturingRecord(db,manufacturingAuthority(a),id);return record?renderReferenceManufacturingRecord({...record,tenant:a.tenant},{tenant:a.tenant,capabilities:['print:preview']}):null;
+ }
  if(id.startsWith('RCN-')){
   if(!can(a,'accounting'))return null;
   const record=rentalRecord(db,rentalAuthority(a),id);return record?renderReferenceRentalRecord(record,{tenant:a.tenant,capabilities:['print:preview']}):null;
@@ -804,7 +823,7 @@ export function workspacePrint(db,a,id){
 export function workspaceExport(db,a){
  need(a,'backup');
  const tables=RESTORE_TABLES;
- return db.transaction(()=>({format:'NEXT-workspace-export-v1',schemaVersion:25,tenant:a.tenant,exportedAt:isoNow(),data:Object.fromEntries(tables.map(t=>[t,db.rows('SELECT * FROM '+t+' WHERE tenant=?',a.tenant)]))}));
+ return db.transaction(()=>({format:'NEXT-workspace-export-v1',schemaVersion:26,tenant:a.tenant,exportedAt:isoNow(),data:Object.fromEntries(tables.map(t=>[t,db.rows('SELECT * FROM '+t+' WHERE tenant=?',a.tenant)]))}));
 }
 
 // Restore only into a completely empty, independently authenticated owner
@@ -841,7 +860,9 @@ const V23_RESTORE_TABLES=[...V22_RESTORE_TABLES,...PROJECT_TABLES];
 const TIME_TABLES=['x_task','x_task_status','x_time','x_time_void'];
 const V24_RESTORE_TABLES=[...V23_RESTORE_TABLES,...TIME_TABLES];
 const RENTAL_TABLES=['r_unit','r_contract','r_event','r_invoice'];
-const RESTORE_TABLES=[...V24_RESTORE_TABLES,...RENTAL_TABLES];
+const V25_RESTORE_TABLES=[...V24_RESTORE_TABLES,...RENTAL_TABLES];
+const MANUFACTURING_TABLES=['m_bom','m_order','m_completion','m_cancel'];
+const RESTORE_TABLES=[...V25_RESTORE_TABLES,...MANUFACTURING_TABLES];
 const FINANCIAL_TABLES=['p_doc','p_gl','p_ple','p_stock','p_fifo','p_return','p_return_line','w_seq'];
 const same=(a,b)=>canonical(a)===canonical(b);
 const allKeys=(v,keys)=>exact(v,keys)&&Object.keys(v).length===keys.length;
@@ -863,8 +884,8 @@ function insertRow(db,table,row){
 }
 export function restoreWorkspace(db,a,archive){
  need(a,'backup');
- ok(allKeys(archive,['format','schemaVersion','tenant','exportedAt','data'])&&archive.format==='NEXT-workspace-export-v1'&&[3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25].includes(archive.schemaVersion)&&/^WS-[a-f0-9-]{36}$/.test(archive.tenant)&&validTime(archive.exportedAt)&&allKeys(archive.data,archive.schemaVersion===3?BASE_RESTORE_TABLES:archive.schemaVersion===4?V4_RESTORE_TABLES:archive.schemaVersion<=7?V7_RESTORE_TABLES:archive.schemaVersion===8?V8_RESTORE_TABLES:archive.schemaVersion===9?V9_RESTORE_TABLES:archive.schemaVersion===10?V10_RESTORE_TABLES:archive.schemaVersion===11?V11_RESTORE_TABLES:archive.schemaVersion<=13?V13_RESTORE_TABLES:archive.schemaVersion<=16?V16_RESTORE_TABLES:archive.schemaVersion===17?V17_RESTORE_TABLES:archive.schemaVersion===18?V18_RESTORE_TABLES:archive.schemaVersion===19?V19_RESTORE_TABLES:archive.schemaVersion===20?V20_RESTORE_TABLES:archive.schemaVersion===21?V21_RESTORE_TABLES:archive.schemaVersion===22?V22_RESTORE_TABLES:archive.schemaVersion===23?V23_RESTORE_TABLES:archive.schemaVersion===24?V24_RESTORE_TABLES:RESTORE_TABLES),'Invalid workspace archive');
- const src=archive.tenant,data={...(archive.schemaVersion<25?Object.fromEntries(RENTAL_TABLES.map(t=>[t,[]])):{}),...(archive.schemaVersion<24?Object.fromEntries(TIME_TABLES.map(t=>[t,[]])):{}),...(archive.schemaVersion<23?Object.fromEntries(PROJECT_TABLES.map(t=>[t,[]])):{}),...(archive.schemaVersion<22?Object.fromEntries(ASSET_TABLES.map(t=>[t,[]])):{}),...(archive.schemaVersion<21?Object.fromEntries(CLAIM_TABLES.map(t=>[t,[]])):{}),...(archive.schemaVersion<20?Object.fromEntries(PAYROLL_TABLES.map(t=>[t,[]])):{}),...(archive.schemaVersion<19?{h_day:[]}:{}),...(archive.schemaVersion<18?{h_employee:[],h_profile:[],h_compensation:[]}:{}),...(archive.schemaVersion<17?{e_expense:[],e_reversal:[]}:{}),...(archive.schemaVersion<14?{b_statement:[],b_event:[],b_line:[]}:{}),...(archive.schemaVersion<12?{w_fulfillment_return:[]}:{}),...(archive.schemaVersion<11?{w_fulfillment_credit:[]}:{}),...(archive.schemaVersion<10?{w_fulfillment:[]}:{}),...(archive.schemaVersion<9?{w_reservation:[]}:{}),...(archive.schemaVersion<8?{w_count:[]}:{}),...(archive.schemaVersion<5?{g_account:[],g_journal:[],g_line:[],g_sequence:[]}:{}),...(archive.schemaVersion===3?{w_trade:[],w_trade_seq:[],w_trade_link:[]}:{}),...archive.data};
+ ok(allKeys(archive,['format','schemaVersion','tenant','exportedAt','data'])&&archive.format==='NEXT-workspace-export-v1'&&[3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26].includes(archive.schemaVersion)&&/^WS-[a-f0-9-]{36}$/.test(archive.tenant)&&validTime(archive.exportedAt)&&allKeys(archive.data,archive.schemaVersion===3?BASE_RESTORE_TABLES:archive.schemaVersion===4?V4_RESTORE_TABLES:archive.schemaVersion<=7?V7_RESTORE_TABLES:archive.schemaVersion===8?V8_RESTORE_TABLES:archive.schemaVersion===9?V9_RESTORE_TABLES:archive.schemaVersion===10?V10_RESTORE_TABLES:archive.schemaVersion===11?V11_RESTORE_TABLES:archive.schemaVersion<=13?V13_RESTORE_TABLES:archive.schemaVersion<=16?V16_RESTORE_TABLES:archive.schemaVersion===17?V17_RESTORE_TABLES:archive.schemaVersion===18?V18_RESTORE_TABLES:archive.schemaVersion===19?V19_RESTORE_TABLES:archive.schemaVersion===20?V20_RESTORE_TABLES:archive.schemaVersion===21?V21_RESTORE_TABLES:archive.schemaVersion===22?V22_RESTORE_TABLES:archive.schemaVersion===23?V23_RESTORE_TABLES:archive.schemaVersion===24?V24_RESTORE_TABLES:archive.schemaVersion===25?V25_RESTORE_TABLES:RESTORE_TABLES),'Invalid workspace archive');
+ const src=archive.tenant,data={...(archive.schemaVersion<26?Object.fromEntries(MANUFACTURING_TABLES.map(t=>[t,[]])):{}),...(archive.schemaVersion<25?Object.fromEntries(RENTAL_TABLES.map(t=>[t,[]])):{}),...(archive.schemaVersion<24?Object.fromEntries(TIME_TABLES.map(t=>[t,[]])):{}),...(archive.schemaVersion<23?Object.fromEntries(PROJECT_TABLES.map(t=>[t,[]])):{}),...(archive.schemaVersion<22?Object.fromEntries(ASSET_TABLES.map(t=>[t,[]])):{}),...(archive.schemaVersion<21?Object.fromEntries(CLAIM_TABLES.map(t=>[t,[]])):{}),...(archive.schemaVersion<20?Object.fromEntries(PAYROLL_TABLES.map(t=>[t,[]])):{}),...(archive.schemaVersion<19?{h_day:[]}:{}),...(archive.schemaVersion<18?{h_employee:[],h_profile:[],h_compensation:[]}:{}),...(archive.schemaVersion<17?{e_expense:[],e_reversal:[]}:{}),...(archive.schemaVersion<14?{b_statement:[],b_event:[],b_line:[]}:{}),...(archive.schemaVersion<12?{w_fulfillment_return:[]}:{}),...(archive.schemaVersion<11?{w_fulfillment_credit:[]}:{}),...(archive.schemaVersion<10?{w_fulfillment:[]}:{}),...(archive.schemaVersion<9?{w_reservation:[]}:{}),...(archive.schemaVersion<8?{w_count:[]}:{}),...(archive.schemaVersion<5?{g_account:[],g_journal:[],g_line:[],g_sequence:[]}:{}),...(archive.schemaVersion===3?{w_trade:[],w_trade_seq:[],w_trade_link:[]}:{}),...archive.data};
  ok(data.w_company.length===1&&data.p_doc.length<=1000,'Invalid archive workspace size');
  for(const t of RESTORE_TABLES){
   const rows=data[t];ok(Array.isArray(rows)&&rows.length<=100000&&rows.every(r=>r&&typeof r==='object'&&!Array.isArray(r)&&r.tenant===src),'Invalid archive tenant or table');
@@ -884,7 +905,7 @@ export function restoreWorkspace(db,a,archive){
    insertRow(db,'w_item',mapped(r));
   }
   const auditRows=data.w_audit.slice().sort((x,y)=>x.seq-y.seq);
-  const actions=['company.create','company.update','warehouse.save','party.save','item.save','invoice.post','receipt.post','supplier.payment','return.post','backup.restore','trade.create','trade.invoice','account.create','journal.post','stock.post','stock.count','reservation.post','reservation.consume','account.clearing','fulfillment.post','fulfillment.bill','fulfillment.credit','fulfillment.return','payment.allocate','credit.allocate','credit.refund','advance.post','bank.import','bank.allocate','bank.release','expense.post','expense.reverse','hr.hire','hr.profile','hr.compensation','hr.attendance','payroll.run','payroll.payment','payroll.void','claim.submit','claim.decision','claim.payment','claim.void','asset.register','asset.depreciate','asset.dispose','project.create','project.status','project.assign','project.release','task.create','task.status','time.record','time.void','rental.unit','rental.book','rental.event','rental.invoice'];
+  const actions=['company.create','company.update','warehouse.save','party.save','item.save','invoice.post','receipt.post','supplier.payment','return.post','backup.restore','trade.create','trade.invoice','account.create','journal.post','stock.post','stock.count','reservation.post','reservation.consume','account.clearing','fulfillment.post','fulfillment.bill','fulfillment.credit','fulfillment.return','payment.allocate','credit.allocate','credit.refund','advance.post','bank.import','bank.allocate','bank.release','expense.post','expense.reverse','hr.hire','hr.profile','hr.compensation','hr.attendance','payroll.run','payroll.payment','payroll.void','claim.submit','claim.decision','claim.payment','claim.void','asset.register','asset.depreciate','asset.dispose','project.create','project.status','project.assign','project.release','task.create','task.status','time.record','time.void','rental.unit','rental.book','rental.event','rental.invoice','manufacturing.bom','manufacturing.order','manufacturing.complete','manufacturing.cancel'];
   ok(auditRows.length>0&&auditRows[0].action==='company.create','Invalid archive audit history');
   for(let i=0;i<auditRows.length;i++){const r=auditRows[i];ok(r.seq===i+1&&actions.includes(r.action)&&typeof r.actor==='string'&&r.actor.length>0&&r.actor.length<=120&&typeof r.entity==='string'&&r.entity.length>0&&r.entity.length<=256&&validTime(r.created),'Invalid archive audit sequence');}
   const events=auditRows.filter(r=>['invoice.post','receipt.post','supplier.payment','return.post','stock.post','fulfillment.post','fulfillment.bill','fulfillment.credit','fulfillment.return','payment.allocate','credit.allocate','credit.refund','advance.post'].includes(r.action));
@@ -1320,6 +1341,31 @@ export function restoreWorkspace(db,a,archive){
     }
    }
   }
+  const mEvents=auditRows.filter(e=>['manufacturing.bom','manufacturing.order','manufacturing.complete','manufacturing.cancel'].includes(e.action));
+  ok(mEvents.length===MANUFACTURING_TABLES.reduce((n,t)=>n+data[t].length,0)&&new Set(mEvents.map(e=>e.entity)).size===mEvents.length,'Invalid manufacturing archive history');
+  for(const e of mEvents){
+   const t={'manufacturing.bom':'m_bom','manufacturing.order':'m_order','manufacturing.complete':'m_completion','manufacturing.cancel':'m_cancel'}[e.action],row=data[t].find(r=>r.id===e.entity);
+   ok(row&&row.actor===e.actor&&validTime(row.created),'Invalid manufacturing archive event');
+   const v=JSON.parse(row.input),auth={...manufacturingAuthority(a),login:row.actor};let r;
+   if(t==='m_bom')r=createManufacturingBOM(nested(db),auth,v,row.created);
+   if(t==='m_order')r=createManufacturingOrder(nested(db),auth,v,row.created);
+   if(t==='m_cancel')r=cancelManufacturingOrder(nested(db),auth,v,row.created);
+   if(t==='m_completion'){
+    const issue=sourceEvents.get(row.issue_doc),receipt=sourceEvents.get(row.receipt_doc);
+    ok(issue?.action==='stock.post'&&receipt?.action==='stock.post'&&issue.seq===e.seq-2&&receipt.seq===e.seq-1&&issue.actor===e.actor&&receipt.actor===e.actor,'Invalid manufacture source chronology');
+    const order=eventFor('manufacturing.order',row.work_order);ok(order&&order.seq<issue.seq,'Manufacturing posting precedes work order');
+    let index=0;
+    r=completeManufacturingOrder(nested(db),auth,v,command=>{
+     const id=[row.issue_doc,row.receipt_doc][index++],req=data.w_request.find(x=>x.doc===id),doc=sourceDocs.get(id);
+     ok(req&&req.payload===canonical(command)&&doc?.kind==='Stock Entry','Invalid manufacture source command');
+     return JSON.parse(doc.result);
+    },row.created);
+    ok(index===2,'Missing manufacturing sources');
+   }
+   const {replayed,...produced}=r;ok(!replayed&&same(produced,mapped(row)),'Invalid manufacturing archive event parity');
+  }
+  for(const t of MANUFACTURING_TABLES)ok(sameRows(db.rows('SELECT * FROM '+t+' WHERE tenant=?',a.tenant),data[t].map(mapped)),'Invalid manufacturing archive parity '+t);
+  if(archive.schemaVersion>=26){const sources=new Set(data.m_completion.flatMap(r=>[r.issue_doc,r.receipt_doc]));for(const req of data.w_request.filter(r=>r.request.startsWith('MFG-')))ok(sources.has(req.doc),'Orphan manufacturing source');}
   for(const r of auditRows)insertRow(db,'w_audit',mapped(r));
   audit(db,a,'backup.restore',src);
   return {restored:events.length,items:data.w_item.length,parties:data.w_party.length};
