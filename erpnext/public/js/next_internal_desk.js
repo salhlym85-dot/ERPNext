@@ -132,8 +132,8 @@
     view.$result.on("focusin.nextInternal",".list-row-container",e=>{
       focusName=rowName(e.currentTarget);refresh();
     });
-    open.on("click",()=>{if(selectedName&&isCurrent(view))nativeOpen(view,selectedName);});
-    peek.on("click",()=>{if(selectedName&&isCurrent(view))preview(view,selectedName,peek);});
+    open.on("click",()=>{refresh();if(selectedName&&isCurrent(view))nativeOpen(view,selectedName);});
+    peek.on("click",()=>{refresh();if(selectedName&&isCurrent(view))preview(view,selectedName,peek);});
     const flow=host.children(".sumou-native-flow");
     if(flow.length)flow.after(bar);else host.prepend(bar);
     bound.set(view,{bar,refresh});
@@ -164,10 +164,55 @@
     const flow=host.children(".sumou-native-flow");
     if(flow.length)flow.after(bar);else host.prepend(bar);
   }
+  // NEXT V02 context header, proof candidate; merge only after real browser validation.
+  let contextBand=null;
+  function ensureContextBand(r){
+   const pages=window.frappe?.container?.page;
+   const eligible=['List','Form','Tree','query-report','Report','Report Builder'].includes(r[0]);
+   const head=eligible&&pages?$(pages).find('.page-head:visible').first():$();
+   if(!head.length||matchMedia('(max-width: 991px)').matches){
+     if(contextBand?.parent().length)contextBand.detach();
+     document.body.classList.remove('next-has-context-band');
+     return;
+   }
+   if(!contextBand){
+     contextBand=$('<nav>').addClass('next-context-band').attr('aria-label',phrase('شريط الأدوات العام','Global tools'));
+     const identity=$('<div>').addClass('next-context-identity').appendTo(contextBand);
+     const home=$('<button type="button">').addClass('next-context-home').attr('aria-label',phrase('مساحة العمل','Workspace')).appendTo(identity);
+     $('<img>',{src:'/assets/erpnext/images/next-theme/next-mark.svg',alt:'NEXT ERP',width:34,height:34}).appendTo(home);
+     home.on('click',()=>frappe.set_route(''));
+     const words=$('<div>').appendTo(identity);
+     $('<strong>').text(phrase('مركز الأعمال','Business center')).appendTo(words);
+     $('<small>').addClass('next-context-company').appendTo(words);
+     if(frappe.boot.desk_settings.search_bar){
+       const search=$('<button type="button">').addClass('next-context-search navbar-modal-search-mobile').appendTo(contextBand);
+       $('<span>').html(frappe.utils.icon('search','sm')).appendTo(search);
+       $('<span>').text(phrase('ابحث في السجلات والإجراءات والوحدات','Search records, actions, and modules')).appendTo(search);
+       $('<kbd>').text(frappe.utils.is_mac()?'⌘K':'Ctrl K').appendTo(search);
+     }
+     const tools=$('<div>').addClass('next-context-tools').appendTo(contextBand);
+     if(frappe.boot.desk_settings.notifications&&frappe.session.user!=='Guest'&&frappe.ui.sidebar_panels?.toggle){
+       const button=$('<button type="button">').addClass('next-context-icon sidebar-notification').attr('aria-label',phrase('الإشعارات','Notifications')).attr('aria-expanded','false').html(frappe.utils.icon('bell','sm')).appendTo(tools);
+       const count=Number(frappe.boot.notification_unread_count)||0;
+       $('<span>').addClass('notification-count next-context-badge').toggleClass('hidden',!count).attr('aria-live','polite').text(count>99?'99+':String(count)).appendTo(button);
+       button.on('click',()=>frappe.ui.sidebar_panels.toggle('notifications'));
+     }
+     if(frappe.app.sidebar?.create_user_menu){
+       const menu=$('<div>').addClass('next-context-profile').appendTo(tools);
+       const button=$('<button type="button">').addClass('next-context-avatar').attr('aria-label',phrase('حسابي','My account')).html(frappe.avatar(frappe.session.user,'avatar-medium')).appendTo(menu);
+       frappe.app.sidebar.create_user_menu({parent:menu,button,side:'bottom',align:'end'});
+     }
+   }
+   const company=frappe.defaults?.get_user_default('Company')||'';
+   contextBand.find('.next-context-company').text(company);
+   if(contextBand.parent()[0]!==head[0])head.prepend(contextBand);
+   document.body.classList.add('next-has-context-band');
+  }
   let frame=null,observer=null,observed=null;
   function stop(){observer?.disconnect();observer=null;observed=null;}
   function apply(){
     const r=route();
+    ensureContextBand(r);
     const internal=!["","desktop"].includes(String(r[0]||"").toLowerCase());
     document.body.classList.toggle("next-internal-desk",internal);
     if(!listRoute(r)){stop();if(r[0]==="Form"&&window.cur_frm)enhanceForm(window.cur_frm);return;}
@@ -186,7 +231,8 @@
     if(window.__nextInternalDesk)return;
     window.__nextInternalDesk=true;
     $(document).on("page-change.nextInternal",changed);
-    $(document).on("form-refresh.nextInternal",(_e,frm)=>requestAnimationFrame(()=>enhanceForm(frm)));
+    $(document).on("form-refresh.nextInternal",(_e,frm)=>requestAnimationFrame(()=>{enhanceForm(frm);schedule();}));
+    matchMedia("(max-width: 991px)").addEventListener("change",changed);
     frappe.router.on("change",changed);
     schedule();
   }

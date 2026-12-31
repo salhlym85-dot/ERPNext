@@ -122,6 +122,27 @@ async function login(page){
       await page.waitForFunction(()=>frappe.get_route()[1]==='Sales Order'&&window.cur_list?.doctype==='Sales Order');
       assert.equal(await page.locator('.sumou-native-flow:visible').count(),1);
     });
+
+    await check(page,'internal-context-toolbar',async()=>{
+      await routeList(page,'Customer');
+      const toolbar=page.locator('.next-context-band:visible');
+      await toolbar.waitFor({timeout:15000});
+      assert.equal(await toolbar.count(),1);
+      const sizes=await page.evaluate(()=>({band:document.querySelector('.next-context-band').getBoundingClientRect().height,page:document.querySelector('.page-head:has(.next-context-band)').getBoundingClientRect().height,overflow:document.documentElement.scrollWidth-innerWidth}));
+      assert.equal(Math.round(sizes.band),60);assert.ok(sizes.page>=116&&sizes.page<=119);assert.ok(sizes.overflow<=3);
+      await toolbar.locator('.next-context-search').click();
+      await page.locator('#navbar-search:visible').waitFor({timeout:5000});
+      await page.keyboard.press('Escape');
+      const bell=toolbar.locator('.next-context-icon');
+      await bell.click();await page.locator('.sidebar-panel-notifications:visible').waitFor({timeout:5000});
+      await bell.click();await page.locator('.sidebar-panel-notifications').waitFor({state:'hidden',timeout:5000});
+      const avatar=toolbar.locator('.next-context-avatar');
+      await avatar.click();await page.waitForFunction(()=>document.querySelector('.next-context-avatar')?.classList.contains('user-menu-active'),{},{timeout:5000});
+      await page.keyboard.press('Escape');
+      await routeList(page,'Item');
+      assert.equal(await page.locator('.next-context-band:visible').count(),1);
+      await page.screenshot({path:path.join(out,'internal-context-toolbar-en.png')});
+    });
     // Native form create navigation tests; no submit or fiscal assertion claimed here.
     for(const dt of ['Quotation','Purchase Order','Sales Invoice','Purchase Invoice','Stock Entry','Journal Entry','Payment Entry','Project','Task','POS Profile']) {
       await check(page,'native-new-form-'+dt,async()=>{
@@ -169,6 +190,7 @@ async function login(page){
       await check(page,'ar-mobile-'+section,async()=>{
         await routeList(page,types[0]);
         await page.screenshot({path:path.join(out,safeName('mobile-'+section)+'.png')});
+        assert.equal(await page.locator('.next-context-band:visible').count(),0);
         const overflow=await page.evaluate(()=>document.documentElement.scrollWidth-document.documentElement.clientWidth);
         assert.ok(overflow<=3,'Page horizontally overflows mobile viewport: '+overflow);
       });
