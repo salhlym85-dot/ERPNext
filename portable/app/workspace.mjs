@@ -3,7 +3,7 @@
 // delegate to the same transactional portable engine verified against native
 // ERPNext. Actor/file namespaces and row tenant keys both isolate data.
 import {initializePOSCarts,createPOSTable,createPOSCart,revisePOSCart,checkoutPOSCart,cancelPOSCart,dispatchPOSKitchen,POSCartState,POSKitchenRecord} from './pos-cart-engine.mjs';
-import {initializePOS,createPOSTerminal,setPOSPrice,openPOSShift,postPOSSale,postPOSRefund,closePOSShift,POSState,POSRecord} from './pos-engine.mjs';
+import {initializePOS,createPOSTerminal,setPOSPrice,openPOSShift,postPOSSale,postPOSRefund,closePOSShift,postPOSDrawer,POSState,POSRecord} from './pos-engine.mjs';
 import {initializePosting,postReferencePhysicalFulfillment,postReferencePhysicalReturn,postReferenceFulfillmentBilling,postReferenceFulfillmentCredit,postReferenceAllocatedPayment,postReferenceCreditAllocation,postReferenceCreditRefund,postReferenceAdvance,referenceAdvanceBalance,postReferenceInvoice,postReferenceReceipt,postReferenceSupplierPayment,postReferenceStockEntry,postReferenceReturn,invoiceOutstanding,referenceReturnBalance} from '../src/reference-posting.mjs';
 import {initializeAccounting,ensureReceiptClearingAccount,seedAccountingChart,addAccountingAccount,postGeneralJournal,readJournal,CORE_CHART} from './accounting-engine.mjs';
 import {initializeManufacturing,createManufacturingBOM,createManufacturingOrder,completeManufacturingOrder,cancelManufacturingOrder,manufacturingState,manufacturingRecord} from './manufacturing-engine.mjs';
@@ -636,8 +636,8 @@ function accountingAuthority(a,c){
 export function createWorkspaceAccount(db,a,v){
  need(a,'chartAdmin');return db.transaction(()=>{const result=addAccountingAccount(nested(db),accountingAuthority(a,company(db,a)),v);audit(db,a,'account.create',result);return result;});
 }
-export function postWorkspaceJournal(db,a,v){
- need(a,'journal');return db.transaction(()=>{if(v?.kind==='Reversal')ok(!db.rows('SELECT 1 FROM e_expense WHERE tenant=? AND id=?',a.tenant,v.original).length,'Expense must be reversed through its original document');const j=postGeneralJournal(nested(db),accountingAuthority(a,company(db,a)),v);if(!j.replayed)audit(db,a,'journal.post',j.id);return j;});
+export function postWorkspaceJournal(db,a,v,drawer=false){
+ need(a,'journal');ok(drawer||!String(v?.requestId??'').startsWith('pos-drawer:'),'Reserved POS drawer journal request');return db.transaction(()=>{if(v?.kind==='Reversal')ok(!db.rows('SELECT 1 FROM ps_drawer WHERE tenant=? AND journal=?',a.tenant,v.original).length,'Use POS drawer correction for POS drawer transfers');if(v?.kind==='Reversal')ok(!db.rows('SELECT 1 FROM e_expense WHERE tenant=? AND id=?',a.tenant,v.original).length,'Expense must be reversed through its original document');const j=postGeneralJournal(nested(db),accountingAuthority(a,company(db,a)),v);if(!j.replayed)audit(db,a,'journal.post',j.id);return j;});
 }
 function expenseAuthority(a,c){const auth=accountingAuthority(a,c);return {...auth,capabilities:[...auth.capabilities,'expense:post']};}
 function workspaceExpenseMutation(db,a,v,operation,action){
@@ -758,6 +758,9 @@ function posMutation(db,a,v,op,action){const auth=posAuthority(a);company(db,a);
 export function createWorkspacePOSTerminal(db,a,v){need(a,'profile');return posMutation(db,a,v,createPOSTerminal,'pos.terminal');}
 export function setWorkspacePOSPrice(db,a,v){need(a,'master');return posMutation(db,a,v,setPOSPrice,'pos.price');}
 export function openWorkspacePOSShift(db,a,v){posAuthority(a);const c=company(db,a);ok(v.date>=c.open_from&&v.date<=c.open_to,'Posting period closed');return posMutation(db,a,v,openPOSShift,'pos.open');}
+export function postWorkspacePOSDrawer(db,a,v){need(a,'journal');const auth=posAuthority(a);company(db,a);
+ return db.transaction(()=>{const r=postPOSDrawer(nested(db),auth,v,cmd=>{ok(!db.rows('SELECT 1 FROM g_journal WHERE tenant=? AND request=?',a.tenant,cmd.requestId).length,'POS drawer journal request already used');return postWorkspaceJournal(nested(db),a,cmd,true);});if(!r.replayed)audit(db,a,'pos.drawer',r.id);return r;});
+}
 export function closeWorkspacePOSShift(db,a,v){return posMutation(db,a,v,closePOSShift,'pos.close');}
 export function readWorkspacePOS(db,a){return POSState(db,posAuthority(a));}
 export function postWorkspacePOSSale(db,a,v,cart=false){
@@ -816,7 +819,7 @@ export function workspacePrint(db,a,id){
   try{const record=POSKitchenRecord(db,posAuthority(a),id);return record?renderReferenceKitchenTicket({...record,tenant:a.tenant},{tenant:a.tenant,capabilities:['print:preview']}):null;}
   catch(e){if(e.message==='Permission denied')return null;throw e;}
  }
- if(/^POS-[XRC]-/.test(id)){
+ if(/^POS-[XRCM]-/.test(id)){
   if(!can(a,'sales')&&!can(a,'accounting'))return null;
   try{const record=POSRecord(db,posAuthority(a),id);return record?renderReferencePOSRecord({...record,tenant:a.tenant},{tenant:a.tenant,capabilities:['print:preview']}):null;}
   catch(e){if(e.message==='Permission denied')return null;throw e;}
@@ -883,7 +886,7 @@ export function workspacePrint(db,a,id){
 export function workspaceExport(db,a){
  need(a,'backup');
  const tables=RESTORE_TABLES;
- return db.transaction(()=>({format:'NEXT-workspace-export-v1',schemaVersion:28,tenant:a.tenant,exportedAt:isoNow(),data:Object.fromEntries(tables.map(t=>[t,db.rows('SELECT * FROM '+t+' WHERE tenant=?',a.tenant)]))}));
+ return db.transaction(()=>({format:'NEXT-workspace-export-v1',schemaVersion:29,tenant:a.tenant,exportedAt:isoNow(),data:Object.fromEntries(tables.map(t=>[t,db.rows('SELECT * FROM '+t+' WHERE tenant=?',a.tenant)]))}));
 }
 
 // Restore only into a completely empty, independently authenticated owner
@@ -926,7 +929,9 @@ const V26_RESTORE_TABLES=[...V25_RESTORE_TABLES,...MANUFACTURING_TABLES];
 const POS_TABLES=['ps_terminal','ps_price','ps_shift','ps_sale','ps_refund','ps_payment','ps_close'];
 const V27_RESTORE_TABLES=[...V26_RESTORE_TABLES,...POS_TABLES];
 const CART_TABLES=['ps_table','ps_cart','ps_cart_rev','ps_cart_final','ps_kitchen'];
-const RESTORE_TABLES=[...V27_RESTORE_TABLES,...CART_TABLES];
+const V28_RESTORE_TABLES=[...V27_RESTORE_TABLES,...CART_TABLES];
+const DRAWER_TABLES=['ps_drawer'];
+const RESTORE_TABLES=[...V28_RESTORE_TABLES,...DRAWER_TABLES];
 const FINANCIAL_TABLES=['p_doc','p_gl','p_ple','p_stock','p_fifo','p_return','p_return_line','w_seq'];
 const same=(a,b)=>canonical(a)===canonical(b);
 const allKeys=(v,keys)=>exact(v,keys)&&Object.keys(v).length===keys.length;
@@ -949,8 +954,8 @@ function insertRow(db,table,row){
 const restoreAllocate=(db,a,req,v,series,date)=>allocate(db,a,req,v,series,date,true);
 export function restoreWorkspace(db,a,archive){
  need(a,'backup');
- ok(allKeys(archive,['format','schemaVersion','tenant','exportedAt','data'])&&archive.format==='NEXT-workspace-export-v1'&&[3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28].includes(archive.schemaVersion)&&/^WS-[a-f0-9-]{36}$/.test(archive.tenant)&&validTime(archive.exportedAt)&&allKeys(archive.data,archive.schemaVersion===3?BASE_RESTORE_TABLES:archive.schemaVersion===4?V4_RESTORE_TABLES:archive.schemaVersion<=7?V7_RESTORE_TABLES:archive.schemaVersion===8?V8_RESTORE_TABLES:archive.schemaVersion===9?V9_RESTORE_TABLES:archive.schemaVersion===10?V10_RESTORE_TABLES:archive.schemaVersion===11?V11_RESTORE_TABLES:archive.schemaVersion<=13?V13_RESTORE_TABLES:archive.schemaVersion<=16?V16_RESTORE_TABLES:archive.schemaVersion===17?V17_RESTORE_TABLES:archive.schemaVersion===18?V18_RESTORE_TABLES:archive.schemaVersion===19?V19_RESTORE_TABLES:archive.schemaVersion===20?V20_RESTORE_TABLES:archive.schemaVersion===21?V21_RESTORE_TABLES:archive.schemaVersion===22?V22_RESTORE_TABLES:archive.schemaVersion===23?V23_RESTORE_TABLES:archive.schemaVersion===24?V24_RESTORE_TABLES:archive.schemaVersion===25?V25_RESTORE_TABLES:archive.schemaVersion===26?V26_RESTORE_TABLES:archive.schemaVersion===27?V27_RESTORE_TABLES:RESTORE_TABLES),'Invalid workspace archive');
- const src=archive.tenant,data={...(archive.schemaVersion<28?Object.fromEntries(CART_TABLES.map(t=>[t,[]])):{}),...(archive.schemaVersion<27?Object.fromEntries(POS_TABLES.map(t=>[t,[]])):{}),...(archive.schemaVersion<26?Object.fromEntries(MANUFACTURING_TABLES.map(t=>[t,[]])):{}),...(archive.schemaVersion<25?Object.fromEntries(RENTAL_TABLES.map(t=>[t,[]])):{}),...(archive.schemaVersion<24?Object.fromEntries(TIME_TABLES.map(t=>[t,[]])):{}),...(archive.schemaVersion<23?Object.fromEntries(PROJECT_TABLES.map(t=>[t,[]])):{}),...(archive.schemaVersion<22?Object.fromEntries(ASSET_TABLES.map(t=>[t,[]])):{}),...(archive.schemaVersion<21?Object.fromEntries(CLAIM_TABLES.map(t=>[t,[]])):{}),...(archive.schemaVersion<20?Object.fromEntries(PAYROLL_TABLES.map(t=>[t,[]])):{}),...(archive.schemaVersion<19?{h_day:[]}:{}),...(archive.schemaVersion<18?{h_employee:[],h_profile:[],h_compensation:[]}:{}),...(archive.schemaVersion<17?{e_expense:[],e_reversal:[]}:{}),...(archive.schemaVersion<14?{b_statement:[],b_event:[],b_line:[]}:{}),...(archive.schemaVersion<12?{w_fulfillment_return:[]}:{}),...(archive.schemaVersion<11?{w_fulfillment_credit:[]}:{}),...(archive.schemaVersion<10?{w_fulfillment:[]}:{}),...(archive.schemaVersion<9?{w_reservation:[]}:{}),...(archive.schemaVersion<8?{w_count:[]}:{}),...(archive.schemaVersion<5?{g_account:[],g_journal:[],g_line:[],g_sequence:[]}:{}),...(archive.schemaVersion===3?{w_trade:[],w_trade_seq:[],w_trade_link:[]}:{}),...archive.data};
+ ok(allKeys(archive,['format','schemaVersion','tenant','exportedAt','data'])&&archive.format==='NEXT-workspace-export-v1'&&[3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29].includes(archive.schemaVersion)&&/^WS-[a-f0-9-]{36}$/.test(archive.tenant)&&validTime(archive.exportedAt)&&allKeys(archive.data,archive.schemaVersion===3?BASE_RESTORE_TABLES:archive.schemaVersion===4?V4_RESTORE_TABLES:archive.schemaVersion<=7?V7_RESTORE_TABLES:archive.schemaVersion===8?V8_RESTORE_TABLES:archive.schemaVersion===9?V9_RESTORE_TABLES:archive.schemaVersion===10?V10_RESTORE_TABLES:archive.schemaVersion===11?V11_RESTORE_TABLES:archive.schemaVersion<=13?V13_RESTORE_TABLES:archive.schemaVersion<=16?V16_RESTORE_TABLES:archive.schemaVersion===17?V17_RESTORE_TABLES:archive.schemaVersion===18?V18_RESTORE_TABLES:archive.schemaVersion===19?V19_RESTORE_TABLES:archive.schemaVersion===20?V20_RESTORE_TABLES:archive.schemaVersion===21?V21_RESTORE_TABLES:archive.schemaVersion===22?V22_RESTORE_TABLES:archive.schemaVersion===23?V23_RESTORE_TABLES:archive.schemaVersion===24?V24_RESTORE_TABLES:archive.schemaVersion===25?V25_RESTORE_TABLES:archive.schemaVersion===26?V26_RESTORE_TABLES:archive.schemaVersion===27?V27_RESTORE_TABLES:archive.schemaVersion===28?V28_RESTORE_TABLES:RESTORE_TABLES),'Invalid workspace archive');
+ const src=archive.tenant,data={...(archive.schemaVersion<29?{ps_drawer:[]}:{}),...(archive.schemaVersion<28?Object.fromEntries(CART_TABLES.map(t=>[t,[]])):{}),...(archive.schemaVersion<27?Object.fromEntries(POS_TABLES.map(t=>[t,[]])):{}),...(archive.schemaVersion<26?Object.fromEntries(MANUFACTURING_TABLES.map(t=>[t,[]])):{}),...(archive.schemaVersion<25?Object.fromEntries(RENTAL_TABLES.map(t=>[t,[]])):{}),...(archive.schemaVersion<24?Object.fromEntries(TIME_TABLES.map(t=>[t,[]])):{}),...(archive.schemaVersion<23?Object.fromEntries(PROJECT_TABLES.map(t=>[t,[]])):{}),...(archive.schemaVersion<22?Object.fromEntries(ASSET_TABLES.map(t=>[t,[]])):{}),...(archive.schemaVersion<21?Object.fromEntries(CLAIM_TABLES.map(t=>[t,[]])):{}),...(archive.schemaVersion<20?Object.fromEntries(PAYROLL_TABLES.map(t=>[t,[]])):{}),...(archive.schemaVersion<19?{h_day:[]}:{}),...(archive.schemaVersion<18?{h_employee:[],h_profile:[],h_compensation:[]}:{}),...(archive.schemaVersion<17?{e_expense:[],e_reversal:[]}:{}),...(archive.schemaVersion<14?{b_statement:[],b_event:[],b_line:[]}:{}),...(archive.schemaVersion<12?{w_fulfillment_return:[]}:{}),...(archive.schemaVersion<11?{w_fulfillment_credit:[]}:{}),...(archive.schemaVersion<10?{w_fulfillment:[]}:{}),...(archive.schemaVersion<9?{w_reservation:[]}:{}),...(archive.schemaVersion<8?{w_count:[]}:{}),...(archive.schemaVersion<5?{g_account:[],g_journal:[],g_line:[],g_sequence:[]}:{}),...(archive.schemaVersion===3?{w_trade:[],w_trade_seq:[],w_trade_link:[]}:{}),...archive.data};
  ok(data.w_company.length===1&&data.p_doc.length<=1000,'Invalid archive workspace size');
  for(const t of RESTORE_TABLES){
   const rows=data[t];ok(Array.isArray(rows)&&rows.length<=100000&&rows.every(r=>r&&typeof r==='object'&&!Array.isArray(r)&&r.tenant===src),'Invalid archive tenant or table');
@@ -970,7 +975,7 @@ export function restoreWorkspace(db,a,archive){
    insertRow(db,'w_item',mapped(r));
   }
   const auditRows=data.w_audit.slice().sort((x,y)=>x.seq-y.seq);
-  const actions=['company.create','company.update','warehouse.save','party.save','item.save','invoice.post','receipt.post','supplier.payment','return.post','backup.restore','trade.create','trade.invoice','account.create','journal.post','stock.post','stock.count','reservation.post','reservation.consume','account.clearing','fulfillment.post','fulfillment.bill','fulfillment.credit','fulfillment.return','payment.allocate','credit.allocate','credit.refund','advance.post','bank.import','bank.allocate','bank.release','expense.post','expense.reverse','hr.hire','hr.profile','hr.compensation','hr.attendance','payroll.run','payroll.payment','payroll.void','claim.submit','claim.decision','claim.payment','claim.void','asset.register','asset.depreciate','asset.dispose','project.create','project.status','project.assign','project.release','task.create','task.status','time.record','time.void','rental.unit','rental.book','rental.event','rental.invoice','manufacturing.bom','manufacturing.order','manufacturing.complete','manufacturing.cancel','pos.terminal','pos.price','pos.open','pos.sale','pos.refund','pos.close','pos.table','pos.cart','pos.cart.revise','pos.cart.cancel','pos.cart.checkout','pos.kitchen'];
+  const actions=['company.create','company.update','warehouse.save','party.save','item.save','invoice.post','receipt.post','supplier.payment','return.post','backup.restore','trade.create','trade.invoice','account.create','journal.post','stock.post','stock.count','reservation.post','reservation.consume','account.clearing','fulfillment.post','fulfillment.bill','fulfillment.credit','fulfillment.return','payment.allocate','credit.allocate','credit.refund','advance.post','bank.import','bank.allocate','bank.release','expense.post','expense.reverse','hr.hire','hr.profile','hr.compensation','hr.attendance','payroll.run','payroll.payment','payroll.void','claim.submit','claim.decision','claim.payment','claim.void','asset.register','asset.depreciate','asset.dispose','project.create','project.status','project.assign','project.release','task.create','task.status','time.record','time.void','rental.unit','rental.book','rental.event','rental.invoice','manufacturing.bom','manufacturing.order','manufacturing.complete','manufacturing.cancel','pos.terminal','pos.price','pos.open','pos.sale','pos.refund','pos.close','pos.table','pos.cart','pos.cart.revise','pos.cart.cancel','pos.cart.checkout','pos.kitchen','pos.drawer'];
   ok(auditRows.length>0&&auditRows[0].action==='company.create','Invalid archive audit history');
   for(let i=0;i<auditRows.length;i++){const r=auditRows[i];ok(r.seq===i+1&&actions.includes(r.action)&&typeof r.actor==='string'&&r.actor.length>0&&r.actor.length<=120&&typeof r.entity==='string'&&r.entity.length>0&&r.entity.length<=256&&validTime(r.created),'Invalid archive audit sequence');}
   const events=auditRows.filter(r=>['invoice.post','receipt.post','supplier.payment','return.post','stock.post','fulfillment.post','fulfillment.bill','fulfillment.credit','fulfillment.return','payment.allocate','credit.allocate','credit.refund','advance.post'].includes(r.action));
@@ -1431,16 +1436,21 @@ export function restoreWorkspace(db,a,archive){
   }
   for(const t of MANUFACTURING_TABLES)ok(sameRows(db.rows('SELECT * FROM '+t+' WHERE tenant=?',a.tenant),data[t].map(mapped)),'Invalid manufacturing archive parity '+t);
   if(archive.schemaVersion>=26){const sources=new Set(data.m_completion.flatMap(r=>[r.issue_doc,r.receipt_doc]));for(const req of data.w_request.filter(r=>r.request.startsWith('MFG-')))ok(sources.has(req.doc),'Orphan manufacturing source');}
-  const posEvents=auditRows.filter(e=>['pos.terminal','pos.price','pos.open','pos.sale','pos.refund','pos.close','pos.table','pos.cart','pos.cart.revise','pos.cart.cancel','pos.cart.checkout','pos.kitchen'].includes(e.action));
-  ok(posEvents.length===[...POS_TABLES.filter(t=>t!=='ps_payment'),...CART_TABLES.filter(t=>t!=='ps_kitchen')].reduce((n,t)=>n+data[t].length,0)+data.ps_kitchen.filter(r=>r.kind==='Dispatch').length&&new Set(posEvents.map(e=>e.entity)).size===posEvents.length,'Invalid POS archive history');
+  const posEvents=auditRows.filter(e=>['pos.terminal','pos.price','pos.open','pos.sale','pos.refund','pos.close','pos.table','pos.cart','pos.cart.revise','pos.cart.cancel','pos.cart.checkout','pos.kitchen','pos.drawer'].includes(e.action));
+  ok(posEvents.length===[...POS_TABLES.filter(t=>t!=='ps_payment'),...CART_TABLES.filter(t=>t!=='ps_kitchen'),...DRAWER_TABLES].reduce((n,t)=>n+data[t].length,0)+data.ps_kitchen.filter(r=>r.kind==='Dispatch').length&&new Set(posEvents.map(e=>e.entity)).size===posEvents.length,'Invalid POS archive history');
   for(const e of posEvents){
-   const t={'pos.terminal':'ps_terminal','pos.price':'ps_price','pos.open':'ps_shift','pos.sale':'ps_sale','pos.refund':'ps_refund','pos.close':'ps_close','pos.table':'ps_table','pos.cart':'ps_cart','pos.cart.revise':'ps_cart_rev','pos.cart.cancel':'ps_cart_final','pos.cart.checkout':'ps_cart_final','pos.kitchen':'ps_kitchen'}[e.action],row=data[t].find(r=>r.id===e.entity);
+   const t={'pos.terminal':'ps_terminal','pos.price':'ps_price','pos.open':'ps_shift','pos.sale':'ps_sale','pos.refund':'ps_refund','pos.close':'ps_close','pos.table':'ps_table','pos.cart':'ps_cart','pos.cart.revise':'ps_cart_rev','pos.cart.cancel':'ps_cart_final','pos.cart.checkout':'ps_cart_final','pos.kitchen':'ps_kitchen','pos.drawer':'ps_drawer'}[e.action],row=data[t].find(r=>r.id===e.entity);
    ok(row&&row.actor===e.actor&&validTime(row.created),'Invalid POS archive event');
    const v=JSON.parse(row.input),auth={...posAuthority(a),login:row.actor};let r;
    if(t==='ps_terminal')r=createPOSTerminal(nested(db),auth,v,row.created);
    if(t==='ps_price')r=setPOSPrice(nested(db),auth,v,row.created);
    if(t==='ps_shift')r=openPOSShift(nested(db),auth,v,row.created);
    if(t==='ps_close')r=closePOSShift(nested(db),auth,v,row.created);
+   if(t==='ps_drawer'){
+    const source=eventFor('journal.post',row.journal),shift=eventFor('pos.open',row.shift);
+    ok(source&&source.seq===e.seq-1&&source.actor===e.actor&&shift&&shift.seq<source.seq,'Invalid POS drawer source chronology');
+    r=postPOSDrawer(nested(db),auth,v,command=>{const j=readJournal(db,a,row.journal);ok(j&&j.payload===canonical(command),'Invalid POS drawer source command');return j;},row.created);
+   }
    if(t==='ps_table')r=createPOSTable(nested(db),auth,v,row.created);
    if(t==='ps_cart')r=createPOSCart(nested(db),auth,v,row.created);
    if(t==='ps_cart_rev')r=revisePOSCart(nested(db),auth,v,row.created);
@@ -1466,12 +1476,13 @@ export function restoreWorkspace(db,a,archive){
    }
    const {replayed,...produced}=r;ok(!replayed&&same(produced,mapped(row)),'Invalid POS archive event parity');
   }
-  for(const t of [...POS_TABLES,...CART_TABLES])ok(sameRows(db.rows('SELECT * FROM '+t+' WHERE tenant=?',a.tenant),data[t].map(mapped)),'Invalid POS archive parity '+t);
+  for(const t of [...POS_TABLES,...CART_TABLES,...DRAWER_TABLES])ok(sameRows(db.rows('SELECT * FROM '+t+' WHERE tenant=?',a.tenant),data[t].map(mapped)),'Invalid POS archive parity '+t);
   if(archive.schemaVersion>=27){
    const sources=new Set([...data.ps_sale.map(r=>r.invoice),...data.ps_refund.map(r=>r.credit),...data.ps_payment.map(r=>r.id)]);
    for(const req of data.w_request.filter(r=>/^pos-(sale|pay|credit|refund):/.test(r.request)))ok(sources.has(req.doc),'Orphan POS source');
   }
   if(archive.schemaVersion>=28){const sales=new Set(data.ps_cart_final.filter(r=>r.kind==='Checkout').map(r=>r.sale));for(const r of data.ps_sale.filter(r=>r.request.startsWith('pos-cart:')))ok(sales.has(r.id),'Orphan POS draft checkout');}
+  if(archive.schemaVersion>=29){const sources=new Set(data.ps_drawer.map(r=>r.journal));for(const j of data.g_journal.filter(j=>j.request.startsWith('pos-drawer:')))ok(sources.has(j.id),'Orphan POS drawer journal');ok(!data.g_journal.some(j=>j.kind==='Reversal'&&sources.has(j.original)),'Unauthorized POS drawer journal reversal');}
   for(const r of auditRows)insertRow(db,'w_audit',mapped(r));
   audit(db,a,'backup.restore',src);
   return {restored:events.length,items:data.w_item.length,parties:data.w_party.length};

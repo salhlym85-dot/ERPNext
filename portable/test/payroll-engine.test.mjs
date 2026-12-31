@@ -38,7 +38,7 @@ test('private payroll aggregate accrual/payment with exact chronological archive
   const preview=previewWorkspacePayroll(db,owner,cmd);assert.equal(preview.totals.netMinor,316000);
   const run=postWorkspacePayroll(db,owner,{...cmd,previewToken:preview.previewToken});const slip=workspacePrint(db,owner,'SLIP:'+run.id+':'+em);assert.match(slip,/Salary Statement/);assert.match(slip,/SAR 3,160.00/);assert.equal(workspacePrint(db,{...owner,role:'accountant'},'SLIP:'+run.id+':'+em),null);payWorkspacePayroll(db,owner,{requestId:'pay1',run:run.id,date:'2026-03-01',account:'1105',allocations:[{employee:em,amountMinor:100000}]});
   assert.throws(()=>readWorkspacePayroll(db,{...owner,role:'viewer'}),/Permission denied/);assert.ok(!JSON.stringify(workspaceState(db,{...owner,role:'accountant'})).includes('Synthetic'));
-  const archive=workspaceExport(db,owner);assert.equal(archive.schemaVersion,28);
+  const archive=workspaceExport(db,owner);assert.equal(archive.schemaVersion,29);
   const tamper=structuredClone(archive);tamper.data.h_payroll_slip[0].net++;assert.throws(()=>restoreWorkspace(db,target,tamper),/Invalid HR archive parity/);assert.equal(workspaceState(db,target).company,null);
   assert.equal(restoreWorkspace(db,target,archive).restored,0);
   assert.equal(readWorkspacePayroll(db,target)[0].slips[0].remainingMinor,216000);assert.equal(workspacePrint(db,target,'SLIP:'+run.id+':'+em),slip);assert.deepEqual(workspaceState(db,target).ledger,workspaceState(db,owner).ledger);

@@ -27,8 +27,8 @@ export function planPOSRefund(methods,payments,totalMinor,original,priorRefunded
  });
  ok(sum===totalMinor,'POS refunds must equal credit note total');return {rows,totalMinor:sum,cashMinor:rows.filter(p=>p.kind==='Cash').reduce((s,p)=>s+p.amountMinor,0)};
 }
-export function planPOSClose(openingCashMinor,sales,refunds,countedCashMinor){
- ok(money(openingCashMinor)&&money(countedCashMinor)&&Array.isArray(sales)&&Array.isArray(refunds),'Invalid POS cash close');
+export function planPOSClose(openingCashMinor,sales,refunds,countedCashMinor,movements=[]){
+ ok(money(openingCashMinor)&&money(countedCashMinor)&&Array.isArray(sales)&&Array.isArray(refunds)&&Array.isArray(movements),'Invalid POS cash close');
  const aggregate=new Map();let salesMinor=0,refundsMinor=0,cashSalesMinor=0,cashRefundsMinor=0;
  for(const [direction,rows] of [['sale',sales],['refund',refunds]])for(const p of rows){
   ok(typeof p.method==='string'&&money(p.amountMinor)&&p.amountMinor>0,'Invalid POS movement');
@@ -37,7 +37,9 @@ export function planPOSClose(openingCashMinor,sales,refunds,countedCashMinor){
   else{r.refundsMinor+=p.amountMinor;refundsMinor+=p.amountMinor;if(p.kind==='Cash')cashRefundsMinor+=p.amountMinor;}
   ok(money(r.salesMinor)&&money(r.refundsMinor)&&money(salesMinor)&&money(refundsMinor),'POS close amount limit');
  }
- const expectedCashMinor=openingCashMinor+cashSalesMinor-cashRefundsMinor;
+ let cashInMinor=0,cashOutMinor=0;
+ for(const m of movements){ok(m&&['In','Out'].includes(m.direction)&&money(m.amountMinor)&&m.amountMinor>0,'Invalid POS drawer movement');if(m.direction==='In')cashInMinor+=m.amountMinor;else cashOutMinor+=m.amountMinor;ok(money(cashInMinor)&&money(cashOutMinor),'POS drawer movement limit');}
+ const expectedCashMinor=openingCashMinor+cashSalesMinor-cashRefundsMinor+cashInMinor-cashOutMinor;
  ok(money(expectedCashMinor),'Insufficient accountable till cash');
- return {openingCashMinor,salesMinor,refundsMinor,netSalesMinor:salesMinor-refundsMinor,expectedCashMinor,countedCashMinor,differenceMinor:countedCashMinor-expectedCashMinor,methods:[...aggregate.values()].sort((a,b)=>a.method.localeCompare(b.method,'en'))};
+ return {openingCashMinor,salesMinor,refundsMinor,netSalesMinor:salesMinor-refundsMinor,expectedCashMinor,countedCashMinor,differenceMinor:countedCashMinor-expectedCashMinor,...(movements.length?{cashInMinor,cashOutMinor}:{}),methods:[...aggregate.values()].sort((a,b)=>a.method.localeCompare(b.method,'en'))};
 }

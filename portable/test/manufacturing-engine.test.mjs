@@ -20,7 +20,7 @@ test('actual whole-batch manufacturing converts FIFO inputs into output atomical
  assert.equal(readWorkspaceManufacturing(db,a).orders[0].completion,result.id);
  const second=createWorkspaceWorkOrder(db,a,{requestId:'wo2',bom:bom.id,quantity:4,sourceWarehouse:'MAIN',targetWarehouse:'MAIN',date});
  const beforeFailure=workspaceState(db,a);assert.throws(()=>completeWorkspaceWorkOrder(db,a,{...cmd,order:second.id,requestId:'missing-stock'}),/stock|FIFO/i);assert.deepEqual(workspaceState(db,a),beforeFailure);
- const b={...a,tenant:'WS-00000002-0000-4000-8000-000000000000'},archive=workspaceExport(db,a);assert.equal(archive.schemaVersion,28);
+ const b={...a,tenant:'WS-00000002-0000-4000-8000-000000000000'},archive=workspaceExport(db,a);assert.equal(archive.schemaVersion,29);
  const bad=structuredClone(archive);bad.data.m_completion[0].result='{}';assert.throws(()=>restoreWorkspace(db,b,bad),/archive event parity/);assert.equal(workspaceState(db,b).company,null);
  assert.equal(restoreWorkspace(db,b,archive).restored,3);assert.deepEqual(workspaceState(db,b).ledger,post.ledger);assert.equal(readWorkspaceManufacturing(db,b).orders[0].completion,result.id);
  // The FIFO issue is executed first; a fractional finished-unit value
