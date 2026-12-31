@@ -179,3 +179,17 @@ body.sumou-native-desk :is(.std-form-layout,.modal) .form-group:not(.has-error):
 }
 body.sumou-native-desk .modal .modal-footer :is(.btn-primary,.primary-action):not(.btn-danger) {background:var(--next-accent);color:#fff;border-color:var(--next-accent);}
 html[data-theme="dark"] body.sumou-native-desk .modal .modal-footer :is(.btn-primary,.primary-action):not(.btn-danger) {color:#2c1f17;}
+/* Native desktop is normally a centered horizontal flex row. When the
+   permission-filtered module grid is present, use a full-width stacked layout. */
+body.sumou-native-desk .desktop-container:has(>.next-module-launcher) {
+  flex-direction:column;align-items:stretch;justify-content:flex-start;gap:12px;
+  min-height:calc(100vh - 64px);padding-block-start:clamp(18px,4vh,44px);
+}
+body.sumou-native-desk .desktop-container>.next-module-launcher {
+  order:-1;flex:none;width:min(100%,1160px);min-width:0;margin:0 auto 12px;
+}
+body.sumou-native-desk .desktop-container:has(>.next-module-launcher)>.icons-container {
+  width:min(100%,1160px);margin:4px auto 32px;align-self:center;flex:none;
+}
+body.sumou-native-desk .next-module-grid {grid-template-columns:repeat(auto-fit,minmax(min(190px,100%),1fr));}
+@media(max-width:575px){body.sumou-native-desk .next-module-grid {grid-template-columns:repeat(2,minmax(0,1fr));}}
