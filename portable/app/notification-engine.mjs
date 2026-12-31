@@ -40,10 +40,15 @@ export function notificationInbox(db,a,v){
  authorize(a,'notice:read');validateNotificationQuery(v);
  const muted=settingsState(db,{...a,capabilities:[...a.capabilities,'settings:read']}).effective.mutedCategories;
  const query="SELECT n.*,COALESCE((SELECT s.state FROM z_notice_state s WHERE s.tenant=n.tenant AND s.notice=n.id ORDER BY s.id DESC LIMIT 1),'Unread') status,EXISTS(SELECT 1 FROM z_alert a WHERE a.tenant=n.tenant AND a.notice=n.id AND a.kind='Resolve') resolved,(SELECT a.input FROM z_alert a WHERE a.tenant=n.tenant AND a.notice=n.id AND a.kind='Open') business_fact FROM z_notice n WHERE n.tenant=? AND n.recipient=?";
- const conditions=" WHERE category IN(SELECT value FROM json_each(?)) AND (? OR category NOT IN(SELECT value FROM json_each(?))) AND (? OR status<>'Dismissed') AND (? OR NOT resolved)";
+ let conditions=" WHERE category IN(SELECT value FROM json_each(?)) AND (? OR category NOT IN(SELECT value FROM json_each(?))) AND (? OR status<>'Dismissed') AND (? OR NOT resolved)";
  const args=[a.tenant,a.login,JSON.stringify(a.allowedNoticeCategories??['inventory','pos','messages','notes','system']),Number(v.includeMuted),JSON.stringify(muted),Number(v.includeDismissed),Number(v.includeResolved??false)];
- const unread=db.rows("SELECT COUNT(*) n FROM ("+query+")"+conditions+" AND status='Unread'",...args)[0].n;
- const limit=v.limit??100,page=db.rows("SELECT * FROM ("+query+")"+conditions+" AND (? IS NULL OR id<?) ORDER BY id DESC LIMIT ?",...args,v.before??null,v.before??null,limit+1);
+ if(Array.isArray(a.roleProfile?.branchCodes)){
+  const branch=JSON.stringify(a.roleProfile.branchCodes);
+  conditions+=" AND (q.source_type='Message' OR (q.source_type='StockLow' AND EXISTS(SELECT 1 FROM w_warehouse w LEFT JOIN w_branch_warehouse b ON b.tenant=w.tenant AND b.warehouse=w.code WHERE w.tenant=q.tenant AND w.code=json_extract(q.business_fact,'$.target.warehouse') AND COALESCE(b.branch,'MAIN') IN(SELECT value FROM json_each(?)))) OR (q.source_type='POSClose' AND EXISTS(SELECT 1 FROM ps_close c JOIN ps_shift s ON s.tenant=c.tenant AND s.id=c.shift JOIN ps_terminal t ON t.tenant=s.tenant AND t.id=s.terminal JOIN w_warehouse w ON w.tenant=t.tenant AND w.code=json_extract(t.input,'$.warehouse') LEFT JOIN w_branch_warehouse b ON b.tenant=w.tenant AND b.warehouse=w.code WHERE c.tenant=q.tenant AND c.id=q.source_id AND COALESCE(b.branch,'MAIN') IN(SELECT value FROM json_each(?)))) OR (q.source_type='StaleCart' AND EXISTS(SELECT 1 FROM ps_cart c JOIN ps_shift s ON s.tenant=c.tenant AND s.id=c.shift JOIN ps_terminal t ON t.tenant=s.tenant AND t.id=s.terminal JOIN w_warehouse w ON w.tenant=t.tenant AND w.code=json_extract(t.input,'$.warehouse') LEFT JOIN w_branch_warehouse b ON b.tenant=w.tenant AND b.warehouse=w.code WHERE c.tenant=q.tenant AND c.id=q.source_id AND COALESCE(b.branch,'MAIN') IN(SELECT value FROM json_each(?)))))";
+  args.push(branch,branch,branch);
+ }
+ const unread=db.rows("SELECT COUNT(*) n FROM ("+query+") q"+conditions+" AND status='Unread'",...args)[0].n;
+ const limit=v.limit??100,page=db.rows("SELECT * FROM ("+query+") q"+conditions+" AND (? IS NULL OR id<?) ORDER BY id DESC LIMIT ?",...args,v.before??null,v.before??null,limit+1);
  const rows=page.slice(0,limit);
  return {unread,entries:rows.map(r=>({id:r.id,category:r.category,sourceType:r.source_type,sourceId:r.source_id,created:r.created,status:r.status,resolved:!!r.resolved,...JSON.parse(r.input),...(r.business_fact?{business:JSON.parse(r.business_fact)}:{})})),nextBefore:page.length>limit?rows.at(-1).id:null};
 }

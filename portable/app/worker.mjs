@@ -1,3 +1,4 @@
+import {grantProof,enforceBranchScope,projectBranchState,projectBranchPOS,projectBranchCarts} from './branch-scope.mjs';
 import {projectDocumentMutation} from './entitlement-projection.mjs';
 import {saveRoleProfile,assignRoleProfile,effectiveRoleProfile,roleProfileCatalog} from './role-policy-engine.mjs';
 import {workspaceEntitlement,savePlatformPlan,savePlatformSubscription,platformCatalog,isPlatformAdmin} from './entitlement-engine.mjs';
@@ -46,7 +47,7 @@ export class WorkspaceDirectory extends DurableObject{
    if(path==='/message-recipient')return js({ok:true,recipient:verifyMessageRecipient(db,actor,v.input)});
    if(path==='/message-recipients')return js({ok:true,recipients:listMessageRecipients(db,actor)});
    if(path==='/roles/catalog')return js(roleProfileCatalog(db,actor,v.input));
-   if(path==='/roles/profile'||path==='/roles/assign'){if(!workspaceEntitlement(db,actor.tenant).canWrite)return err('Permission denied',403);return js({ok:true,result:(path==='/roles/profile'?saveRoleProfile:assignRoleProfile)(db,actor,v.input)});}
+   if(path==='/roles/profile'||path==='/roles/assign'){if(!workspaceEntitlement(db,actor.tenant).canWrite)return err('Permission denied',403);return js({ok:true,result:path==='/roles/profile'?saveRoleProfile(db,actor,v.input,new Date().toISOString(),v.verifiedBranches):assignRoleProfile(db,actor,v.input)});}
    if(path==='/members')return js({ok:true,members:listWorkspaceMembers(db,actor)});
    if(path==='/member/create')return js({ok:true,...await createWorkspaceMember(db,actor,v.input)});
    if(path==='/member/deactivate')return js(deactivateWorkspaceMember(db,actor,v.input));
@@ -64,9 +65,11 @@ export class OperationalWorkspace extends DurableObject{
    const {actor,input,verifiedRecipient}=await body(request,path==='/restore'?RESTORE_MAX+1024:65536);
    if(!actor||typeof actor.tenant!=='string')return err('Permission denied',403);
    initializeWorkspace(db);
+   if(path==='/verify-branch-grant')return js(grantProof(db,actor,input?.branchCodes));
+   enforceBranchScope(db,actor,path.slice(1),input);
    enforceWorkspaceEntitlement(db,actor,path.slice(1),input);
    const result=r=>js({ok:true,result:projectDocumentMutation(actor,path.slice(1),r,hasModule)});
-   if(path==='/state')return js(projectEntitledState(db,actor,workspaceState(db,actor)));
+   if(path==='/state')return js(projectEntitledState(db,actor,projectBranchState(db,actor,workspaceState(db,actor))));
    if(path==='/company')return js({ok:true,company:saveCompany(db,actor,input)});
    if(path==='/warehouse')return js({ok:true,result:saveWarehouse(db,actor,input)});
    if(path==='/branch-create')return js({ok:true,result:createWorkspaceBranch(db,actor,input)});
@@ -83,7 +86,7 @@ export class OperationalWorkspace extends DurableObject{
    if(path==='/account')return js({ok:true,result:createWorkspaceAccount(db,actor,input)});
    if(path==='/journal')return js({ok:true,result:postWorkspaceJournal(db,actor,input)});
    if(path==='/stock-entry')return result(issueStockEntry(db,actor,input));
-   if(path==='/stock-count')return js({ok:true,result:issueStockCount(db,actor,input)});
+   if(path==='/stock-count')return result(issueStockCount(db,actor,input));
    if(path==='/reservation')return js({ok:true,result:issueReservation(db,actor,input)});
    if(path==='/fulfillment')return result(issueFulfillment(db,actor,input));
    if(path==='/fulfillment-credit')return result(issueFulfillmentCredit(db,actor,input));
@@ -144,14 +147,14 @@ export class OperationalWorkspace extends DurableObject{
    if(path==='/pos-refund')return js({ok:true,result:postWorkspacePOSRefund(db,actor,input)});
    if(path==='/pos-drawer')return js({ok:true,result:postWorkspacePOSDrawer(db,actor,input)});
    if(path==='/pos-close')return js({ok:true,result:closeWorkspacePOSShift(db,actor,input)});
-   if(path==='/pos-read')return js(readWorkspacePOS(db,actor));
+   if(path==='/pos-read')return js(projectBranchPOS(db,actor,readWorkspacePOS(db,actor)));
    if(path==='/pos-table')return js({ok:true,result:createWorkspacePOSTable(db,actor,input)});
    if(path==='/pos-cart')return js({ok:true,result:createWorkspacePOSCart(db,actor,input)});
    if(path==='/pos-cart-revise')return js({ok:true,result:reviseWorkspacePOSCart(db,actor,input)});
    if(path==='/pos-cart-checkout')return js({ok:true,result:checkoutWorkspacePOSCart(db,actor,input)});
    if(path==='/pos-cart-cancel')return js({ok:true,result:cancelWorkspacePOSCart(db,actor,input)});
    if(path==='/pos-kitchen')return js({ok:true,result:dispatchWorkspacePOSKitchen(db,actor,input)});
-   if(path==='/pos-carts')return js(readWorkspacePOSCarts(db,actor));
+   if(path==='/pos-carts')return js(projectBranchCarts(db,actor,readWorkspacePOSCarts(db,actor)));
    if(path==='/settings-read')return js(readWorkspaceSettings(db,actor));
    if(path==='/settings-save')return js({ok:true,result:saveWorkspaceSettings(db,actor,input)});
    if(path==='/settings-history')return js(readWorkspaceSettingsHistory(db,actor,input));
@@ -212,7 +215,13 @@ export default {async fetch(r,env){
   if(!path.startsWith('/api/'))return notFound();
   if(!actor)return err('Authentication required',401);
   if(path==='/api/entitlement'&&method==='GET')return js({entitlement:actor.entitlement,platformAdmin:actor.platformAdmin,roleProfile:actor.roleProfile});
-  if(['/api/roles/catalog','/api/roles/profile','/api/roles/assign'].includes(path)&&method==='POST')return internal(directory,path.slice(4),{session,input:await body(r)});
+  if(path==='/api/roles/profile'&&method==='POST'){
+   if(actor.role!=='owner')return err('Permission denied',403);
+   const input=await body(r);let verifiedBranches=null;
+   if(input.branchCodes!==undefined&&input.branchCodes!==null){const proof=await internal(env.WORKSPACE.getByName(actor.tenant),'/verify-branch-grant',{actor,input:{branchCodes:input.branchCodes}});if(!proof.ok)return proof;verifiedBranches=await proof.json();}
+   return internal(directory,'/roles/profile',{session,input,verifiedBranches});
+  }
+  if(['/api/roles/catalog','/api/roles/assign'].includes(path)&&method==='POST')return internal(directory,path.slice(4),{session,input:await body(r)});
   if(['/api/platform/catalog','/api/platform/plan','/api/platform/subscription'].includes(path)&&method==='POST')return internal(directory,path.slice(4),{session,input:await body(r)});
   if(path==='/api/members'&&method==='GET')return internal(directory,'/members',{session});
   if(['/api/member/create','/api/member/deactivate'].includes(path)&&method==='POST')return internal(directory,path.slice(4),{session,input:await body(r)});

@@ -1,3 +1,4 @@
+import {scopedBranch,branchScopedReadStore,branchScopeAllows,businessDocumentBranches,warehouseAllowedByBranch,cartBranches,posDocumentBranches,branchNoticeAllowed} from './branch-scope.mjs';
 import {initializeBranches,registerBranch,reviseBranch,createBranchWarehouse,branchDirectory,HARD_BRANCH_LIMIT} from './branch-engine.mjs';
 import {hasModule,permittedDocument} from './entitlement-policy.mjs';
 import {initializeAlerts,alertConditionKey,activeAlertEpisodes,recordAlertEvent} from './alert-engine.mjs';
@@ -118,11 +119,11 @@ export function createWorkspaceBranchWarehouse(db,a,v){
  return db.transaction(()=>{const r=createBranchWarehouse(nested(db),auth,v,cmd=>saveWarehouse(nested(db),a,cmd));if(!r.replayed)audit(db,a,'branch.warehouse',r.id);return r;});
 }
 export function readWorkspaceBranches(db,a,v){
- ok(allKeys(v,[]),'Invalid branch query');return branchDirectory(db,branchAuthority(a));
+ ok(allKeys(v,[]),'Invalid branch query');const d=branchDirectory(db,branchAuthority(a));if(!scopedBranch(a))return d;const branches=d.branches.filter(b=>branchScopeAllows(a,[b.code]));return {...d,branches,activeCount:branches.filter(b=>b.active).length,warehouses:d.warehouses.filter(w=>branchScopeAllows(a,[w.branch]))};
 }
 export function reportWorkspaceBranchStock(db,a,v){
- ok(allKeys(v,[])&&hasModule(a,'inventory'),'Permission denied');const auth=branchAuthority(a),directory=branchDirectory(db,auth),costs=a.roleProfile?.costs!==false;
- const rows=db.rows("SELECT COALESCE(b.branch,'MAIN') branch,s.warehouse,s.item,s.balance_qty quantity,s.balance_value valueMinor,s.seq FROM p_stock s LEFT JOIN w_branch_warehouse b ON b.tenant=s.tenant AND b.warehouse=s.warehouse WHERE s.tenant=? AND s.seq=(SELECT MAX(x.seq) FROM p_stock x WHERE x.tenant=s.tenant AND x.item=s.item AND x.warehouse=s.warehouse) ORDER BY branch,s.warehouse,s.item",a.tenant).map(r=>({...r,valueMinor:costs?r.valueMinor:null}));
+ ok(allKeys(v,[])&&hasModule(a,'inventory'),'Permission denied');const auth=branchAuthority(a),directory=readWorkspaceBranches(db,a,{}),costs=a.roleProfile?.costs!==false;
+ const rows=db.rows("SELECT COALESCE(b.branch,'MAIN') branch,s.warehouse,s.item,s.balance_qty quantity,s.balance_value valueMinor,s.seq FROM p_stock s LEFT JOIN w_branch_warehouse b ON b.tenant=s.tenant AND b.warehouse=s.warehouse WHERE s.tenant=? AND s.seq=(SELECT MAX(x.seq) FROM p_stock x WHERE x.tenant=s.tenant AND x.item=s.item AND x.warehouse=s.warehouse) ORDER BY branch,s.warehouse,s.item",a.tenant).filter(r=>branchScopeAllows(a,[r.branch])).map(r=>({...r,valueMinor:costs?r.valueMinor:null}));
  return {rows,branches:directory.branches.map(b=>{const list=rows.filter(r=>r.branch===b.code);return {code:b.code,active:b.active,warehouseCount:directory.warehouses.filter(w=>w.branch===b.code).length,stockItemCount:new Set(list.filter(r=>r.quantity>0).map(r=>r.item)).size,valueMinor:costs?list.reduce((n,r)=>{const total=n+r.valueMinor;ok(Number.isSafeInteger(total),'Branch stock value exceeds supported range');return total;},0):null};})};
 }
 export function saveParty(db,a,v){
@@ -835,19 +836,20 @@ export function readWorkspaceSettingsHistory(db,a,v){ok(allKeys(v,['scope']),'In
 export function saveWorkspaceSettings(db,a,v){const auth=settingsAuthority(a);return db.transaction(()=>{const r=saveSettings(nested(db),auth,v);if(!r.replayed)audit(db,a,'settings.save',r.id);return r;});}
 function collaborationAuthority(a){actor(a);return {...a,capabilities:['collaboration:use',...(can(a,'accounting')?['collaboration:share']:[])]};}
 function noticeAuthority(a){actor(a);return {...a,capabilities:['notice:read','settings:read'],allowedNoticeCategories:['messages','notes','system',...(hasModule(a,'inventory')?['inventory']:[]),...(hasModule(a,'pos')?['pos']:[])]};}
-function allowedNoteDocument(db,a,id){return permittedDocument(db,a,id)&&!!db.rows('SELECT kind FROM p_doc WHERE tenant=? AND id=? AND sealed=1',a.tenant,id).some(r=>canSee(a,r.kind));}
+function allowedNoteDocument(db,a,id){return permittedDocument(db,a,id)&&(!scopedBranch(a)||branchScopeAllows(a,businessDocumentBranches(db,a,id)))&&!!db.rows('SELECT kind FROM p_doc WHERE tenant=? AND id=? AND sealed=1',a.tenant,id).some(r=>canSee(a,r.kind));}
 export function sendWorkspaceMessage(db,a,v,verifiedRecipient){const auth=collaborationAuthority(a);return db.transaction(()=>{const r=sendInternalMessage(nested(db),auth,v,verifiedRecipient);if(!r.replayed)audit(db,a,'message.send',r.id);return r;});}
 export function markWorkspaceMessage(db,a,v){const auth=collaborationAuthority(a);return db.transaction(()=>{const r=markInternalMessage(nested(db),auth,v);if(!r.replayed)audit(db,a,'message.mark',r.id);return r;});}
 export function readWorkspaceMessages(db,a,v){return internalMessages(db,collaborationAuthority(a),v);}
 export function createWorkspaceNote(db,a,v){const auth=collaborationAuthority(a);return db.transaction(()=>{const r=createNote(nested(db),auth,v,id=>allowedNoteDocument(db,a,id));if(!r.replayed)audit(db,a,'note.create',r.id);return r;});}
 export function reviseWorkspaceNote(db,a,v){const auth=collaborationAuthority(a);return db.transaction(()=>{const r=reviseNote(nested(db),auth,v,id=>allowedNoteDocument(db,a,id));if(!r.replayed)audit(db,a,'note.revise',r.id);return r;});}
-export function readWorkspaceNotes(db,a,v){return notesInbox(db,collaborationAuthority(a),v,id=>allowedNoteDocument(db,a,id));}
+export function readWorkspaceNotes(db,a,v){const source=branchScopedReadStore(db,a);return notesInbox(db,collaborationAuthority(a),v,id=>allowedNoteDocument(source,a,id));}
 function drawerVarianceNotice(id,recipient){return {recipient,category:'pos',sourceType:'POSClose',sourceId:id,eventKey:'variance',priority:'Warning',titleAr:'فرق نقدي في إقفال وردية',titleEn:'Cash variance in POS shift close'};}
 export function refreshWorkspaceNotifications(db,a){
  const auth=noticeAuthority(a);if(!can(a,'accounting'))return {created:0};
  return db.transaction(()=>{let created=0;
   if(hasModule(a,'pos')&&settingsState(db,settingsAuthority(a)).company.value.alerts.drawerVariance){
    for(const row of db.rows("SELECT c.id FROM ps_close c WHERE c.tenant=? AND json_extract(c.result,'$.differenceMinor')<>0 AND NOT EXISTS(SELECT 1 FROM z_notice n WHERE n.tenant=c.tenant AND n.recipient=? AND n.source_type='POSClose' AND n.source_id=c.id AND n.event_key='variance') ORDER BY c.id",a.tenant,a.login)){
+    if(scopedBranch(a)&&!branchScopeAllows(a,posDocumentBranches(db,a,row.id)))continue;
     const r=emitNotification(nested(db),{...auth,capabilities:['notice:emit']},drawerVarianceNotice(row.id,a.login));if(!r.replayed){audit(db,a,'notice.emit',r.id);created++;}
    }
   }
@@ -857,7 +859,7 @@ export function refreshWorkspaceNotifications(db,a){
    cart:cart=>db.rows('SELECT c.created,f.id final FROM ps_cart c LEFT JOIN ps_cart_final f ON f.tenant=c.tenant AND f.cart=c.id WHERE c.tenant=? AND c.id=?',a.tenant,cart)[0]
   };
   const targets=new Map();
-  const add=t=>targets.set(alertConditionKey(t),t);
+  const add=t=>{if(scopedBranch(a)&&!(t.type==='StockLow'?warehouseAllowedByBranch(db,a,t.warehouse):branchScopeAllows(a,cartBranches(db,a,t.cart))))return;targets.set(alertConditionKey(t),t);};
   for(const row of activeAlertEpisodes(db,a)){const target=JSON.parse(row.input).target;if(hasModule(a,target.type==='StockLow'?'inventory':'pos'))add(target);}
   if(hasModule(a,'inventory')&&policy.stockLow)for(const r of db.rows("SELECT s.item,s.warehouse FROM p_stock s WHERE s.tenant=? AND s.balance_qty<=? AND s.seq=(SELECT MAX(x.seq) FROM p_stock x WHERE x.tenant=s.tenant AND x.item=s.item AND x.warehouse=s.warehouse) ORDER BY s.item,s.warehouse",a.tenant,policy.stockThreshold))add({type:'StockLow',item:r.item,warehouse:r.warehouse});
   if(hasModule(a,'pos')&&policy.staleDraft)for(const r of db.rows("SELECT c.id FROM ps_cart c WHERE c.tenant=? AND c.created<=? AND NOT EXISTS(SELECT 1 FROM ps_cart_final f WHERE f.tenant=c.tenant AND f.cart=c.id) ORDER BY c.id",a.tenant,new Date(Date.parse(observedAt)-policy.staleDraftHours*3600000).toISOString()))add({type:'StaleCart',cart:r.id});
@@ -869,7 +871,7 @@ export function refreshWorkspaceNotifications(db,a){
  });
 }
 export function readWorkspaceNotifications(db,a,v){noticeAuthority(a);validateNotificationQuery(v);refreshWorkspaceNotifications(db,a);return notificationInbox(db,noticeAuthority(a),v);}
-export function markWorkspaceNotification(db,a,v){ok(!String(v?.requestId??'').startsWith('msg-notice:'),'Reserved message notification request');const auth=noticeAuthority(a);if(a.entitlement?.managed||a.roleProfile){const row=db.rows('SELECT category FROM z_notice WHERE tenant=? AND recipient=? AND id=?',a.tenant,a.login,v?.notice??'')[0];ok(row&&auth.allowedNoticeCategories.includes(row.category),'Permission denied');}return db.transaction(()=>{const r=markNotification(nested(db),auth,v);if(!r.replayed)audit(db,a,'notice.mark',r.id);return r;});}
+export function markWorkspaceNotification(db,a,v){ok(!String(v?.requestId??'').startsWith('msg-notice:'),'Reserved message notification request');const auth=noticeAuthority(a);if(a.entitlement?.managed||a.roleProfile){const row=db.rows('SELECT * FROM z_notice WHERE tenant=? AND recipient=? AND id=?',a.tenant,a.login,v?.notice??'')[0];ok(row&&auth.allowedNoticeCategories.includes(row.category)&&branchNoticeAllowed(db,a,row),'Permission denied');}return db.transaction(()=>{const r=markNotification(nested(db),auth,v);if(!r.replayed)audit(db,a,'notice.mark',r.id);return r;});}
 function workspaceLedger(db,a){
  return db.rows("SELECT account,SUM(debit) debit,SUM(credit) credit FROM (SELECT account,debit,credit FROM p_gl WHERE tenant=? UNION ALL SELECT x.code||' - '||x.name account,l.debit,l.credit FROM g_line l JOIN g_account x ON x.tenant=l.tenant AND x.code=l.account JOIN g_journal j ON j.tenant=l.tenant AND j.id=l.id WHERE l.tenant=? AND j.sealed=1) GROUP BY account ORDER BY account",a.tenant,a.tenant);
 }

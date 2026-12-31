@@ -11,6 +11,7 @@ export const DOCUMENT_MUTATIONS=Object.freeze(['invoice','trade','trade-invoice'
 function calculation(c){return c?{...pick(c,moneyKeys),...(Array.isArray(c.lines)?{lines:c.lines.map(x=>pick(x,lineMoney))}:{})}:c;}
 function allocation(v){return {...pick(v,['lineIndex','orderLineIndex','originalLineIndex','quantity','quantityMicros','amountMinor']),...(Array.isArray(v.links)?{links:v.links.map(x=>pick(x,['doc','quantity','lineIndex','amountMinor']))}:{})};}
 export function projectDocumentMutation(a,path,result,hasModule){
+ if(path==='stock-count'&&a.roleProfile?.costs===false)return projectQuantityCount(result);
  if(!DOCUMENT_MUTATIONS.includes(path))return result;
  const financial=['owner','accountant','viewer'].includes(a.role);
  if(financial&&!a.entitlement?.managed&&!a.roleProfile)return result;
@@ -33,3 +34,5 @@ export function projectCostlessStockDocument(d){
 }
 
 export function projectCommercialFulfillment(events){return events.map(e=>({...pick(e,['doc','date','event','reason']),...(Array.isArray(e.lines)?{lines:e.lines.map(l=>pick(l,['lineIndex','item','warehouse','quantity','fulfilled','returned','billed']))}:{}),...(Array.isArray(e.allocations)?{allocations:e.allocations.map(allocation)}:{})}));}
+
+export function projectQuantityCount(result){return {...pick(result,['id','date','memo','receiptDoc','issueDoc','replayed']),lines:(result.lines??[]).map(l=>pick(l,['item','warehouse','expectedSeq','expectedQuantity','countedQuantity','difference','afterSeq','adjustmentDoc']))};}

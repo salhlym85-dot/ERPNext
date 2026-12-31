@@ -376,7 +376,7 @@ integration follow separately; no incomplete screen is activated.
 - Cost-free profiles currently support sales, POS, and quantity-only inventory
   views. They can issue a sale, linked order invoice, receipt, payment and
   allowed stock issue/transfer without exposing valuation/FIFO/GL accounts
-  from the posting response. Cost-bearing receipts/counts and other modules
+  from the posting response. Cost-bearing receipts and positive count adjustments, and other modules
   require cost access. Known document mutation responses use field allow-lists;
   ordinary nonfinancial base members no longer receive hidden accounting
   legs or stock valuation on posting. Cost permission also never elevates
@@ -411,8 +411,43 @@ integration follow separately; no incomplete screen is activated.
   and warehouse assignment; historical replay verifies creation chronology,
   prior stock/commercial/terminal evidence and source rows. Older archives
   retain the original implicit MAIN behavior.
-- This is branch master/warehouse attribution, **not yet complete branch-level
-  isolation**: customer/supplier documents, journals, services, payroll,
-  project and other multi-branch dimensions and branch-specific user grants
-  need explicit posting attribution and authorization before production.
-  No claim that a branch user is isolated to a branch yet.
+- This is branch master/warehouse attribution. Branch-limited operational
+  roles are described below. General per-branch journals, services, payroll,
+  project and other multidimensional accounting still require explicit
+  posting attribution; no branch P&L is fabricated.
+
+### Branch-limited operational roles
+- An owner can pin an explicit nonempty set of existing active branch codes
+  in a tenant role revision. The directory receives proof from the private
+  workspace, not from the user's input; the server rechecks branch validity
+  and role/plan permissions at operation entry. No additional authorization
+  is required from internal balanced posting engines. Unrestricted historical
+  profiles remain unchanged and new assignments never implicitly grant a
+  different branch.
+- Warehouse/stock operations use actual immutable warehouse ownership.
+  Cross-branch transfers require both branches. Sales/purchases and linked
+  orders, delivery/billing/returns, receipts and allocations are checked from
+  their authoritative warehouse or original sealed source. The same scope
+  controls listing, printing, notes linked to documents and business
+  notification observations, pagination and unread counts. POS attribution
+  follows the actual terminal, shift, table/cart, and sale/receipt.
+- Scoped inventory users without cost access may record zero/shortage counts
+  using the current expected sequence and quantity, without seeing adjustment
+  values. New positive stock/count valuations require cost authorization;
+  a rate cannot be smuggled into a shortage count. Shared tenant contact and
+  item names, internal messages and unlinked team notes remain shared when
+  the base role and operation grants permit them; these are not claims of
+  separately private branch master data.
+- Historically branchless ordinary service invoices and advances are MAIN.
+  Service-only POS receipts use their actual terminal branch. A stock/service
+  document spanning branch evidence requires all associated branches;
+  mixed-branch transfers are not exposed as complete documents to a
+  single-branch user. Its own stock balance is still updated. Explicit branch
+  selection for non-POS services and other modules, and apportioned
+  branch-specific GL/P&L, are separate work; branch-limited roles deliberately
+  deny un-attributed accounting, HR, project and related operations.
+- Scoped state lookup batches tenant-local document/warehouse/terminal source
+  evidence once per request (no cache across requests or tenants).
+  Tested 200 real posted invoices with 100 in the allowed branch and bounded
+  projection queries; this is an isolated proof, not a live CPU or latency
+  claim. Other time/space limits of the preview remain.

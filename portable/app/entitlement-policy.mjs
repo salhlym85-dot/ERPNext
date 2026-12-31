@@ -1,4 +1,4 @@
-import {DOCUMENT_MUTATIONS,projectCostlessStockDocument,projectCommercialFulfillment} from './entitlement-projection.mjs';
+import {DOCUMENT_MUTATIONS,projectCostlessStockDocument,projectCommercialFulfillment,projectQuantityCount} from './entitlement-projection.mjs';
 // API access policy only. Never use this module inside the accounting,
 // inventory, payment or document engines: their required side effects
 // remain active when a customer has not purchased the corresponding screen.
@@ -66,8 +66,9 @@ export function enforceWorkspaceEntitlement(db,a,path,v){
   // receipts/count valuations require cost access; the selected sales and
   // stock posting responses are projected by an explicit allow-list.
   if(!a.roleProfile.costs){
-   require(['state','settings-read','settings-history','settings-save','messages','message-send','message-mark','message-recipients','notes','note-create','note-revise','notifications','notification-mark','print','party','item','warehouse','reservation','branches','branch-stock',...DOCUMENT_MUTATIONS,...scopes.pos].includes(path));
+   require(['state','settings-read','settings-history','settings-save','messages','message-send','message-mark','message-recipients','notes','note-create','note-revise','notifications','notification-mark','print','party','item','warehouse','reservation','branches','branch-stock','stock-count',...DOCUMENT_MUTATIONS,...scopes.pos].includes(path));
    if(path==='stock-entry')require(['Material Issue','Material Transfer'].includes(v?.purpose));
+   if(path==='stock-count')require(Array.isArray(v?.lines)&&v.lines.length>0&&v.lines.every(l=>l.receiptRateMinor===null&&Number.isSafeInteger(l.countedQuantity)&&Number.isSafeInteger(l.expectedQuantity)&&l.countedQuantity<=l.expectedQuantity));
   }
   if(!a.roleProfile.profits)require(path!=='project-report');
  }
@@ -102,6 +103,6 @@ export function projectEntitledState(db,a,state){
   if(c==='master')return catalog&&operation('item','warehouse','party');
   if(c==='return')return (sales||purchasing||m('pos'))&&operation('return','fulfillment-credit','physical-return','credit-refund','pos-refund','pos-cart-cancel');
   return true;
- }),items:catalog?state.items:[],warehouses:catalog?state.warehouses:[],parties,documents:visible,commercial:state.commercial.filter(d=>d.kind==='Purchase Order'?purchasing:sales).map(d=>costs?d:{...d,fulfillment:projectCommercialFulfillment(d.fulfillment)}),ledger:accounting?state.ledger:[],chart:accounting?state.chart:[],journals:accounting?state.journals:[],accounts:accounting?state.accounts:[],stocks:stock?state.stocks.map(r=>costs?r:{...r,value:null,rate:null}):[],reservations:sales?state.reservations:[],inventoryCounts:stock&&costs?state.inventoryCounts:[]};
+ }),items:catalog?state.items:[],warehouses:catalog?state.warehouses:[],parties,documents:visible,commercial:state.commercial.filter(d=>d.kind==='Purchase Order'?purchasing:sales).map(d=>costs?d:{...d,fulfillment:projectCommercialFulfillment(d.fulfillment)}),ledger:accounting?state.ledger:[],chart:accounting?state.chart:[],journals:accounting?state.journals:[],accounts:accounting?state.accounts:[],stocks:stock?state.stocks.map(r=>costs?r:{...r,value:null,rate:null}):[],reservations:sales?state.reservations:[],inventoryCounts:stock?(costs?state.inventoryCounts:state.inventoryCounts.map(projectQuantityCount)):[]};
 }
 export const WORKSPACE_ROUTES=Object.freeze([...new Set([...fixed.keys(),...common,'print','item','warehouse','party','invoice','trade','return','fulfillment-credit','physical-return','trade-invoice','fulfillment','allocated-payment','credit-allocation','advance','credit-refund','message-recipients'])].sort());

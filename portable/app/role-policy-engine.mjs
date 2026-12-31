@@ -2,6 +2,7 @@
 // existing base role. A role profile never grants the owner role or bypasses
 // the underlying server-side domain checks. Enforcement is at API entry,
 // not the internal financial side-effect engines.
+import {BRANCH_SCOPE_ROUTES} from './branch-scope.mjs';
 import {MODULES} from './entitlement-engine.mjs';
 import {WORKSPACE_ROUTES} from './entitlement-policy.mjs';
 const ok=(v,m)=>{if(!v)throw Error(m);};
@@ -25,11 +26,15 @@ function owner(db,a){ok(a?.role==='owner'&&tenant(a.tenant)&&login(a.login)&&db.
 const latestProfile=(db,t,c)=>db.rows('SELECT * FROM directory_role_profile WHERE tenant=? AND code=? ORDER BY revision DESC LIMIT 1',t,c)[0];
 const latestAssignment=(db,t,l)=>db.rows('SELECT * FROM directory_role_assignment WHERE tenant=? AND login=? ORDER BY revision DESC LIMIT 1',t,l)[0];
 const list=(v,values)=>Array.isArray(v)&&v.length<=values.length&&v.every(x=>values.includes(x))&&new Set(v).size===v.length;
-export function saveRoleProfile(db,a,v,now=new Date().toISOString()){
+export function saveRoleProfile(db,a,v,now=new Date().toISOString(),proof=null){
  initializeRolePolicies(db);owner(db,a);
- ok(exact(v,['requestId','code','expectedRevision','nameAr','nameEn','baseRole','viewModules','operations','discounts','costs','profits','enabled'])&&key(v.requestId)&&key(v.code)&&Number.isSafeInteger(v.expectedRevision)&&v.expectedRevision>=0&&label(v.nameAr)&&label(v.nameEn)&&roles.includes(v.baseRole)&&list(v.viewModules,MODULES)&&list(v.operations,WORKSPACE_ROUTES)&&['discounts','costs','profits','enabled'].every(k=>typeof v[k]==='boolean'),'Invalid role policy');
+ ok((exact(v,['requestId','code','expectedRevision','nameAr','nameEn','baseRole','viewModules','operations','discounts','costs','profits','enabled'])||exact(v,['requestId','code','expectedRevision','nameAr','nameEn','baseRole','viewModules','operations','discounts','costs','profits','enabled','branchCodes']))&&key(v.requestId)&&key(v.code)&&Number.isSafeInteger(v.expectedRevision)&&v.expectedRevision>=0&&label(v.nameAr)&&label(v.nameEn)&&roles.includes(v.baseRole)&&list(v.viewModules,MODULES)&&list(v.operations,WORKSPACE_ROUTES)&&['discounts','costs','profits','enabled'].every(k=>typeof v[k]==='boolean'),'Invalid role policy');
  // A profit view necessarily exposes cost information.
  ok(!v.profits||v.costs,'Invalid role profit policy');
+ if(v.branchCodes!==undefined&&v.branchCodes!==null){
+  ok(Array.isArray(v.branchCodes)&&v.branchCodes.length>=1&&v.branchCodes.length<=20&&v.branchCodes.every(key)&&new Set(v.branchCodes).size===v.branchCodes.length&&proof?.tenant===a.tenant&&canonical(proof.branchCodes)===canonical(v.branchCodes),'Invalid branch grant');
+  ok(v.viewModules.every(m=>['sales','purchasing','inventory','pos'].includes(m))&&!v.profits&&list(v.operations,BRANCH_SCOPE_ROUTES),'Branch-limited profile requires attributed sales, purchase, stock or POS scope');
+ }
  ok(v.costs||v.viewModules.every(m=>['sales','pos','inventory'].includes(m)),'Cost-free profile requires a supported commercial or quantity-only view');
  return db.transaction(()=>{
   const old=db.rows('SELECT * FROM directory_role_profile WHERE tenant=? AND request=?',a.tenant,v.requestId)[0];if(old){ok(old.actor===a.login&&old.input===canonical(v),'Role request conflict');return {...old,replayed:true};}
@@ -62,7 +67,7 @@ export function effectiveRoleProfile(db,a){
  const assigned=latestAssignment(db,a.tenant,a.login);if(!assigned||assigned.profile===null)return null;
  const row=db.rows('SELECT * FROM directory_role_profile WHERE tenant=? AND code=? AND revision=?',a.tenant,assigned.profile,assigned.profile_revision)[0];ok(row,'Missing role profile');
  const v=JSON.parse(row.input);ok(v.baseRole===a.role,'Invalid assigned base role');
- return {profile:row.code,profileRevision:row.revision,assignmentRevision:assigned.revision,viewModules:v.viewModules,operations:v.operations,discounts:v.discounts,costs:v.costs,profits:v.profits};
+ return {profile:row.code,profileRevision:row.revision,assignmentRevision:assigned.revision,viewModules:v.viewModules,operations:v.operations,discounts:v.discounts,costs:v.costs,profits:v.profits,...(v.branchCodes!==undefined?{branchCodes:v.branchCodes}:{})};
 }
 export function roleProfileCatalog(db,a,v={}){
  initializeRolePolicies(db);owner(db,a);
