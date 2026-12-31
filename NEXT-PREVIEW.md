@@ -12,8 +12,12 @@ the full commit SHA, branch and `production: false`.
 The login and launcher use the approved NEXT reference design, not the
 previous synthetic guest harness. Accounts have independently generated
 256-bit access keys, protected session cookies, server-enforced roles and
-separate SQLite-backed workspaces. Each user creates their own empty
-workspace, contacts, warehouses and items. Purchases, sales, linked
+separate SQLite-backed workspaces. Public self-registration is closed. A configured platform administrator
+can create an independent owner in Settings. The administrator stays in the
+original session and must deliver the one-time key privately. Existing owners
+continue to manage non-owner members within their own workspace. Without the
+two platform bindings, owner provisioning remains disabled. No existing
+accounts are changed. Purchases, sales, linked
 returns and sales receipts post via the existing verified transactional
 engine; the ledger, stock and print display actual persisted results.
 No synthetic seed or session-expiry deletion is used by the workspace.
@@ -27,8 +31,7 @@ secure credential recovery, durable production storage and resource-limit
 testing must pass before storing real financial data. Use test data only.
 The internal printable documents are not official tax invoices. No ZATCA
 transmission, full Saudi tax coverage, paid services or production
-activation is enabled. Unsupported modules are marked as in development;
-a visible navigation entry is not evidence of implementation. Current
+activation is enabled. Only connected screens appear in the launcher. Current
 scope is SAR, one configured VAT rate, whole stock units and FIFO, a
 single assigned warehouse per stock item, sales receipts, an open fiscal
 period, and a bounded 1,000-document workspace. Supplier payments,
@@ -475,7 +478,7 @@ integration follow separately; no incomplete screen is activated.
 
 ### User-interface sequence
 The login follows the approved NEXT diagonal beige identity, with the native
-Vertical Cut transition, an explicit new-key saving acknowledgement, password
+Vertical Cut transition, a sign-in-only form, key
 visibility control, and responsive layouts. Arabic glyphs use the bundled
 Noto Sans Arabic; Latin text uses system Segoe UI with Arial fallback. The
 launcher derives visible working screens from the effective subscription,
@@ -483,6 +486,13 @@ base role, scoped role and branch restriction. Search opens permitted modules;
 restricted or unfinished modules cannot be opened as if implemented. The top
 bar reads the actual notification inbox and persists read status. Data counts
 are calculated from the already authorized state rather than demo figures.
+Home uses a full-width circular launcher and a persistent toolbar. Inner pages
+show scoped summaries and contextual navigation. Quotation, sales order and
+purchase order screens use the commercial register. Direct conversion uses the
+source command and a persistent request ID. Fulfillment-linked orders are
+never billed through the direct conversion button.
+The isolated browser tests use a fixture directory subclass bundled only by
+the Miniflare runner. No test account bootstrap is exposed by the public Worker.
 Other modules with verified backend engines are completed screen by screen;
 this does not establish production readiness or official ZATCA compliance.
 

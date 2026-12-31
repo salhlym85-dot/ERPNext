@@ -1,7 +1,37 @@
 <!doctype html>
-<html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>NEXT ERP | تسجيل الدخول</title><link rel="stylesheet" href="/assets/erpnext/css/next_login.css"><link rel="stylesheet" href="/assets/erpnext/css/next_login_transition.css"><link rel="stylesheet" href="/workspace.css"><script defer src="/assets/erpnext/js/next_login.js"></script><script src="/transition.js"></script><script defer src="/login.js"></script></head>
-<body data-path="login"><div id="page-login"><div class="page-content-wrapper"><main><div class="for-login"><div class="page-card"><div class="page-card-head"><img class="app-logo" alt="NEXT ERP" src="/assets/erpnext/images/next-theme/next-mark.svg" width="54" height="54"><h4 id="auth-title">مرحبًا بك في NEXT</h4><p class="page-card-subtitle" id="auth-subtitle">سجّل الدخول إلى مساحة أعمالك</p></div><div class="page-card-body">
-<form class="form-login" id="auth-form"><div class="form-group"><label for="login">اسم المستخدم</label><input class="form-control" id="login" name="login" dir="ltr" required pattern="[a-z][a-z0-9_.-]{2,39}" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="40" aria-describedby="login-hint" placeholder="faisal"><small class="auth-hint" id="login-hint">من 3 إلى 40 حرفًا إنجليزيًا صغيرًا أو رقمًا، يبدأ بحرف.</small></div>
-<div id="key-field" class="form-group"><label for="key">مفتاح الدخول</label><div class="key-wrap"><input class="form-control" id="key" name="key" dir="ltr" type="password" autocomplete="current-password" maxlength="68" required spellcheck="false" aria-describedby="key-hint"><button type="button" id="toggle-key" class="key-toggle" aria-label="إظهار مفتاح الدخول" aria-pressed="false"><svg aria-hidden="true" viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg></button></div><small class="auth-hint" id="key-hint">المفتاح الخاص الذي استلمته عند إنشاء الحساب.</small></div>
-<p class="auth-explain" id="registration-hint" hidden>سننشئ مساحة مستقلة ومفتاح دخول خاصًا بك. احفظه فور ظهوره؛ لن يُعرض مرة أخرى.</p><p role="status" aria-live="polite" id="login-status"></p><div class="page-card-actions"><button class="es-button" data-variant="solid" type="submit" id="auth-submit">تسجيل الدخول</button></div><button type="button" class="text-action" id="switch">إنشاء حساب جديد</button></form>
-<section id="new-key" hidden><h4>تم إنشاء حسابك</h4><p>احفظ مفتاح الدخول في مدير كلمات المرور الآن. لن يظهر مرة أخرى.</p><input id="generated" dir="ltr" readonly class="form-control" aria-label="مفتاح الدخول" autocomplete="off"><button type="button" class="text-action" id="copy">نسخ المفتاح</button><p role="status" id="copy-status"></p><label class="key-confirm"><input type="checkbox" id="key-saved"> حفظت المفتاح في مكان آمن</label><button type="button" class="es-button" data-variant="solid" id="continue" disabled>متابعة إلى مساحة العمل</button></section><p class="login-foot">مساحة تطوير تشغيلية. استخدم بيانات اختبار إلى أن يتم اعتماد الاستعادة.</p></div></div></div></main></div></div></body></html>
+<html lang="ar" dir="rtl">
+<head>
+ <meta charset="utf-8">
+ <meta name="viewport" content="width=device-width,initial-scale=1">
+ <title>NEXT ERP | تسجيل الدخول</title>
+ <link rel="icon" href="/assets/erpnext/images/next-theme/next-mark.svg">
+ <link rel="stylesheet" href="/assets/erpnext/css/next_login_transition.css">
+ <link rel="stylesheet" href="/access.css">
+ <script src="/transition.js"></script>
+ <script defer src="/login.js?v=private2"></script>
+</head>
+<body class="next-login-split">
+ <aside aria-label="NEXT ERP">
+  <div class="sun"></div>
+  <div class="brand" dir="ltr"><img src="/assets/erpnext/images/next-theme/next-mark.svg" width="76" height="76" alt=""><strong>NEXT</strong><span>ERP</span></div>
+  <div class="landscape"></div>
+ </aside>
+ <main>
+  <form id="auth-form" method="post" action="/login">
+   <div class="sign"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 10V7a7 7 0 0 1 14 0v3M12 15v3"/><rect x="3" y="10" width="18" height="12" rx="4"/></svg></div>
+   <h1>تسجيل الدخول</h1>
+   <p>مرحبًا بك مجددًا في مساحة أعمالك</p>
+   <label for="login">اسم المستخدم</label>
+   <input id="login" name="login" dir="ltr" required pattern="[a-z][a-z0-9_.\-]{2,39}" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="40" placeholder="username" title="من 3 إلى 40 حرفًا، يبدأ بحرف إنجليزي صغير">
+   <label for="key">مفتاح الدخول</label>
+   <div class="key-wrap">
+    <input id="key" name="key" dir="ltr" type="password" autocomplete="current-password" required spellcheck="false" placeholder="••••••••••••">
+    <button type="button" id="toggle-key" aria-label="إظهار مفتاح الدخول" aria-pressed="false"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/><path class="slash" d="M3 3l18 18"/></svg></button>
+   </div>
+   <p role="status" aria-live="polite" id="login-status"></p>
+   <button type="submit" id="auth-submit">تسجيل الدخول<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12H4m6-6-6 6 6 6"/></svg></button>
+   <p class="help">للحصول على حساب أو استعادة الوصول، تواصل مع مسؤول منشأتك.</p>
+  </form>
+ </main>
+</body>
+</html>

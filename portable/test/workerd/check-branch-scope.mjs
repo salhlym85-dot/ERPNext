@@ -1,3 +1,4 @@
+import {seedOwner,browserAccounts} from './fixture-owner.mjs';
 import assert from 'node:assert/strict';
 import {join,dirname} from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -9,12 +10,12 @@ import {build} from 'esbuild';
 const here=dirname(fileURLToPath(import.meta.url)),repo=join(here,'../../..'),app=join(repo,'portable/app'),root=mkdtempSync(join(tmpdir(),'next-branch-scope-'));let mf;
 try{
  execFileSync(process.execPath,[join(app,'build.mjs')],{cwd:repo});
- const script=join(root,'worker.mjs');await build({entryPoints:[join(app,'worker.mjs')],bundle:true,format:'esm',platform:'browser',external:['cloudflare:workers'],outfile:script});
+ const script=join(root,'worker.mjs');await build({entryPoints:[join(here,'fixture-worker.mjs')],bundle:true,format:'esm',platform:'browser',external:['cloudflare:workers'],outfile:script});
  function start(extra={}){return new Miniflare({...convertV4MiniflareOptions({name:'next-branch-scope-test',modules:true,script:readFileSync(script,'utf8'),compatibilityDate:'2026-12-31',durableObjects:{DEMO:{className:'DemoSession',useSQLite:true},GATE:{className:'DemoGate',useSQLite:true},DIRECTORY:{className:'WorkspaceDirectory',useSQLite:true},WORKSPACE:{className:'OperationalWorkspace',useSQLite:true}},bindings:{NEXT_APP_MODE:'workspace-development-v1',...extra},assets:{directory:join(app,'dist'),binding:'ASSETS',run_worker_first:true,routerConfig:{has_user_worker:true},assetConfig:{html_handling:'none'}},cf:false}),resourcePersistencePath:join(root,'data')});}
  mf=start();
  const req=async(path,payload,cookie='',method='POST')=>mf.dispatchFetch('https://next-scope.local/api/'+path,{method,redirect:'manual',headers:{...(cookie?{Cookie:cookie}:{}),...(method==='POST'?{Origin:'https://next-scope.local','Content-Type':'application/json'}:{})},...(payload===undefined?{}:{body:JSON.stringify(payload)})});
  const data=async(path,p,c,m='POST')=>{const r=await req(path,p,c,m);assert.equal(r.status,200,await r.clone().text());return r.json();};
- const account=async(login)=>{const r=await req('register',{login});assert.equal(r.status,200);return {...await r.json(),cookie:r.headers.get('set-cookie').split(';')[0]};};
+ const account=async(login)=>{const r=await seedOwner(mf,login);assert.equal(r.status,200);return {...await r.json(),cookie:r.headers.get('set-cookie').split(';')[0]};};
  const sign=async(login,key)=>{const r=await req('login',{login,key});assert.equal(r.status,200,await r.clone().text());return r.headers.get('set-cookie').split(';')[0];};
  const a=await account('branchowner'),b=await account('foreignowner'),admin=await account('platformowner'),date='2026-12-31';
  const east=await data('member/create',{login:'eaststaff',role:'accountant'},a.cookie),e=await sign(east.login,east.key);

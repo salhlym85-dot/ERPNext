@@ -8,7 +8,7 @@ import {beginRestoreStage,putRestoreChunk,commitRestoreStage,abortRestoreStage,C
 import {verifyArchivePayload} from './web/archive-crypto.mjs';
 import {DurableObject} from 'cloudflare:workers';
 import {durableStore} from '../src/do-store.mjs';
-import {registerWorkspace,signInWorkspace,authenticateWorkspace,signOutWorkspace,createWorkspaceMember,listWorkspaceMembers,deactivateWorkspaceMember,verifyMessageRecipient,listMessageRecipients} from './directory.mjs';
+import {provisionOwner,signInWorkspace,authenticateWorkspace,signOutWorkspace,createWorkspaceMember,listWorkspaceMembers,deactivateWorkspaceMember,verifyMessageRecipient,listMessageRecipients} from './directory.mjs';
 import {initializeWorkspace,workspaceState,saveCompany,saveWarehouse,createWorkspaceBranch,reviseWorkspaceBranch,createWorkspaceBranchWarehouse,readWorkspaceBranches,reportWorkspaceBranchStock,saveParty,saveItem,issueInvoice,issueAttributedWorkspaceDocument,issueReceipt,issueSupplierPayment,issueReturn,issueTrade,invoiceTrade,createWorkspaceAccount,postWorkspaceJournal,issueStockEntry,issueStockCount,issueReservation,issueFulfillment,issueFulfillmentCredit,issuePhysicalReturn,issueAllocatedPayment,issueCreditAllocation,issueCreditRefund,issueAdvance,issueWorkspaceExpense,reverseWorkspaceExpense,readWorkspaceExpenses,hireWorkspaceEmployee,updateWorkspaceEmployment,setWorkspaceCompensation,readWorkspaceHR,recordWorkspaceAttendance,batchWorkspaceAttendance,readWorkspaceAttendance,previewWorkspacePayroll,postWorkspacePayroll,payWorkspacePayroll,voidWorkspacePayroll,readWorkspacePayroll,submitWorkspaceClaim,decideWorkspaceClaim,payWorkspaceClaim,voidWorkspaceClaim,readWorkspaceClaims,registerWorkspaceAsset,depreciateWorkspaceAsset,disposeWorkspaceAsset,readWorkspaceAssets,createWorkspaceProject,setWorkspaceProjectStatus,assignWorkspaceProject,releaseWorkspaceProject,reportWorkspaceProjects,createWorkspaceTask,setWorkspaceTaskStatus,recordWorkspaceTime,voidWorkspaceTime,readWorkspaceTasks,readWorkspaceTime,registerWorkspaceRentalUnit,bookWorkspaceRental,operateWorkspaceRental,readWorkspaceRentals,invoiceWorkspaceRental,createWorkspaceBOM,createWorkspaceWorkOrder,completeWorkspaceWorkOrder,cancelWorkspaceWorkOrder,readWorkspaceManufacturing,createWorkspacePOSTerminal,setWorkspacePOSPrice,openWorkspacePOSShift,postWorkspacePOSDrawer,closeWorkspacePOSShift,postWorkspacePOSSale,postWorkspacePOSRefund,readWorkspacePOS,createWorkspacePOSTable,createWorkspacePOSCart,reviseWorkspacePOSCart,checkoutWorkspacePOSCart,cancelWorkspacePOSCart,dispatchWorkspacePOSKitchen,readWorkspacePOSCarts,readWorkspaceSettings,saveWorkspaceSettings,readWorkspaceSettingsHistory,sendWorkspaceMessage,markWorkspaceMessage,readWorkspaceMessages,createWorkspaceNote,reviseWorkspaceNote,readWorkspaceNotes,readWorkspaceNotifications,markWorkspaceNotification,importWorkspaceBank,allocateWorkspaceBank,releaseWorkspaceBank,readWorkspaceBank,workspacePrint,workspaceExport,restoreWorkspace} from './workspace.mjs';
 // Preserve already deployed preview classes without using their expiring
 // demo storage for actual workspace documents.
@@ -37,12 +37,15 @@ export class WorkspaceDirectory extends DurableObject{
   try{
    if(request.method!=='POST')return notFound();
    const v=await body(request);
-   if(path==='/register')return js({ok:true,...await registerWorkspace(db,v)});
    if(path==='/login')return js({ok:true,...await signInWorkspace(db,v)});
    if(path==='/logout')return js(await signOutWorkspace(db,v.session));
    const actor=await authenticateWorkspace(db,v.session);if(!actor)return err('Authentication required',401);
    const config={login:this.env.NEXT_PLATFORM_ADMIN_LOGIN,tenant:this.env.NEXT_PLATFORM_ADMIN_TENANT};
    if(path==='/validate')return js({ok:true,actor:{...actor,entitlement:workspaceEntitlement(db,actor.tenant),platformAdmin:isPlatformAdmin(actor,config),roleProfile:effectiveRoleProfile(db,actor)}});
+   if(path==='/platform/owner'){
+    if(!isPlatformAdmin(actor,config))return err('Permission denied',403);
+    return js({ok:true,...await provisionOwner(db,v.input)});
+   }
    if(path==='/platform/catalog')return js(platformCatalog(db,actor,config,v.input));
    if(path==='/platform/plan')return js({ok:true,result:savePlatformPlan(db,actor,config,v.input)});
    if(path==='/platform/subscription')return js({ok:true,result:savePlatformSubscription(db,actor,config,v.input)});
@@ -72,8 +75,8 @@ export class OperationalWorkspace extends DurableObject{
    enforceBranchScope(db,actor,policyPath,input);
    enforceWorkspaceEntitlement(db,actor,policyPath,input);
    const result=r=>js({ok:true,result:projectDocumentMutation(actor,path.slice(1),r,hasModule)});
+   if(path==='/state')return js({...projectEntitledState(db,actor,projectBranchState(db,actor,workspaceState(db,actor))),platformAdmin:actor.platformAdmin===true});
    if(path==='/capacity')return js(archiveCapacity(db,actor));
-   if(path==='/state')return js(projectEntitledState(db,actor,projectBranchState(db,actor,workspaceState(db,actor))));
    if(path==='/company')return js({ok:true,company:saveCompany(db,actor,input)});
    if(path==='/warehouse')return js({ok:true,result:saveWarehouse(db,actor,input)});
    if(path==='/branch-create')return js({ok:true,result:createWorkspaceBranch(db,actor,input)});
@@ -203,14 +206,14 @@ export default {async fetch(r,env){
  if(env.NEXT_APP_MODE!==MODE)return err('Workspace is not enabled',503);
  const path=new URL(r.url).pathname,method=r.method;
  if(path==='/api/version'&&method==='GET')return asset(env,r,'/version.json');
- if(method==='GET'&&(/^\/assets\/erpnext\/(?:css\/(?:next_login|next_login_transition|sumou_native_desk|next_internal_desk)\.css|js\/(?:next_login|next_login_transition)\.js|images\/next-theme\/[A-Za-z0-9_.-]+\.(?:svg|ttf))$/.test(path)||/^\/(?:workspace\.css|workspace\.js|archive-crypto\.mjs|restore-client\.mjs|submission-state\.mjs|login\.js|transition\.js|reference\.css|dunes\.svg|NotoSansArabic-(?:Regular|Bold)\.ttf|icon(?:[0-9]|10|11)\.svg)$/.test(path)))return asset(env,r,path,true);
+ if(method==='GET'&&(/^\/assets\/erpnext\/(?:css\/(?:next_login|next_login_transition|sumou_native_desk|next_internal_desk)\.css|js\/(?:next_login|next_login_transition)\.js|images\/next-theme\/[A-Za-z0-9_.-]+\.(?:svg|ttf))$/.test(path)||/^\/(?:workspace\.css|workspace\.js|overview\.mjs|access\.css|archive-crypto\.mjs|restore-client\.mjs|submission-state\.mjs|login\.js|transition\.js|reference\.css|dunes\.svg|NotoSansArabic-(?:Regular|Bold)\.ttf|icon(?:[0-9]|10|11)\.svg)$/.test(path)))return asset(env,r,path,true);
  const directory=env.DIRECTORY.getByName('workspace-accounts-v1'),session=sid(r);
  try{
   if(method==='POST'&&!originOK(r))return err('Invalid origin',403);
-  if((path==='/api/register'||path==='/api/login')&&method==='POST'){
-   const result=await internal(directory,path.endsWith('register')?'/register':'/login',await body(r)),o=await result.json();
+  if(path==='/api/register')return notFound();
+  if(path==='/api/login'&&method==='POST'){
+   const result=await internal(directory,'/login',await body(r)),o=await result.json();
    if(!result.ok)return js(o,result.status);
-   // The raw key is returned once during registration; cookie is HttpOnly.
    const {session:newSession,expires,...visible}=o;return js({...visible,expires},200,{'Set-Cookie':cookie(newSession)});
   }
   if(path==='/api/logout'&&method==='POST'){if(session)await internal(directory,'/logout',{session});return js({ok:true},200,{'Set-Cookie':cookie(null)});}
@@ -222,6 +225,10 @@ export default {async fetch(r,env){
   }
   if(!path.startsWith('/api/'))return notFound();
   if(!actor)return err('Authentication required',401);
+  if(path==='/api/platform/owner'&&method==='POST'){
+   if(!actor.platformAdmin)return err('Permission denied',403);
+   return internal(directory,'/platform/owner',{session,input:await body(r)});
+  }
   if(path==='/api/entitlement'&&method==='GET')return js({entitlement:actor.entitlement,platformAdmin:actor.platformAdmin,roleProfile:actor.roleProfile});
   if(path==='/api/roles/profile'&&method==='POST'){
    if(actor.role!=='owner')return err('Permission denied',403);

@@ -31,13 +31,21 @@ function sessionRecord(db,login,hash,now){
  db.run('INSERT INTO directory_session VALUES(?,?,?)',hash,login,now+SESSION_TTL);
 }
 const rowUser=r=>r?{login:r.login,tenant:r.tenant,role:r.role}:null;
+// Provisioning never signs an administrator into a customer's workspace.
+export async function provisionOwner(db,input,now=Date.now()){
+ return createWorkspace(db,input,now,false);
+}
 export async function registerWorkspace(db,input,now=Date.now()){
+ return createWorkspace(db,input,now,true);
+}
+async function createWorkspace(db,input,now,signIn){
  init(db);ok(input&&Object.keys(input).every(k=>k==='login')&&validLogin(input.login),'Invalid account name');
  const login=input.login,key='nxk_'+token(),tenant='WS-'+crypto.randomUUID(),session=token(),keyHash=await digest(key),hash=await digest(session);
  const result=db.transaction(()=>{
   if(!reserve(db,'register',now,20))return {failure:'Registration limit reached'};
   if(db.rows('SELECT 1 FROM directory_user WHERE login=?',login).length)return {failure:'Account name unavailable'};
   db.run('INSERT INTO directory_user VALUES(?,?,?,?,1,?)',login,tenant,'owner',keyHash,now);
+  if(!signIn)return {login,tenant,role:'owner',key};
   sessionRecord(db,login,hash,now);
   return {login,tenant,role:'owner',key,session,expires:now+SESSION_TTL};
  });

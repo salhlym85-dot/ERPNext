@@ -1,3 +1,4 @@
+import {seedOwner,browserAccounts} from './fixture-owner.mjs';
 import assert from 'node:assert/strict';
 import {join,dirname} from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -9,12 +10,12 @@ import {build} from 'esbuild';
 const here=dirname(fileURLToPath(import.meta.url)),repo=join(here,'../../..'),app=join(repo,'portable/app'),root=mkdtempSync(join(tmpdir(),'next-branches-'));let mf;
 try{
  execFileSync(process.execPath,[join(app,'build.mjs')],{cwd:repo});
- const script=join(root,'worker.mjs');await build({entryPoints:[join(app,'worker.mjs')],bundle:true,format:'esm',platform:'browser',external:['cloudflare:workers'],outfile:script});
+ const script=join(root,'worker.mjs');await build({entryPoints:[join(here,'fixture-worker.mjs')],bundle:true,format:'esm',platform:'browser',external:['cloudflare:workers'],outfile:script});
  function start(extra={}){return new Miniflare({...convertV4MiniflareOptions({name:'next-branches-test',modules:true,script:readFileSync(script,'utf8'),compatibilityDate:'2026-12-31',durableObjects:{DEMO:{className:'DemoSession',useSQLite:true},GATE:{className:'DemoGate',useSQLite:true},DIRECTORY:{className:'WorkspaceDirectory',useSQLite:true},WORKSPACE:{className:'OperationalWorkspace',useSQLite:true}},bindings:{NEXT_APP_MODE:'workspace-development-v1',...extra},assets:{directory:join(app,'dist'),binding:'ASSETS',run_worker_first:true,routerConfig:{has_user_worker:true},assetConfig:{html_handling:'none'}},cf:false}),resourcePersistencePath:join(root,'data')});}
  mf=start();
  const req=async(path,payload,cookie='',method='POST')=>mf.dispatchFetch('https://next-branch.local/api/'+path,{method,redirect:'manual',headers:{...(cookie?{Cookie:cookie}:{}),...(method==='POST'?{Origin:'https://next-branch.local','Content-Type':'application/json'}:{})},...(payload===undefined?{}:{body:JSON.stringify(payload)})});
  const data=async(path,p,c,m='POST')=>{const r=await req(path,p,c,m);assert.equal(r.status,200,await r.clone().text());return r.json();};
- const account=async(login)=>{const r=await req('register',{login});assert.equal(r.status,200);return {...await r.json(),cookie:r.headers.get('set-cookie').split(';')[0]};};
+ const account=async(login)=>{const r=await seedOwner(mf,login);assert.equal(r.status,200);return {...await r.json(),cookie:r.headers.get('set-cookie').split(';')[0]};};
  const admin=await account('platformowner'),a=await account('branchowner'),b=await account('recoveryowner'),date='2026-12-31',today=new Date(Date.now()+3*3600000).toISOString().slice(0,10);
  await mf.dispose();mf=start({NEXT_PLATFORM_ADMIN_LOGIN:admin.login,NEXT_PLATFORM_ADMIN_TENANT:admin.tenant});
  const p={requestId:'branch-plan',code:'INV',expectedRevision:0,nameAr:'مخزون',nameEn:'Inventory',modules:['inventory','accounting'],maxUsers:10,maxBranches:2,annualPriceMinor:0,enabled:true};

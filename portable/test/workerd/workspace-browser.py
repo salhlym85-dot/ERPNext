@@ -1,10 +1,10 @@
 """Browser tests against an isolated actual Workers runtime."""
-import os,sys,datetime
+import os,sys,datetime,json
 from playwright.sync_api import sync_playwright,expect
 url=sys.argv[1].rstrip('/')
 with sync_playwright() as pw:
  browser=pw.chromium.launch(executable_path=os.environ.get('NEXT_CHROMIUM_BINARY','/usr/bin/chromium'),args=['--no-sandbox','--disable-dev-shm-usage'])
- ctx=browser.new_context(viewport={'width':1440,'height':950});page=ctx.new_page();errors=[];page.on('pageerror',lambda e:errors.append(str(e)))
+ ctx=browser.new_context(ignore_https_errors=url.startswith('https://127.0.0.1:'),viewport={'width':1440,'height':950});page=ctx.new_page();errors=[];page.on('pageerror',lambda e:errors.append(str(e)))
  page.goto(url+'/login');expect(page.locator('body')).to_have_class('next-login-split')
  page.screenshot(path='/tmp/next-operational-login.png')
  expect(page.locator('#key')).to_have_attribute('type','password');page.locator('#toggle-key').click();expect(page.locator('#key')).to_have_attribute('type','text');page.locator('#toggle-key').click();expect(page.locator('#key')).to_have_attribute('type','password')
@@ -12,8 +12,12 @@ with sync_playwright() as pw:
   page.set_viewport_size({'width':width,'height':850});assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'),f'login overflow at {width}'
   expect(page.locator('#auth-submit')).to_be_visible()
  page.set_viewport_size({'width':1440,'height':950})
- page.locator('#switch').click();page.locator('#login').fill('browserowner');page.locator('#auth-submit').click();expect(page.locator('#generated')).to_be_visible()
- key=page.locator('#generated').input_value();assert key.startswith('nxk_');expect(page.locator('#continue')).to_be_disabled();page.locator('#key-saved').check();page.locator('#continue').click();page.wait_for_url('**/desk')
+ expect(page.locator('#switch')).to_have_count(0)
+ def login(name):
+  key=json.loads(os.environ['NEXT_LOCAL_FIXTURES'])[name]
+  page.locator('#login').fill(name);page.locator('#key').fill(key);page.locator('#auth-submit').click();page.wait_for_url('**/desk',timeout=9000)
+  return key
+ key=login('browserowner')
  expect(page.get_by_role('heading',name='إعداد مساحة العمل')).to_be_visible()
  def fill(name,value,scope=page):scope.locator('input[name="'+name+'"]').fill(value)
  fill('name','منشأة اختبار');fill('legalName','شركة اختبار');fill('city','الخبر')
@@ -21,6 +25,12 @@ with sync_playwright() as pw:
  fill('openFrom',f'{year-1}-01-01');fill('openTo',f'{year-1}-12-31')
  page.locator('#screen form button[type=submit]').first.click()
  expect(page.get_by_role('heading',name='مساحة العمل',exact=True)).to_be_visible();expect(page.get_by_text('تاريخ اليوم خارج الفترة المالية المفتوحة',exact=False)).to_be_visible()
+ expect(page.locator('.rail')).to_be_hidden()
+ expect(page.locator('.modulegrid .orb')).to_have_count(10)
+ for width in [320,360,390,768,1024,1440]:
+  page.set_viewport_size({'width':width,'height':850})
+  assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'),f'launcher overflow at {width}'
+  assert page.evaluate('Array.from(document.querySelectorAll(".orb img")).every(i=>i.complete && i.naturalWidth)') or page.wait_for_function('Array.from(document.querySelectorAll(".orb img")).every(i=>i.complete && i.naturalWidth)')
  page.screenshot(path='/tmp/next-operational-home.png',full_page=True)
  expect(page.locator('.home-metric')).to_have_count(4);expect(page.locator('.modulegrid [data-view=accounting]')).to_have_count(1)
  # Search goes to the actual permitted module; hidden development links are not clickable.
@@ -28,12 +38,18 @@ with sync_playwright() as pw:
  page.locator('#global-search').fill('ليس موجود');expect(page.get_by_text('لا توجد وحدات مطابقة متاحة لحسابك')).to_be_visible();page.keyboard.press('Escape');expect(page.locator('#search-results')).to_be_hidden()
  # Actual member/session and collaboration engine: notification belongs to the owner.
  member=page.evaluate("async()=>{const r=await fetch('/api/member/create',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({login:'browserstaff',role:'sales'})});return {status:r.status,data:await r.json()}}");assert member['status']==200,member['status']
- staffctx=browser.new_context(viewport={'width':390,'height':844});staff=staffctx.new_page();staff.goto(url+'/login');staff.locator('#login').fill('browserstaff');staff.locator('#key').fill(member['data']['key']);staff.locator('#auth-submit').click();staff.wait_for_url('**/desk');expect(staff.get_by_role('heading',name='مساحة العمل',exact=True)).to_be_visible()
+ staffctx=browser.new_context(ignore_https_errors=url.startswith('https://127.0.0.1:'),viewport={'width':390,'height':844});staff=staffctx.new_page();staff.goto(url+'/login');staff.locator('#login').fill('browserstaff');staff.locator('#key').fill(member['data']['key']);staff.locator('#auth-submit').click();staff.wait_for_url('**/desk',timeout=9000);expect(staff.get_by_role('heading',name='مساحة العمل',exact=True)).to_be_visible()
  expect(staff.locator('.modulegrid [data-view=accounting]')).to_have_count(0);expect(staff.locator('.modulegrid [data-view=purchases]')).to_have_count(0);staff.locator('#global-search').fill('المحاسبة');expect(staff.get_by_text('لا توجد وحدات مطابقة متاحة لحسابك')).to_be_visible()
  msg=staff.evaluate("async()=>{const r=await fetch('/api/message-send',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({requestId:'browser-notice',recipient:'browserowner',parent:null,subject:'تنبيه اختبار',body:'رسالة داخلية'})});return r.status}");assert msg==200,msg
  staffctx.close();page.locator('#refresh').click();expect(page.locator('#notice-count')).to_have_text('1');page.locator('#notice-button').click();expect(page.locator('#notice-panel .notice-row')).to_have_count(1);page.locator('#notice-panel').get_by_role('button',name='تحديد كمقروء').click();expect(page.locator('#notice-count')).to_be_hidden();page.locator('#notice-panel').get_by_role('button',name='إغلاق').click();expect(page.locator('#notice-panel')).to_be_hidden()
  nav=page.locator('.rail')
- def go(v):nav.locator('button[data-view="'+v+'"]').first.click()
+ def go(v):
+  if page.locator('body.launcher').count():
+   page.locator('.modulegrid [data-view="'+v+'"]').click()
+  else:
+   if page.locator('#menu').is_visible():page.locator('#menu').click()
+   nav.locator('button[data-view="'+v+'"]').first.click()
+  expect(page.locator('.insights')).to_be_visible()
  go('contacts')
  form=page.locator('#screen form')
  fill('code','S1',form);fill('name','مورد اختبار',form);form.locator('[name=kind]').select_option('Supplier');form.locator('button[type=submit]').click()
@@ -73,13 +89,39 @@ with sync_playwright() as pw:
  printed=pop.value;printed.wait_for_load_state();expect(printed.get_by_text('سند صرف / Payment Voucher')).to_be_visible();printed.close()
  go('accounting');expect(page.get_by_role('heading',name='ميزان المراجعة',exact=True)).to_be_visible()
  page.screenshot(path='/tmp/next-operational-ledger.png',full_page=True)
- page.locator('#logout').click();page.wait_for_url('**/login');page.locator('#login').fill('browserowner');page.locator('#key').fill('nxk_'+'0'*64);page.locator('#auth-submit').click();expect(page.locator('#login-status')).to_contain_text('غير صحيح');expect(page.locator('#switch')).to_be_enabled();page.locator('#key').fill(key);page.locator('#auth-submit').click();page.wait_for_url('**/desk')
+ page.locator('#logout').click();page.wait_for_url('**/login');page.locator('#login').fill('browserowner');page.locator('#key').fill('nxk_'+'0'*64);page.locator('#auth-submit').click();expect(page.locator('#login-status')).to_contain_text('غير صحيح');expect(page.locator('#auth-submit')).to_be_enabled();page.locator('#key').fill(key);page.locator('#auth-submit').click();page.wait_for_url('**/desk',timeout=9000)
  expect(page.get_by_role('heading',name='مساحة العمل',exact=True)).to_be_visible()
  go('sales');expect(page.get_by_text(invoice_id,exact=True)).to_be_visible()
+ go('quotes');page.get_by_role('button',name='عرض سعر جديد').click()
+ form=page.locator('#screen form');form.locator('[name=party]').select_option('C1')
+ form.locator('[name=item]').select_option('A');form.locator('[name=unitPrice]').fill('80');form.locator('button[type=submit]').click()
+ expect(page.locator('.insights strong').first).to_have_text('1')
+ expect(page.locator('.insights strong').nth(1)).to_contain_text('92.00')
+ page.screenshot(path='/tmp/next-quote.png',full_page=True)
+ page.get_by_role('button',name='فتح',exact=True).click()
+ page.once('dialog',lambda d:d.accept())
+ page.get_by_role('button',name='تحويل إلى أمر بيع').click()
+ expect(page.get_by_role('heading',name='أوامر البيع',exact=True)).to_be_visible()
+ expect(page.locator('.insights strong').first).to_have_text('1')
+ page.get_by_role('button',name='فتح',exact=True).click()
+ page.once('dialog',lambda d:d.accept())
+ page.get_by_role('button',name='ترحيل فاتورة كاملة').click()
+ expect(page.locator('.insights strong').first).to_have_text('2')
+ go('quotes');expect(page.locator('.insights strong').nth(2)).to_have_text('1')
+ go('purchaseOrders');expect(page.locator('.insights strong').first).to_have_text('0')
+ page.get_by_role('button',name='أمر شراء جديد').click()
+ f=page.locator('#screen form');f.locator('[name=party]').select_option('S1')
+ f.locator('[name=item]').select_option('A');f.locator('[name=unitPrice]').fill('40');f.locator('button[type=submit]').click()
+ expect(page.locator('.insights strong').first).to_have_text('1')
+ expect(page.locator('.insights strong').nth(1)).to_contain_text('46.00')
+ page.locator('.wordmark').click();expect(page.locator('.rail')).to_be_hidden()
  page.reload();expect(page.get_by_role('heading',name='مساحة العمل',exact=True)).to_be_visible()
  page.set_viewport_size({'width':390,'height':844});expect(page.locator('#global-search')).to_be_visible();page.screenshot(path='/tmp/next-operational-mobile.png',full_page=True)
  assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'),'mobile home overflow'
- page.locator('.mobilenav [data-view=sales]').click();expect(page.get_by_text(invoice_id,exact=True)).to_be_visible()
+ go('sales');expect(page.get_by_text(invoice_id,exact=True)).to_be_visible()
+ page.locator('#menu').click();expect(page.locator('.rail')).to_be_visible()
+ page.locator('.rail [data-view=quotes]').click();expect(page.locator('.rail')).to_be_hidden()
+ expect(page.locator('.insights strong').nth(2)).to_have_text('1')
  assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'),'mobile table overflow'
 
  page.set_viewport_size({'width':1440,'height':950});go('settings')
@@ -89,12 +131,12 @@ with sync_playwright() as pw:
  with page.expect_download() as dl:b.get_by_role('button',name='تنزيل نسخة مشفرة').click()
  archive_path=dl.value.path();assert archive_path and dl.value.suggested_filename.endswith('.nextbackup')
  page.locator('#logout').click();page.wait_for_url('**/login')
- page.locator('#switch').click();page.locator('#login').fill('browserrecover');page.locator('#auth-submit').click();expect(page.locator('#generated')).to_be_visible();page.locator('#key-saved').check();page.locator('#continue').click();page.wait_for_url('**/desk')
+ login('browserrecover')
  b=page.locator('.workspace-panel').filter(has=page.get_by_role('heading',name='استعادة نسخة محفوظة'));expect(b).to_be_visible()
  b.locator('input[name=archive]').set_input_files(archive_path)
  fill('passphrase','invalid-browser-passphrase',b);b.get_by_role('button',name='استعادة والتحقق').click();expect(b.get_by_text('تعذرت الاستعادة:',exact=False)).to_be_visible()
  fill('passphrase',phrase,b);b.get_by_role('button',name='استعادة والتحقق').click();expect(page.get_by_role('heading',name='مساحة العمل',exact=True)).to_be_visible()
  go('sales');expect(page.get_by_text(invoice_id,exact=True)).to_be_visible()
  assert not errors,errors
- print('CHROMIUM PASS: login, new account, reference launcher, real setup, parties/items, purchase/sale, print, receipt, supplier payment and voucher, ledger, logout/relogin, refresh, 390px mobile, encrypted export and recovery, wrong phrase rejected; no page errors')
+ print('CHROMIUM PASS: private login, circular launcher, quotation to sales order to invoice, real setup, parties/items, purchase/sale, print, receipt, supplier payment and voucher, ledger, logout/relogin, refresh, 390px mobile, encrypted export and recovery, wrong phrase rejected; no page errors')
  browser.close()

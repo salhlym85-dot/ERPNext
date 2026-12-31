@@ -1,0 +1,66 @@
+// Only aggregate the records already visible in the current workspace projection.
+export const tradeTypes = Object.freeze({
+  quotes: 'Quotation', salesOrders: 'Sales Order', purchaseOrders: 'Purchase Order'
+});
+export const modules = [
+ ['sales','المبيعات',0],['quotes','عروض الأسعار',10],['salesOrders','أوامر البيع',6],
+ ['purchases','المشتريات',3],['purchaseOrders','أوامر الشراء',7],
+ ['inventory','المخزون',2],['contacts','العملاء والموردون',4],['payments','المدفوعات',1],
+ ['accounting','المحاسبة',9],['settings','الإعدادات',11]
+];
+export function tradeStatus(row){
+ if(row.kind==='Quotation')return row.linkedOrder?'تم التحويل':'غير محوّل';
+ if(row.linkedInvoice)return 'تمت الفوترة';
+ return row.fulfillment?.length?'تنفيذ مرتبط':'بانتظار التنفيذ';
+}
+function sum(rows,get){
+ let value=0;
+ for(const row of rows){
+  const n=get(row);
+  if(!Number.isSafeInteger(n)||!Number.isSafeInteger(value+n))return null;
+  value+=n;
+ }
+ return value;
+}
+const total=r=>r.calculation?.totalMinor;
+export function overview(view,s,money){
+ const docs=k=>s.documents.filter(d=>d.kind===k);
+ const amount=(rows,key)=>money(sum(rows,key));
+ if(view==='sales'||view==='purchases'){
+  const prefix=view==='sales'?'Sales':'Purchase',invoices=docs(prefix+' Invoice'),returns=docs(prefix+' Return');
+  const due=invoices.filter(r=>r.outstanding>0);
+  return [['عدد الفواتير',invoices.length],['إجمالي الفواتير',amount(invoices,total)],
+    ['المرتجعات ('+returns.length+')',amount(returns,r=>total(r)==null?null:Math.abs(total(r)))],
+    ['رصيد الفواتير المفتوحة ('+due.length+')',amount(due,r=>r.outstanding)]];
+ }
+ if(tradeTypes[view]){
+  const rows=s.commercial.filter(d=>d.kind===tradeTypes[view]),q=view==='quotes';
+  const linked=rows.filter(r=>q?r.linkedOrder:r.linkedInvoice);
+  return [[q?'عدد العروض':'عدد الأوامر',rows.length],['القيمة الإجمالية',amount(rows,total)],
+   [q?'تحوّلت إلى أوامر':'بفاتورة مباشرة',linked.length],
+   [q?'عروض غير محوّلة':'دون فاتورة مباشرة',rows.length-linked.length]];
+ }
+ if(view==='inventory'){
+  const stock=s.items.filter(i=>i.stock);
+  return [['أصناف مخزنية',stock.length],['خدمات',s.items.length-stock.length],
+   ['المستودعات',s.warehouses.length],['أرصدة محجوزة',s.stocks.filter(r=>r.reserved>0).length]];
+ }
+ if(view==='contacts'){
+  const customers=s.parties.filter(p=>p.kind==='Customer').length;
+  return [['الجهات',s.parties.length],['العملاء',customers],['الموردون',s.parties.length-customers],
+   ['لديهم رقم ضريبي',s.parties.filter(p=>p.vat).length]];
+ }
+ if(view==='payments'){
+  const rows=docs('Payment Entry'),received=rows.filter(r=>r.paymentType==='Receive'),paid=rows.filter(r=>r.paymentType==='Pay');
+  return [['سندات القبض',received.length],['إجمالي القبض',amount(received,r=>r.amountMinor)],
+   ['سندات الصرف',paid.length],['إجمالي الصرف',amount(paid,r=>r.amountMinor)]];
+ }
+ if(view==='accounting'){
+  const dr=sum(s.ledger,l=>l.debit),cr=sum(s.ledger,l=>l.credit);
+  return [['حسابات بحركة',s.ledger.length],['إجمالي المدين',money(dr)],['إجمالي الدائن',money(cr)],
+   ['الفرق',dr===null||cr===null?'—':dr===cr?'متوازن':money(dr-cr)]];
+ }
+ if(view==='settings')return [['المنشأة',s.company.name],['بداية الفترة',s.company.open_from],
+  ['نهاية الفترة',s.company.open_to],['الضريبة العامة',s.company.tax_bps/100+'%']];
+ return [];
+}

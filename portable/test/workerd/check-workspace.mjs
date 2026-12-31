@@ -1,3 +1,4 @@
+import {seedOwner,browserAccounts} from './fixture-owner.mjs';
 import assert from 'node:assert/strict';
 import {join,dirname} from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -11,16 +12,18 @@ const here=dirname(fileURLToPath(import.meta.url)),repo=join(here,'../../..'),ap
 const root=mkdtempSync(join(tmpdir(),'next-workspace-'));let mf;
 try{
  execFileSync(process.execPath,[join(app,'build.mjs')],{cwd:repo});
- const script=join(root,'worker.mjs');await build({entryPoints:[join(app,'worker.mjs')],bundle:true,format:'esm',platform:'browser',external:['cloudflare:workers'],outfile:script});
- function start(){return new Miniflare({...convertV4MiniflareOptions({name:'next-workspace-test',modules:true,script:readFileSync(script,'utf8'),compatibilityDate:'2026-12-31',durableObjects:{DEMO:{className:'DemoSession',useSQLite:true},GATE:{className:'DemoGate',useSQLite:true},DIRECTORY:{className:'WorkspaceDirectory',useSQLite:true},WORKSPACE:{className:'OperationalWorkspace',useSQLite:true}},bindings:{NEXT_APP_MODE:'workspace-development-v1'},assets:{directory:join(app,'dist'),binding:'ASSETS',run_worker_first:true,routerConfig:{has_user_worker:true},assetConfig:{html_handling:'none'}},cf:false}),resourcePersistencePath:join(root,'data')});}
+ const script=join(root,'worker.mjs');await build({entryPoints:[join(here,'fixture-worker.mjs')],bundle:true,format:'esm',platform:'browser',external:['cloudflare:workers'],outfile:script});
+ function start(){return new Miniflare({...convertV4MiniflareOptions({name:'next-workspace-test',https:true,modules:true,script:readFileSync(script,'utf8'),compatibilityDate:'2026-12-31',durableObjects:{DEMO:{className:'DemoSession',useSQLite:true},GATE:{className:'DemoGate',useSQLite:true},DIRECTORY:{className:'WorkspaceDirectory',useSQLite:true},WORKSPACE:{className:'OperationalWorkspace',useSQLite:true}},bindings:{NEXT_APP_MODE:'workspace-development-v1'},assets:{directory:join(app,'dist'),binding:'ASSETS',run_worker_first:true,routerConfig:{has_user_worker:true},assetConfig:{html_handling:'none'}},cf:false}),resourcePersistencePath:join(root,'data')});}
  mf=start();let cookie='';
  const req=async(path,method='GET',payload,customCookie=cookie,origin='https://next-test.local')=>mf.dispatchFetch('https://next-test.local'+path,{method,redirect:'manual',headers:{...(customCookie?{Cookie:customCookie}:{}),...(method==='POST'?{Origin:origin,'Content-Type':'application/json'}:{})},...(payload===undefined?{}:{body:JSON.stringify(payload)})});
  const post=async(path,v,c)=>{const r=await req('/api/'+path,'POST',v,c);assert.equal(r.status,200,await r.clone().text());return r;};
  const data=async(path,v,c)=>await (await post(path,v,c)).json();
  const state=async(c)=>{const r=await req('/api/state','GET',undefined,c);assert.equal(r.status,200,await r.clone().text());return r.json();};
  assert.equal((await req('/api/state')).status,401);assert.equal((await req('/desk')).status,302);assert.equal((await req('/api/register','POST',{login:'owner'},'','https://wrong.invalid')).status,403);
- const reg=await post('register',{login:'owner'});cookie=reg.headers.get('set-cookie').split(';')[0];const account=await reg.json();assert.match(account.key,/^nxk_[a-f0-9]{64}$/);assert.equal(account.session,undefined);
- assert.equal((await state()).company,null);assert.equal((await state()).documents.length,0);assert.match(await (await req('/desk')).text(),/المبيعات/);
+ assert.equal((await req('/api/register','POST',{login:'publicuser'},'')).status,404);
+ assert.equal((await req('/api/platform/owner','POST',{login:'publicuser'},'')).status,401);
+ const reg=await seedOwner(mf,'owner');cookie=reg.headers.get('set-cookie').split(';')[0];const account=await reg.json();assert.match(account.key,/^nxk_[a-f0-9]{64}$/);assert.equal(account.session,undefined);
+ assert.equal((await state()).company,null);assert.equal((await state()).documents.length,0);assert.match(await (await req('/desk')).text(),/module-menu/);assert.match(await (await req('/overview.mjs')).text(),/المبيعات/);
  await data('company',{name:'Test company',legalName:'Test Co',vat:'312345678901233',city:'Khobar',openFrom:'2026-01-01',openTo:'2026-12-31',taxRateBps:1500});
  await data('party',{code:'C1',kind:'Customer',name:'Customer',vat:'',city:''});await data('party',{code:'S1',kind:'Supplier',name:'Supplier',vat:'',city:''});
  await data('item',{code:'A',name:'Inventory A',stock:true,wholeUnit:true,warehouse:'MAIN'});await data('item',{code:'B',name:'Service B',stock:false,wholeUnit:false,warehouse:''});
@@ -43,7 +46,7 @@ try{
  assert.equal(st.documents.find(d=>d.id===doc.id).party.name,'Customer');
  assert.equal(st.documents.find(d=>d.id===doc.id).lines[0].name,'Inventory A');
  const exp=await (await req('/api/export')).json();assert.equal(exp.payload.data.p_doc.length,4);assert.match(exp.sha256,/^[a-f0-9]{64}$/);
- const reg2=await post('register',{login:'owner2'},'');const other=reg2.headers.get('set-cookie').split(';')[0];assert.equal((await state(other)).documents.length,0);assert.equal((await req('/api/print/'+doc.id,'GET',undefined,other)).status,404);
+ const reg2=await seedOwner(mf,'owner2');const other=reg2.headers.get('set-cookie').split(';')[0];assert.equal((await state(other)).documents.length,0);assert.equal((await req('/api/print/'+doc.id,'GET',undefined,other)).status,404);
 
  // Exact archive restore into a newly registered empty workspace, never overwrite.
  const tamper=structuredClone(exp);tamper.payload.data.p_gl[0].debit+=1;
@@ -59,7 +62,7 @@ try{
  assert.equal(newDoc.result.id,'SI-2026-000002');
  assert.equal((await state(other)).stocks[0].qty,8);
  const reexport=await (await req('/api/export','GET',undefined,other)).json();
- const reg3=await post('register',{login:'owner3'},'');const third=reg3.headers.get('set-cookie').split(';')[0];
+ const reg3=await seedOwner(mf,'owner3');const third=reg3.headers.get('set-cookie').split(';')[0];
  assert.equal((await data('restore',reexport,third)).result.restored,5);
  assert.deepEqual((await state(third)).ledger,(await state(other)).ledger);
  assert.equal((await state(third)).stocks[0].qty,8);
@@ -75,7 +78,7 @@ try{
  const pv=await req('/api/print/'+paid.result.id,'GET',undefined,third);assert.equal(pv.status,200);assert.match(await pv.text(),/Payment Voucher/);
  assert.equal((await req('/api/print/'+paid.result.id)).status,404);
  const supplierArchive=await (await req('/api/export','GET',undefined,third)).json();
- const reg4=await post('register',{login:'owner4'},'');const fourth=reg4.headers.get('set-cookie').split(';')[0];
+ const reg4=await seedOwner(mf,'owner4');const fourth=reg4.headers.get('set-cookie').split(';')[0];
  assert.equal((await data('restore',supplierArchive,fourth)).result.restored,6);
  assert.deepEqual((await state(fourth)).ledger,paidState.ledger);
  assert.equal((await state(fourth)).documents.find(d=>d.id===paid.result.id).paymentType,'Pay');
@@ -97,10 +100,10 @@ try{
  await data('trade-invoice',{requestId:'po-invoice',order:po.result.id,date},fourth);
  const tradeState=await state(fourth);assert.equal(tradeState.stocks[0].qty,beforePO.stocks[0].qty+1);assert.equal(tradeState.commercial.length,3);assert.equal(tradeState.commercial.find(d=>d.id===o.result.id).linkedInvoice,inv.result.id);
  const tradeArchive=await (await req('/api/export','GET',undefined,fourth)).json();assert.equal(tradeArchive.payload.schemaVersion,32);
- const reg5=await post('register',{login:'owner5'},'');const fifth=reg5.headers.get('set-cookie').split(';')[0];const restoreTrade=await data('restore',tradeArchive,fifth);
+ const reg5=await seedOwner(mf,'owner5');const fifth=reg5.headers.get('set-cookie').split(';')[0];const restoreTrade=await data('restore',tradeArchive,fifth);
  assert.equal(restoreTrade.result.restored,8);const recoveredTrade=await state(fifth);assert.notEqual(recoveredTrade.commercial[0].party.tenant,tradeState.commercial[0].party.tenant);const withoutTenant=x=>x.map(d=>({...d,party:{...d.party,tenant:'mapped'}}));assert.deepEqual(withoutTenant(recoveredTrade.commercial),withoutTenant(tradeState.commercial));assert.deepEqual((await state(fifth)).ledger,tradeState.ledger);
  // Unified general journals and financial source documents in an isolated workspace.
- const reg6=await post('register',{login:'owner6'},'');const sixth=reg6.headers.get('set-cookie').split(';')[0];
+ const reg6=await seedOwner(mf,'owner6');const sixth=reg6.headers.get('set-cookie').split(';')[0];
  await data('company',{name:'Journal workspace',legalName:'Journal workspace',vat:'',city:'',openFrom:'2026-01-01',openTo:'2026-12-31',taxRateBps:1500},sixth);
  assert.equal((await state(sixth)).chart.length,11);
  await data('account',{code:'5200',name:'Rent expense',root:'Expense',control:'ordinary'},sixth);
@@ -125,7 +128,7 @@ try{
  assert.deepEqual(ledgerByAccount.get('1105 - البنك'),{account:'1105 - البنك',debit:20000,credit:0});
  assert.equal(unified.journals.length,4);assert.equal(unified.ledger.reduce((n,r)=>n+r.debit-r.credit,0),0);
  const journalArchive=await (await req('/api/export','GET',undefined,sixth)).json();assert.equal(journalArchive.payload.schemaVersion,32);
- const reg7=await post('register',{login:'owner7'},'');const seventh=reg7.headers.get('set-cookie').split(';')[0];
+ const reg7=await seedOwner(mf,'owner7');const seventh=reg7.headers.get('set-cookie').split(';')[0];
  const corrupt=structuredClone(journalArchive);corrupt.payload.data.g_line[0].debit+=1;corrupt.sha256=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(corrupt.payload)))),x=>x.toString(16).padStart(2,'0')).join('');
  assert.equal((await req('/api/restore','POST',corrupt,seventh)).status,409);assert.equal((await state(seventh)).company,null);
  assert.equal((await data('restore',journalArchive,seventh)).result.restored,2);
@@ -151,7 +154,7 @@ try{
  assert.equal(stockState.ledger.reduce((n,r)=>n+r.debit-r.credit,0),0);assert.equal(stockState.documents.filter(x=>x.kind==='Stock Entry').length,2);
  const stockArchive=await (await req('/api/export','GET',undefined,seventh)).json();
  for(const row of stockArchive.payload.data.p_doc.filter(r=>r.kind==='Stock Entry'))assert.equal(stockArchive.payload.data.p_ple.filter(x=>x.id===row.id).length,0);
- const reg8=await post('register',{login:'owner8'},'');const eighth=reg8.headers.get('set-cookie').split(';')[0];
+ const reg8=await seedOwner(mf,'owner8');const eighth=reg8.headers.get('set-cookie').split(';')[0];
  assert.equal((await data('restore',stockArchive,eighth)).result.restored,5);
  const recoveredStock=await state(eighth);assert.deepEqual(recoveredStock.ledger,stockState.ledger);assert.deepEqual(recoveredStock.stocks,stockState.stocks);
  // Transfer across two authorized warehouses; later commercial invoicing at
@@ -172,7 +175,7 @@ try{
  const transferState=await state(eighth);assert.equal(transferState.stocks.find(x=>x.item==='TT'&&x.warehouse==='BRANCH').qty,7);assert.equal(transferState.stocks.find(x=>x.item==='TT'&&x.warehouse==='BRANCH').value,35875);
  const transferArchive=await (await req('/api/export','GET',undefined,eighth)).json();assert.equal(transferArchive.payload.schemaVersion,32);
  assert.equal(transferArchive.payload.data.p_gl.filter(x=>x.id===tr[0].result.id).length,0);assert.equal(transferArchive.payload.data.p_ple.filter(x=>x.id===tr[0].result.id).length,0);
- const reg9=await post('register',{login:'owner9'},'');const ninth=reg9.headers.get('set-cookie').split(';')[0];
+ const reg9=await seedOwner(mf,'owner9');const ninth=reg9.headers.get('set-cookie').split(';')[0];
  const wrongTransfer=structuredClone(transferArchive);wrongTransfer.payload.data.p_stock.find(x=>x.id===tr[0].result.id&&x.quantity>0).value_diff+=1;
  wrongTransfer.sha256=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(wrongTransfer.payload)))),x=>x.toString(16).padStart(2,'0')).join('');
  assert.equal((await req('/api/restore','POST',wrongTransfer,ninth)).status,409);assert.equal((await state(ninth)).company,null);
@@ -193,7 +196,7 @@ try{
  const zero=(await data('stock-count',countZero,ninth)).result;assert.equal(zero.id,'SC-2026-000002');assert.equal(zero.receiptDoc,null);assert.equal(zero.issueDoc,null);
  const countFinal=await state(ninth);assert.deepEqual(countFinal.ledger,counted.ledger);assert.deepEqual(countFinal.stocks,counted.stocks);assert.equal(countFinal.inventoryCounts.length,2);
  const countArchive=await (await req('/api/export','GET',undefined,ninth)).json();assert.equal(countArchive.payload.schemaVersion,32);
- const reg10=await post('register',{login:'owner10'},'');const tenth=reg10.headers.get('set-cookie').split(';')[0];
+ const reg10=await seedOwner(mf,'owner10');const tenth=reg10.headers.get('set-cookie').split(';')[0];
  const wrongCount=structuredClone(countArchive);const tamperedResult=JSON.parse(wrongCount.payload.data.w_count[0].result);tamperedResult.lines[0].afterValueMinor+=1;wrongCount.payload.data.w_count[0].result=JSON.stringify(tamperedResult);
  wrongCount.sha256=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(wrongCount.payload)))),x=>x.toString(16).padStart(2,'0')).join('');
  assert.equal((await req('/api/restore','POST',wrongCount,tenth)).status,409);assert.equal((await state(tenth)).company,null);
@@ -213,7 +216,7 @@ try{
  const converted=(await data('trade-invoice',{requestId:'reserved-invoice',order:reservedOrder.id,date},tenth)).result;
  const consumed=await state(tenth);assert.equal(consumed.stocks.find(x=>x.item==='TT'&&x.warehouse==='MAIN').reserved,0);assert.equal(consumed.stocks.find(x=>x.item==='TT'&&x.warehouse==='MAIN').qty,2);assert.equal(consumed.reservations.find(x=>x.event==='Consume').invoice,converted.id);
  const reservationArchive=await (await req('/api/export','GET',undefined,tenth)).json();assert.equal(reservationArchive.payload.schemaVersion,32);
- const reg11=await post('register',{login:'owner11'},'');const eleventh=reg11.headers.get('set-cookie').split(';')[0];
+ const reg11=await seedOwner(mf,'owner11');const eleventh=reg11.headers.get('set-cookie').split(';')[0];
  const corruptReserve=structuredClone(reservationArchive);const corrupted=JSON.parse(corruptReserve.payload.data.w_reservation[0].result);corrupted.lines[0].afterReserved=9;corruptReserve.payload.data.w_reservation[0].result=JSON.stringify(corrupted);
  corruptReserve.sha256=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(corruptReserve.payload)))),x=>x.toString(16).padStart(2,'0')).join('');
  assert.equal((await req('/api/restore','POST',corruptReserve,eleventh)).status,409);assert.equal((await state(eleventh)).company,null);
@@ -225,7 +228,7 @@ try{
 
 
  // Physical fulfillment and billing via the real authenticated Worker.
- const reg12=await post('register',{login:'owner12'},'');const twelfth=reg12.headers.get('set-cookie').split(';')[0];
+ const reg12=await seedOwner(mf,'owner12');const twelfth=reg12.headers.get('set-cookie').split(';')[0];
  await data('company',{name:'Fulfillment workspace',legalName:'Fulfillment workspace',vat:'',city:'',openFrom:'2026-01-01',openTo:'2026-12-31',taxRateBps:1500},twelfth);
  await data('party',{code:'C',kind:'Customer',name:'Buyer',vat:'',city:''},twelfth);await data('party',{code:'S',kind:'Supplier',name:'Seller',vat:'',city:''},twelfth);
  await data('item',{code:'A',name:'Goods',stock:true,wholeUnit:true,warehouse:'MAIN'},twelfth);
@@ -621,7 +624,7 @@ try{
  const fa=await (await req('/api/export','GET',undefined,twelfth)).json();assert.equal(fa.payload.schemaVersion,32);
  assert.equal(fa.payload.data.p_stock.filter(x=>x.id===billF.id||x.id===bp[0].result.id).length,0);
  assert.equal(fa.payload.data.p_ple.filter(x=>[rp[0].result.id,r2.id,dp[0].result.id].includes(x.id)).length,0);
- const reg13=await post('register',{login:'owner13'},'');const thirteenth=reg13.headers.get('set-cookie').split(';')[0];
+ const reg13=await seedOwner(mf,'owner13');const thirteenth=reg13.headers.get('set-cookie').split(';')[0];
  const badF=structuredClone(fa),bf=badF.payload.data.w_fulfillment.find(x=>x.doc===billF.id),bfr=JSON.parse(bf.result);bfr.allocations[0].links[0].quantity++;bf.result=JSON.stringify(bfr);
  badF.sha256=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(badF.payload)))),x=>x.toString(16).padStart(2,'0')).join('');
  assert.equal((await req('/api/restore','POST',badF,thirteenth)).status,409);assert.equal((await state(thirteenth)).company,null);
@@ -722,6 +725,6 @@ try{
  assert.equal((await (await req('/api/expenses','GET',undefined,twelfth)).json())[0].reversal.id,exRev.id);
  assert.deepEqual(await (await req('/api/bank-state','GET',undefined,twelfth)).json(),bank);
  assert.deepEqual((await (await req('/api/bank-state','GET',undefined,thirteenth)).json()).legs,bank.legs);
- if(process.env.NEXT_BROWSER_PROOF==='1'){const url=String(await mf.ready).replace('0.0.0.0','127.0.0.1');const r=await promisify(execFile)('python3',[join(here,'workspace-browser.py'),url],{cwd:repo,maxBuffer:1024*1024,timeout:90000});console.log(r.stdout);}
- console.log('PASS: persistent workspace signup, invoice, return, supplier payment, voucher print, commercial order conversion, unified chart/general journal/transfer/reversal, stock receipt/issue/transfer/count/reservation FIFO, separate physical fulfillment, partial billing, financial cancellation, physical source returns, multi-invoice payment and explicit credit settlement, cash credit refund and advance application, direct paid expense and reversal, private employment, compensation, attendance, payroll settlement and employee reimbursements, fixed assets depreciation and disposal, project income/cost attribution, tasks and time overlap protection, rental booking/return and exact once linked billing, atomic BOM manufacturing FIFO conversion, POS mixed tender and supervisor refund/close, persistent table drafts and kitchen delta/atomic checkout, cash drawer transfer/correction, settings concurrency, internal messages/notes scopes, observed stock alerts/resolution/reopening, bank statement reconciliation and release, immutable historical names, encrypted archive restore replay, tamper rejection/empty-only/role/tenant isolation, re-export/recovery, post-recovery sequence, logout and restart');
+ if(process.env.NEXT_BROWSER_PROOF==='1'){const url=String(await mf.ready).replace('0.0.0.0','127.0.0.1');const r=await promisify(execFile)('python3',[join(here,'workspace-browser.py'),url],{env:await browserAccounts(mf,'browserowner','browserrecover'),cwd:repo,maxBuffer:1024*1024,timeout:160000});console.log(r.stdout);}
+ console.log('PASS: private workspace login, invoice, return, supplier payment, voucher print, commercial order conversion, unified chart/general journal/transfer/reversal, stock receipt/issue/transfer/count/reservation FIFO, separate physical fulfillment, partial billing, financial cancellation, physical source returns, multi-invoice payment and explicit credit settlement, cash credit refund and advance application, direct paid expense and reversal, private employment, compensation, attendance, payroll settlement and employee reimbursements, fixed assets depreciation and disposal, project income/cost attribution, tasks and time overlap protection, rental booking/return and exact once linked billing, atomic BOM manufacturing FIFO conversion, POS mixed tender and supervisor refund/close, persistent table drafts and kitchen delta/atomic checkout, cash drawer transfer/correction, settings concurrency, internal messages/notes scopes, observed stock alerts/resolution/reopening, bank statement reconciliation and release, immutable historical names, encrypted archive restore replay, tamper rejection/empty-only/role/tenant isolation, re-export/recovery, post-recovery sequence, logout and restart');
 }finally{await mf?.dispose();rmSync(root,{recursive:true,force:true});}
