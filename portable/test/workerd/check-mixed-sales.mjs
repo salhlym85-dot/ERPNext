@@ -22,5 +22,9 @@ const detail=(await data('sales-trade-detail',{id:order.id,kind:'Sales Order'}))
 const state=await data('state',undefined);assert.equal(state.stocks[0].qty,3);assert.equal(state.stocks[0].value,12000);assert.equal(state.documents.filter(d=>d.kind==='Sales Invoice').reduce((n,d)=>n+d.calculation.totalMinor,0),138000);
 assert.equal(state.ledger.reduce((n,l)=>n+l.debit-l.credit,0),0);
 const archive=await data('export',undefined);assert.equal(archive.payload.schemaVersion,38);await data('restore',archive,foreign);assert.deepEqual((await data('state',undefined,foreign)).ledger,state.ledger);assert.deepEqual((await data('state',undefined,foreign)).stocks,state.stocks);
+if(process.env.NEXT_BROWSER_PROOF==='1'){
+ const browserOrder=(await data('trade',{requestId:'browser-mixed',kind:'Sales Order',date,party:'C',lines:[{item:'G',warehouse:'MAIN',quantity:'1',unitPrice:'100'},{item:'S',quantity:'1',unitPrice:'1000'}],discount:'0',included:false,original:null})).result;
+ const r=await promisify(execFile)('python3',[join(here,'mixed-sales-browser.py'),String(await mf.ready).replace('0.0.0.0','127.0.0.1')],{env:{...process.env,NEXT_MIXED_KEY:key,NEXT_MIXED_ORDER:browserOrder.id},timeout:90000});console.log(r.stdout);
+}
 console.log('PASS: actual Workerd mixed commercial order, concurrent service milestone once, two stock deliveries/bills, exact ledger/stock, completion status and archive recovery');
 }finally{await mf?.dispose();rmSync(root,{recursive:true,force:true});}
