@@ -1,0 +1,25 @@
+✔ 100 deterministic streams / 2000 movements vs pinned valuation class (10.308224ms)
+✔ reconstructed example: 410 SAR issued, 4 units worth 240 (0.302443ms)
+✔ backdated receipt reprices downstream issue and cancellation restores baseline (0.4545ms)
+✔ purchase return matches later layer, including zero price (0.818614ms)
+✔ exhausted source rate falls back to FIFO (0.405018ms)
+✔ linked partial sale returns and reversal of dependencies (2.012795ms)
+✔ over-return, bad source, duplicate and unknown fields rejected (0.29539ms)
+✔ no negative inventory, unsafe arithmetic or uncertain time order (1.006721ms)
+✔ posting tie resolved by creation time, not import order (0.753137ms)
+▶ local D1 integration
+  ✔ 100 concurrent submissions: one stored event and one projection (4258.724286ms)
+  ✔ same key different payload cannot overwrite receipt (13.76784ms)
+  ✔ separate D1 bindings and warehouses can reuse IDs (162.971664ms)
+  ✔ competing withdrawals: only one can sell last stock (63.077902ms)
+  ✔ injected failure in second statement rolls back event, same ID retry succeeds (85.610161ms)
+  ✔ backdate, cancel, restart, replay and check persisted results (674.117255ms)
+✔ local D1 integration (6071.417915ms)
+ℹ tests 16
+ℹ suites 0
+ℹ pass 16
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 6688.557751
