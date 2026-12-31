@@ -17,3 +17,17 @@ test('tax-inclusive preview preserves gross, net and VAT independently',()=>{
  const auth={tenant:'synthetic',capabilities:['print:preview']};
  const html=renderReferencePrintPreview(d,auth);assert.match(html,/Subtotal incl\. VAT/);assert.match(html,/Rate incl\. VAT/);assert.match(html,/SAR 115\.00/);assert.throws(()=>renderReferencePrintPreview({...d,taxInclusive:false},auth),/Print total mismatch/);
 });
+
+import {renderReferenceAllocationVoucher} from '../src/reference-print-preview.mjs';
+const multi={tenant:auth.tenant,id:'RC-1',date:'2026-12-31',company:'Company',party:'<img src=x>',kind:'Allocated Payment',direction:'Receive',currency:'SAR',account:'1105 - Bank',amountMinor:1500,allocations:[{invoice:'SI-1',amountMinor:1000},{invoice:'SI-2',amountMinor:500}]};
+test('multi-allocation voucher preserves every reference and posted amount, rejects tamper and foreign tenant',()=>{
+ const html=renderReferenceAllocationVoucher(multi,auth);assert.match(html,/Receipt Voucher/);assert.match(html,/1105 - Bank/);assert.match(html,/SI-1/);assert.match(html,/SI-2/);assert.match(html,/SAR 15\.00/);assert.match(html,/SAR 10\.00/);assert.match(html,/SAR 5\.00/);assert.doesNotMatch(html,/<img src=x>/);
+ assert.throws(()=>renderReferenceAllocationVoucher({...multi,amountMinor:1501},auth),/total mismatch/);
+ assert.throws(()=>renderReferenceAllocationVoucher({...multi,allocations:[multi.allocations[0],multi.allocations[0]]},auth),/Invalid allocation row/);
+ assert.throws(()=>renderReferenceAllocationVoucher(multi,{...auth,tenant:'foreign'}),/access denied/);
+});
+test('credit settlement clearly non-cash, preserves original credit and never renders a receipt',()=>{
+ const {account,...base}=multi,d={...base,kind:'Credit Allocation',credit:'CN-1'};
+ const html=renderReferenceAllocationVoucher(d,auth);assert.match(html,/CN-1/);assert.match(html,/NON-CASH ALLOCATION/);assert.doesNotMatch(html,/Receipt Voucher|Payment Voucher/);
+ assert.throws(()=>renderReferenceAllocationVoucher({...d,account},auth),/cannot include payment/);
+});

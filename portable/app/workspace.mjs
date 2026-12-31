@@ -8,7 +8,7 @@ import {planReservation,assertReservedWithdrawal,planFullReservationConsumption}
 import {planPhysicalFulfillment,planFulfillmentBilling,planDeliveryReservationConsumption} from './fulfillment-engine.mjs';
 import {planStockCount,finishStockCount} from './stock-count-engine.mjs';
 import {calculateReferenceInvoice} from '../src/exact-invoice-calculation.mjs';
-import {renderReferencePrintPreview,renderReferencePaymentVoucher} from '../src/reference-print-preview.mjs';
+import {renderReferencePrintPreview,renderReferencePaymentVoucher,renderReferenceAllocationVoucher} from '../src/reference-print-preview.mjs';
 const ok=(v,msg)=>{if(!v)throw Error(msg);};
 const code=v=>{ok(typeof v==='string'&&/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,95}$/.test(v),'Invalid code');return v;};
 const text=(v,max=120)=>{ok(typeof v==='string'&&v.trim().length>0&&v.trim().length<=max&&!/[\u0000-\u001f\u007f]/.test(v),'Invalid text');return v.trim();};
@@ -591,8 +591,13 @@ export function workspacePrint(db,a,id){
   return renderReferencePrintPreview({operationalWorkspace:true,tenant:a.tenant,id,date:trade.date,type:trade.kind,currency:'SAR',company:company.legal_name,party:party.name,subtotalMinor:c.subtotalMinor,discountMinor:c.discountMinor,netMinor:c.netMinor,taxMinor:c.taxMinor,totalMinor:c.totalMinor,taxInclusive:cmd.included===true,lines:lines.map((l,i)=>({code:l.item,name:l.name,uom:l.uom,qty:l.quantity,unitMinor:c.lines[i].unitMinor,amountMinor:c.lines[i].amountMinor,netMinor:c.lines[i].netMinor}))},{tenant:a.tenant,capabilities:['print:preview']});
  }
  const d=db.rows('SELECT kind,date,result FROM p_doc WHERE tenant=? AND id=? AND sealed=1',a.tenant,id)[0],m=meta(db,a,id);
- if(!d||!m||!canSee(a,d.kind)||['Stock Entry','Delivery Note','Purchase Receipt','Delivery Return','Purchase Receipt Return','Allocated Payment','Credit Allocation'].includes(d.kind))return null;
+ if(!d||!m||!canSee(a,d.kind)||['Stock Entry','Delivery Note','Purchase Receipt','Delivery Return','Purchase Receipt Return'].includes(d.kind))return null;
  const r=JSON.parse(d.result),c=r.calculation,party=JSON.parse(m.party_json),company=JSON.parse(m.company_json),lines=JSON.parse(m.lines_json);
+ if(['Allocated Payment','Credit Allocation'].includes(d.kind)){
+  const credit=d.kind==='Credit Allocation',allocations=r.pleRows.filter(x=>x.amountMinor<0).map(x=>({invoice:x.invoice,amountMinor:-x.amountMinor}));
+  const payload=JSON.parse(db.rows('SELECT payload FROM p_doc WHERE tenant=? AND id=?',a.tenant,id)[0].payload);
+  return renderReferenceAllocationVoucher({tenant:a.tenant,id,date:d.date,kind:d.kind,company:company.legal_name,party:party.name,direction:r.direction,currency:'SAR',amountMinor:r.amountMinor,allocations,...(credit?{credit:r.credit}:{account:payload.policy.paymentAccount})},{tenant:a.tenant,capabilities:['print:preview']});
+ }
  if(d.kind==='Payment Entry')return renderReferencePaymentVoucher({tenant:a.tenant,id,date:d.date,company:company.legal_name,party:party.name,invoice:r.ple.invoice,amountMinor:Math.abs(r.ple.amountMinor),direction:r.paymentType??'Receive',currency:'SAR'},{tenant:a.tenant,capabilities:['print:preview']});
  const source=db.rows('SELECT payload FROM p_doc WHERE tenant=? AND id=?',a.tenant,r.original??id)[0],p=JSON.parse(source.payload);
  return renderReferencePrintPreview({operationalWorkspace:true,tenant:a.tenant,id,date:d.date,type:d.kind,currency:'SAR',company:company.legal_name,party:party.name,original:r.original,subtotalMinor:c.subtotalMinor,discountMinor:c.discountMinor,netMinor:c.netMinor,taxMinor:c.taxMinor,totalMinor:c.totalMinor,taxInclusive:p.command.included===true,lines:lines.map((l,i)=>({code:l.item,name:l.name,uom:l.uom,qty:l.quantity,unitMinor:c.lines[i].unitMinor,amountMinor:c.lines[i].amountMinor,netMinor:c.lines[i].netMinor}))},{tenant:a.tenant,capabilities:['print:preview']});

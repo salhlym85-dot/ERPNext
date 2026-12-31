@@ -291,6 +291,9 @@ try{
  const preCA=await state(twelfth),caRace=await Promise.all(Array.from({length:12},()=>data('credit-allocation',ca,twelfth)));assert.equal(caRace.filter(x=>!x.result.replayed).length,1);assert.deepEqual(caRace[0].result.gl,[]);
  fs=await state(twelfth);assert.deepEqual(fs.ledger,preCA.ledger);assert.equal(fs.documents.find(x=>x.id===cp[0].result.id).outstanding,0);
  assert.equal((await req('/api/credit-allocation','POST',{...ca,requestId:'over-credit'},twelfth)).status,409);
+ const mpHtml=await req('/api/print/'+payRace[0].result.id,'GET',undefined,twelfth);assert.equal(mpHtml.status,200);const mpText=await mpHtml.text();assert.match(mpText,/Receipt Voucher/);assert.ok(mpText.includes(billF.id)&&mpText.includes(rBill.id)&&mpText.includes('SAR 15.00'));
+ const caHtml=await req('/api/print/'+caRace[0].result.id,'GET',undefined,twelfth);assert.equal(caHtml.status,200);const caText=await caHtml.text();assert.match(caText,/NON-CASH ALLOCATION/);assert.ok(caText.includes(cp[0].result.id)&&caText.includes('SAR 115.00'));
+ assert.equal((await req('/api/print/'+caRace[0].result.id,'GET',undefined,other)).status,404);
  const fa=await (await req('/api/export','GET',undefined,twelfth)).json();assert.equal(fa.payload.schemaVersion,13);
  assert.equal(fa.payload.data.p_stock.filter(x=>x.id===billF.id||x.id===bp[0].result.id).length,0);
  assert.equal(fa.payload.data.p_ple.filter(x=>[rp[0].result.id,r2.id,dp[0].result.id].includes(x.id)).length,0);
