@@ -15,15 +15,15 @@ function balance(b){
  ok(b&&stockQty(b.physical)&&stockQty(b.totalReserved)&&b.totalReserved<=b.physical,'Invalid authoritative reservation balance');
  return b;
 }
-export function planReservation(kind,orderLines,inputs,getBalance,getLineReserved){
+export function planReservation(kind,orderLines,inputs,getBalance,getLineReserved,getLineFulfilled=()=>0){
  ok(['Reserve','Release'].includes(kind)&&Array.isArray(orderLines)&&Array.isArray(inputs)&&inputs.length>0&&inputs.length<=100,'Invalid reservation request');
  const seen=new Set(),requested=new Map();
  const result=inputs.map(x=>{
   ok(x&&typeof x==='object'&&!Array.isArray(x)&&Object.keys(x).length===2&&Object.keys(x).every(k=>['lineIndex','quantity'].includes(k))&&Number.isInteger(x.lineIndex)&&x.lineIndex>=0&&x.lineIndex<orderLines.length&&positive(x.quantity),'Invalid reservation line');
   ok(!seen.has(x.lineIndex),'Duplicate reservation line');seen.add(x.lineIndex);
-  const l=orderLines[x.lineIndex],ordered=lineQty(l),already=getLineReserved(x.lineIndex);ok(qty(already)&&already<=ordered,'Invalid order reservation balance');
+  const l=orderLines[x.lineIndex],ordered=lineQty(l),already=getLineReserved(x.lineIndex),fulfilled=getLineFulfilled(x.lineIndex);ok(qty(already)&&qty(fulfilled)&&fulfilled+already<=ordered,'Invalid order reservation balance');
   if(kind==='Reserve'){
-   ok(x.quantity<=ordered-already,'Reservation exceeds remaining order quantity');
+   ok(x.quantity<=ordered-fulfilled-already,'Reservation exceeds remaining order quantity');
    const k=key(l.item,l.warehouse),prior=requested.get(k)??0,b=balance(getBalance(l.item,l.warehouse));
    ok(x.quantity+prior<=b.physical-b.totalReserved,'Insufficient unreserved stock');
    requested.set(k,prior+x.quantity);

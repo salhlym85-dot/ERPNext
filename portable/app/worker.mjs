@@ -2,7 +2,7 @@ import {verifyArchivePayload} from './web/archive-crypto.mjs';
 import {DurableObject} from 'cloudflare:workers';
 import {durableStore} from '../src/do-store.mjs';
 import {registerWorkspace,signInWorkspace,authenticateWorkspace,signOutWorkspace,createWorkspaceMember,listWorkspaceMembers,deactivateWorkspaceMember} from './directory.mjs';
-import {initializeWorkspace,workspaceState,saveCompany,saveWarehouse,saveParty,saveItem,issueInvoice,issueReceipt,issueSupplierPayment,issueReturn,issueTrade,invoiceTrade,createWorkspaceAccount,postWorkspaceJournal,issueStockEntry,issueStockCount,issueReservation,workspacePrint,workspaceExport,restoreWorkspace} from './workspace.mjs';
+import {initializeWorkspace,workspaceState,saveCompany,saveWarehouse,saveParty,saveItem,issueInvoice,issueReceipt,issueSupplierPayment,issueReturn,issueTrade,invoiceTrade,createWorkspaceAccount,postWorkspaceJournal,issueStockEntry,issueStockCount,issueReservation,issueFulfillment,workspacePrint,workspaceExport,restoreWorkspace} from './workspace.mjs';
 // Preserve already deployed preview classes without using their expiring
 // demo storage for actual workspace documents.
 export {DemoGate,DemoSession} from '../preview/worker.mjs';
@@ -12,7 +12,7 @@ const CSP="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'sel
 const js=(o,status=200,h={})=>Response.json(o,{status,headers:{...HEADERS,...h}});
 const err=(error,status=400)=>js({ok:false,error},status);
 const notFound=()=>err('Not found',404);
-const fail=e=>{const m=String(e?.message??'Operation failed');return err(/^(Invalid|Unsupported|Permission|Unknown|Backdated|Fractional|Zero|Mixed|Missing|Inventory|Insufficient|Return|Repeated|Original|Duplicate|Existing|Document|Payment|Tax|Discount|Complete|Workspace|Account|Member|Registration|Posting period|Stock)/.test(m)?m.slice(0,160):'Operation failed',m==='Permission denied'?403:409);};
+const fail=e=>{const m=String(e?.message??'Operation failed');return err(/^(Invalid|Unsupported|Permission|Unknown|Backdated|Fractional|Zero|Mixed|Missing|Inventory|Insufficient|Return|Repeated|Original|Duplicate|Existing|Document|Payment|Tax|Discount|Complete|Workspace|Account|Member|Registration|Posting period|Stock|Order|Billing|Fulfillment)/.test(m)?m.slice(0,160):'Operation failed',m==='Permission denied'?403:409);};
 function cookie(session){return COOKIE+'='+(session??'')+'; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age='+(session?43200:0);}
 function sid(r){const x=r.headers.get('cookie')?.split(';').map(v=>v.trim()).find(v=>v.startsWith(COOKIE+'='))?.slice(COOKIE.length+1);return /^[a-f0-9]{64}$/.test(x??'')?x:null;}
 function originOK(r){return r.headers.get('origin')===new URL(r.url).origin;}
@@ -66,6 +66,7 @@ export class OperationalWorkspace extends DurableObject{
    if(path==='/stock-entry')return js({ok:true,result:issueStockEntry(db,actor,input)});
    if(path==='/stock-count')return js({ok:true,result:issueStockCount(db,actor,input)});
    if(path==='/reservation')return js({ok:true,result:issueReservation(db,actor,input)});
+   if(path==='/fulfillment')return js({ok:true,result:issueFulfillment(db,actor,input)});
    if(path==='/trade')return js({ok:true,result:issueTrade(db,actor,input)});
    if(path==='/trade-invoice')return js({ok:true,result:invoiceTrade(db,actor,input)});
    if(path==='/print'){
@@ -117,7 +118,7 @@ export default {async fetch(r,env){
   if(path==='/api/restore'&&method==='POST'){if(actor.role!=='owner')return err('Permission denied',403);return internal(workspace,'/restore',{actor,input:await body(r,RESTORE_MAX)});}
   if(path==='/api/export'&&method==='GET')return internal(workspace,'/export',{actor});
   if(path.startsWith('/api/print/')&&method==='GET')return internal(workspace,'/print',{actor,input:{id:decodeURIComponent(path.slice('/api/print/'.length))}});
-  if(method==='POST'&&['/api/company','/api/warehouse','/api/party','/api/item','/api/invoice','/api/receipt','/api/supplier-payment','/api/return','/api/trade','/api/trade-invoice','/api/account','/api/journal','/api/stock-entry','/api/stock-count','/api/reservation'].includes(path))return internal(workspace,path.slice(4),{actor,input:await body(r)});
+  if(method==='POST'&&['/api/company','/api/warehouse','/api/party','/api/item','/api/invoice','/api/receipt','/api/supplier-payment','/api/return','/api/trade','/api/trade-invoice','/api/account','/api/journal','/api/stock-entry','/api/stock-count','/api/reservation','/api/fulfillment'].includes(path))return internal(workspace,path.slice(4),{actor,input:await body(r)});
   return notFound();
  }catch(e){return fail(e);}
 }};

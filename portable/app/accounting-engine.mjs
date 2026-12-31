@@ -34,6 +34,25 @@ export function seedAccountingChart(db,a){
   for(const [code,name,root,control] of CORE_CHART){db.run('INSERT OR IGNORE INTO g_account VALUES(?,?,?,?,?,1)',a.tenant,code,name,root,control);const found=db.rows('SELECT * FROM g_account WHERE tenant=? AND code=?',a.tenant,code)[0];ok(found&&found.name===name&&found.root===root&&found.control===control&&found.active===1,'Invalid existing chart classification');}
  });
 }
+// A lazily created independent liability control account for goods received
+// but not billed. Existing payable control blocks direct manual postings in
+// both the application and g_line trigger, without rewriting old chart rows.
+// Choose an unused reserved-range code, never take over a historical account.
+const CLEARING_NAME='بضائع مستلمة غير مفوترة';
+export function ensureReceiptClearingAccount(db,a){
+ authorize(a,'chart:admin');
+ return db.transaction(()=>{
+  const prior=db.rows('SELECT * FROM g_account WHERE tenant=? AND name=? AND root=? AND control=?',a.tenant,CLEARING_NAME,'Liability','payable');
+  ok(prior.length<=1,'Invalid receipt clearing chart');
+  if(prior.length){ok(prior[0].active===1&&/^219999999[0-9]{3}$/.test(prior[0].code),'Invalid receipt clearing account');return {code:prior[0].code,label:prior[0].code+' - '+CLEARING_NAME,created:false};}
+  ok(db.rows('SELECT COUNT(*) n FROM g_account WHERE tenant=?',a.tenant)[0].n<1000,'Workspace account limit reached');
+  const used=new Set(db.rows('SELECT code FROM g_account WHERE tenant=?',a.tenant).map(r=>r.code));
+  let chosen;for(let n=999;n>=0;n--){const k='219999999'+String(n).padStart(3,'0');if(!used.has(k)){chosen=k;break;}}
+  ok(chosen,'Stock receipt clearing account range exhausted');
+  db.run('INSERT INTO g_account VALUES(?,?,?,?,?,1)',a.tenant,chosen,CLEARING_NAME,'Liability','payable');
+  return {code:chosen,label:chosen+' - '+CLEARING_NAME,created:true};
+ });
+}
 export function addAccountingAccount(db,a,v){
  authorize(a,'chart:admin');ok(strict(v,['code','name','root','control'])&&/^\d{4,12}$/.test(v.code)&&typeof v.name==='string'&&v.name.trim()===v.name&&v.name.length>0&&v.name.length<=120&&!/[\u0000-\u001f\u007f]/.test(v.name)&&ROOTS.includes(v.root)&&['ordinary','cash','bank'].includes(v.control)&&(!(v.control==='cash'||v.control==='bank')||v.root==='Asset'),'Invalid account');
  return db.transaction(()=>{ok(db.rows('SELECT COUNT(*) n FROM g_account WHERE tenant=?',a.tenant)[0].n<1000,'Workspace account limit reached');ok(!db.rows('SELECT 1 FROM g_account WHERE tenant=? AND code=?',a.tenant,v.code).length,'Duplicate account code');db.run('INSERT INTO g_account VALUES(?,?,?,?,?,1)',a.tenant,v.code,v.name,v.root,v.control);return v.code;});

@@ -30,7 +30,7 @@ const schemas=[
 // The early pilot used CREATE TRIGGER IF NOT EXISTS, which cannot upgrade an
 // already installed seal. Version this additive migration and replace the old
 // trigger transactionally. No existing financial row is rewritten or invented.
-const postingVersion=5;
+const postingVersion=6;
 const sealV1=schemas.find(s=>s.startsWith('CREATE TRIGGER IF NOT EXISTS p_doc_seal '));
 function validateLegacyPosting(db){
  const bad=db.rows(`SELECT d.tenant,d.id FROM p_doc d WHERE d.sealed<>1 OR json_valid(d.result)=0
@@ -136,6 +136,53 @@ const transferSeal=` OR (${transferCondition} AND (
  ))))`;
 const sealV5=sealV4.replace("COALESCE(json_array_length(OLD.result,'$.gl'),0)<2",`COALESCE(json_array_length(OLD.result,'$.gl'),0)<CASE WHEN ${transferCondition} THEN 0 ELSE 2 END`).replace("OR (OLD.kind='Stock Entry' AND (json_type", "OR (OLD.kind='Stock Entry' AND json_extract(OLD.result,'$.purpose') IS NOT 'Material Transfer' AND (json_type").replace(" BEGIN SELECT RAISE(ABORT,'Invalid journal seal'); END",transferSeal+" BEGIN SELECT RAISE(ABORT,'Invalid journal seal'); END");
 OK(sealV5!==sealV4,'Transfer seal construction mismatch');
+// Delivery and receipt post only the physical inventory obligation. PLE is
+// exclusively financial. Keep the v5 seal byte-exact for historical migration.
+const physicalKind="OLD.kind IN ('Delivery Note','Purchase Receipt')";
+const physicalSeal=` OR (${physicalKind} AND (
+ json_extract(OLD.result,'$.kind') IS NOT OLD.kind
+ OR json_extract(OLD.payload,'$.command.kind') IS NOT OLD.kind
+ OR json_extract(OLD.payload,'$.command.order') IS NOT json_extract(OLD.result,'$.order')
+ OR json_type(OLD.result,'$.ple') IS NOT NULL
+ OR json_array_length(OLD.result,'$.gl') IS NOT 2
+ OR COALESCE(json_array_length(OLD.payload,'$.command.lines'),0) NOT BETWEEN 1 AND 100
+ OR json_array_length(OLD.result,'$.stocks') IS NOT json_array_length(OLD.payload,'$.command.lines')
+ OR (SELECT COUNT(*) FROM p_fifo WHERE tenant=OLD.tenant AND id=OLD.id) IS NOT json_array_length(OLD.result,'$.stocks')
+ OR json_extract(OLD.payload,'$.policy.inventory') IS json_extract(OLD.payload,'$.policy.counterAccount')
+ OR COALESCE(json_extract(OLD.result,'$.valueMinor'),0)<=0
+ OR (SELECT COALESCE(SUM(ABS(value_diff)),0) FROM p_stock WHERE tenant=OLD.tenant AND id=OLD.id) IS NOT json_extract(OLD.result,'$.valueMinor')
+ OR EXISTS(SELECT 1 FROM p_stock s WHERE s.tenant=OLD.tenant AND s.id=OLD.id AND (
+  s.item IS NOT json_extract(OLD.payload,'$.command.lines['||s.line_idx||'].item')
+  OR s.warehouse IS NOT json_extract(OLD.payload,'$.command.lines['||s.line_idx||'].warehouse')
+  OR ABS(s.quantity) IS NOT CAST(json_extract(OLD.payload,'$.command.lines['||s.line_idx||'].quantity') AS INTEGER)
+  OR (OLD.kind='Delivery Note' AND (s.quantity>=0 OR s.value_diff>=0))
+  OR (OLD.kind='Purchase Receipt' AND (s.quantity<=0 OR s.value_diff IS NOT s.quantity*json_extract(OLD.payload,'$.command.lines['||s.line_idx||'].rateMinor')))))
+ OR NOT EXISTS(SELECT 1 FROM p_gl g WHERE g.tenant=OLD.tenant AND g.id=OLD.id AND g.account=json_extract(OLD.payload,'$.policy.inventory') AND (CASE WHEN OLD.kind='Purchase Receipt' THEN g.debit-g.credit ELSE g.credit-g.debit END)=json_extract(OLD.result,'$.valueMinor'))
+ OR NOT EXISTS(SELECT 1 FROM p_gl g WHERE g.tenant=OLD.tenant AND g.id=OLD.id AND g.account=json_extract(OLD.payload,'$.policy.counterAccount') AND (CASE WHEN OLD.kind='Purchase Receipt' THEN g.credit-g.debit ELSE g.debit-g.credit END)=json_extract(OLD.result,'$.valueMinor'))
+ ))`;
+const billedSeal=` OR (json_type(OLD.payload,'$.command.billingOrder') IS NOT NULL AND (
+ OLD.kind NOT IN ('Sales Invoice','Purchase Invoice')
+ OR json_extract(OLD.result,'$.billingOrder') IS NOT json_extract(OLD.payload,'$.command.billingOrder')
+ OR json_array_length(${stocksSQL})<>0
+ OR json_array_length(OLD.payload,'$.command.lines') IS NOT json_array_length(OLD.payload,'$.command.allocations')
+ OR json_extract(OLD.payload,'$.command.included') IS NOT 0
+ OR json_extract(OLD.payload,'$.command.discount') IS NOT '0'
+ OR json_extract(OLD.result,'$.ple.invoice') IS NOT OLD.id
+ OR json_extract(OLD.result,'$.ple.amountMinor') IS NOT json_extract(OLD.result,'$.calculation.totalMinor')
+ OR json_array_length(OLD.result,'$.gl') IS NOT CASE WHEN json_extract(OLD.result,'$.calculation.taxMinor')>0 THEN 3 ELSE 2 END
+ OR NOT EXISTS(SELECT 1 FROM p_gl g WHERE g.tenant=OLD.tenant AND g.id=OLD.id AND g.account=json_extract(OLD.payload,'$.policy.counterAccount') AND (CASE WHEN OLD.kind='Purchase Invoice' THEN g.debit-g.credit ELSE g.credit-g.debit END)=json_extract(OLD.result,'$.calculation.netMinor'))
+ OR NOT EXISTS(SELECT 1 FROM p_gl g WHERE g.tenant=OLD.tenant AND g.id=OLD.id AND g.account=json_extract(OLD.result,'$.ple.account') AND (CASE WHEN OLD.kind='Purchase Invoice' THEN g.credit-g.debit ELSE g.debit-g.credit END)=json_extract(OLD.result,'$.calculation.totalMinor'))
+ OR (json_extract(OLD.result,'$.calculation.taxMinor')>0 AND NOT EXISTS(SELECT 1 FROM p_gl g WHERE g.tenant=OLD.tenant AND g.id=OLD.id AND g.account=json_extract(OLD.payload,CASE WHEN OLD.kind='Purchase Invoice' THEN '$.policy.accounts.inputTax' ELSE '$.policy.accounts.outputTax' END) AND (CASE WHEN OLD.kind='Purchase Invoice' THEN g.debit-g.credit ELSE g.credit-g.debit END)=json_extract(OLD.result,'$.calculation.taxMinor')))
+ ))`;
+const sealV6=sealV5.replace("WHEN OLD.kind='Stock Entry' THEN 0 ELSE 1 END","WHEN OLD.kind IN ('Stock Entry','Delivery Note','Purchase Receipt') THEN 0 ELSE 1 END").replace("OR (OLD.kind<>'Stock Entry' AND NOT EXISTS","OR (OLD.kind NOT IN ('Stock Entry','Delivery Note','Purchase Receipt') AND NOT EXISTS").replace(" BEGIN SELECT RAISE(ABORT,'Invalid journal seal'); END",physicalSeal+billedSeal+" BEGIN SELECT RAISE(ABORT,'Invalid journal seal'); END");
+OK(sealV6!==sealV5,'Physical fulfillment seal construction mismatch');
+function migratePhysicalSchema(db){
+ const predicate=sealV5.slice(sealV5.indexOf(' OR json_valid(OLD.result)'),sealV5.indexOf(' BEGIN SELECT RAISE')).replaceAll('OLD.','d.');
+ OK(db.rows(`SELECT d.id FROM p_doc d WHERE d.sealed<>1${predicate} LIMIT 1`).length===0,'Existing v5 posting snapshot failed migration integrity check');
+ for(const [table,parent,refs] of [['p_gl','p_doc','d.id=c.id'],['p_stock','p_doc','d.id=c.id'],['p_ple','p_doc','d.id=c.id'],['p_ple','p_doc','d.id=c.invoice'],['p_fifo','p_stock','d.id=c.id AND d.line_idx=c.line_idx'],['p_return','p_doc','d.id=c.id'],['p_return','p_doc','d.id=c.original'],['p_return_line','p_return','d.id=c.id']])
+  OK(db.rows(`SELECT 1 FROM ${table} c LEFT JOIN ${parent} d ON d.tenant=c.tenant AND ${refs} WHERE d.id IS NULL LIMIT 1`).length===0,'Orphan posting row');
+ db.run('DROP TRIGGER p_doc_seal');db.run(sealV6);
+}
 function migrateTransferSchema(db){
  const predicate=sealV4.slice(sealV4.indexOf(' OR json_valid(OLD.result)'),sealV4.indexOf(' BEGIN SELECT RAISE')).replaceAll('OLD.','d.');
  OK(db.rows(`SELECT d.id FROM p_doc d WHERE d.sealed<>1${predicate} LIMIT 1`).length===0,'Existing v4 posting snapshot failed migration integrity check');
@@ -192,15 +239,16 @@ export function initializePosting(db){
  return db.transaction(()=>{
   db.run('CREATE TABLE IF NOT EXISTS p_schema_version(slot INTEGER PRIMARY KEY CHECK(slot=1),version INTEGER NOT NULL CHECK(version>0)) STRICT');
   const version=db.rows('SELECT version FROM p_schema_version WHERE slot=1')[0]?.version;
-  OK(version===undefined||version===1||version===2||version===3||version===4||version===postingVersion,'Unsupported posting schema version');
+  OK(version===undefined||version===1||version===2||version===3||version===4||version===5||version===postingVersion,'Unsupported posting schema version');
   const actual=()=>db.rows("SELECT sql FROM sqlite_master WHERE type='trigger' AND name='p_doc_seal'")[0]?.sql;
   if(version===postingVersion){
-   OK(actual()===sealV5,'Posting seal definition mismatch');
+   OK(actual()===sealV6,'Posting seal definition mismatch');
    return version;
   }
-  if(version===4){OK(actual()===sealV4,'Posting seal definition mismatch');migrateTransferSchema(db);db.run('UPDATE p_schema_version SET version=? WHERE slot=1',postingVersion);return postingVersion;}
+  if(version===5){OK(actual()===sealV5,'Posting seal definition mismatch');migratePhysicalSchema(db);db.run('UPDATE p_schema_version SET version=? WHERE slot=1',postingVersion);return postingVersion;}
+  if(version===4){OK(actual()===sealV4,'Posting seal definition mismatch');migrateTransferSchema(db);migratePhysicalSchema(db);db.run('UPDATE p_schema_version SET version=? WHERE slot=1',postingVersion);return postingVersion;}
   if(version===3){
-   OK(actual()===sealV3,'Posting seal definition mismatch');migrateStockEntrySchema(db);migrateTransferSchema(db);db.run('UPDATE p_schema_version SET version=? WHERE slot=1',postingVersion);return postingVersion;
+   OK(actual()===sealV3,'Posting seal definition mismatch');migrateStockEntrySchema(db);migrateTransferSchema(db);migratePhysicalSchema(db);db.run('UPDATE p_schema_version SET version=? WHERE slot=1',postingVersion);return postingVersion;
   }
   if(version===2)OK(actual()===sealV2,'Posting seal definition mismatch');
   else{
@@ -209,7 +257,7 @@ export function initializePosting(db){
    validateLegacyPosting(db);
    migrateStockRows(db);
   }
-  migrateReturnRows(db);migrateStockEntrySchema(db);migrateTransferSchema(db);
+  migrateReturnRows(db);migrateStockEntrySchema(db);migrateTransferSchema(db);migratePhysicalSchema(db);
   if(version!==undefined)db.run('UPDATE p_schema_version SET version=? WHERE slot=1',postingVersion);
   else db.run('INSERT INTO p_schema_version(slot,version) VALUES(1,?)',postingVersion);
   return postingVersion;
@@ -375,6 +423,78 @@ export function postReferenceStockEntry(db,a,command){
   return persist(db,a,doc,'Stock Entry',date,payload,{id:doc,kind:'Stock Entry',date,purpose,gl,stocks,stock:null,valueMinor:amount});
  });
 }
+// Called only inside the trusted order fulfillment transaction. Order prices
+// and authorization come from the server, not the client. Billing is separate.
+export function postReferencePhysicalFulfillment(db,a,command){
+ OK(command&&typeof command==='object'&&!Array.isArray(command),'Invalid physical document');
+ const {id:doc,kind,date,order,lines}=command;id(doc);id(order);authority(a,'fulfillment:post',date);currency(a);
+ OK(Object.keys(command).every(k=>['id','kind','date','order','lines'].includes(k))&&['Delivery Note','Purchase Receipt'].includes(kind)&&Array.isArray(lines)&&lines.length>0&&lines.length<=100,'Invalid physical document input');
+ const receipt=kind==='Purchase Receipt',inventory=account(a,'inventory'),counterAccount=account(a,receipt?'stockReceivedNotBilled':'expense');
+ OK(inventory!==counterAccount,'Invalid physical counter account');
+ const seen=new Set();
+ for(const l of lines){
+  OK(l&&typeof l==='object'&&!Array.isArray(l)&&Object.keys(l).every(k=>['lineIndex','item','warehouse','quantity','rateMinor'].includes(k))&&Number.isInteger(l.lineIndex)&&l.lineIndex>=0&&l.lineIndex<100&&!seen.has(l.lineIndex),'Invalid physical order line');
+  seen.add(l.lineIndex);
+  const item=id(l.item),warehouse=id(l.warehouse),policy=a.items[item];
+  OK(policy?.stock&&policy.wholeUnit&&policy.valuationMethod==='FIFO'&&warehouseAllowed(a,policy,warehouse),'Unauthorized physical item or warehouse');
+  OK(typeof l.quantity==='string'&&/^\d+$/.test(l.quantity)&&Number.isSafeInteger(Number(l.quantity))&&Number(l.quantity)>0,'Invalid physical quantity');
+  if(receipt){OK(cents(l.rateMinor)>0,'Invalid receipt valuation');cents(Number(l.quantity)*l.rateMinor);}
+  else OK(l.rateMinor===undefined,'Delivery cost must come from FIFO');
+ }
+ const payload=JSON.stringify({command:{doc,kind,date,order,lines:lines.map(l=>receipt?{lineIndex:l.lineIndex,item:l.item,warehouse:l.warehouse,quantity:l.quantity,rateMinor:l.rateMinor}:{lineIndex:l.lineIndex,item:l.item,warehouse:l.warehouse,quantity:l.quantity})},policy:{currency:a.currency,inventory,counterAccount,items:lines.map(l=>a.items[l.item])}});
+ return db.transaction(()=>{
+  const prior=existing(db,a,doc,payload);if(prior)return prior;
+  const stream=new Map(),stocks=[];let amount=0;
+  for(const [idx,l] of lines.entries()){
+   const stock=computeStock(db,a,{item:l.item,warehouse:l.warehouse,itemPolicy:a.items[l.item],quantity:l.quantity,netMinor:receipt?Number(l.quantity)*l.rateMinor:0,date,sales:!receipt},stream);
+   stocks.push({...stock,lineIndex:idx});amount=add(amount,Math.abs(stock.valueDiffMinor));
+  }
+  OK(amount>0,'Zero physical valuation not supported');
+  const gl=receipt?[line(inventory,amount,0),line(counterAccount,0,amount)]:[line(counterAccount,amount,0),line(inventory,0,amount)];
+  return persist(db,a,doc,kind,date,payload,{id:doc,kind,date,order,gl,stocks,stock:null,valueMinor:amount});
+ });
+}
+// Invoice already delivered/received goods: bill only the proven linked
+// quantities, without any second inventory movement or COGS posting. Current
+// bounded contract is whole-unit stock, tax exclusive, no document discount,
+// exact original receipt unit price. Independent invoice tax is calculated
+// with the established native rounding kernel, not prorated from the order.
+export function postReferenceFulfillmentBilling(db,a,command){
+ OK(command&&typeof command==='object'&&!Array.isArray(command),'Invalid fulfillment invoice');
+ const {id:doc,kind,date,order,lines,allocations}=command;id(doc);id(order);authority(a,'fulfillment:bill',date);currency(a);
+ OK(Object.keys(command).every(k=>['id','kind','date','order','lines','allocations'].includes(k))&&['Sales Invoice','Purchase Invoice'].includes(kind)&&Array.isArray(lines)&&lines.length>0&&lines.length<=100&&Array.isArray(allocations)&&allocations.length===lines.length,'Invalid fulfillment invoice input');
+ const sales=kind==='Sales Invoice',sourceKind=sales?'Delivery Note':'Purchase Receipt',taxRate=a.taxRateBps,party=account(a,sales?'receivable':'payable'),vat=account(a,sales?'outputTax':'inputTax'),counterAccount=account(a,sales?'revenue':'stockReceivedNotBilled');
+ OK(new Set([party,vat,counterAccount]).size===3&&counterAccount!==account(a,'inventory'),'Invalid fulfillment accounts');
+ const seen=new Set();
+ for(const [idx,l] of lines.entries()){
+  OK(l&&Object.keys(l).every(k=>['item','warehouse','quantity','unitPrice'].includes(k))&&Object.keys(l).length===4&&typeof l.quantity==='string'&&/^\d+$/.test(l.quantity)&&Number.isSafeInteger(Number(l.quantity))&&Number(l.quantity)>0,'Invalid billing line');
+  const item=id(l.item),warehouse=id(l.warehouse),policy=a.items[item],alloc=allocations[idx];
+  OK(policy?.stock&&policy.wholeUnit&&policy.valuationMethod==='FIFO'&&warehouseAllowed(a,policy,warehouse),'Unauthorized billing item');
+  OK(alloc&&Object.keys(alloc).length===2&&Number.isInteger(alloc.lineIndex)&&alloc.lineIndex>=0&&alloc.lineIndex<100&&!seen.has(alloc.lineIndex)&&Array.isArray(alloc.links)&&alloc.links.length>0&&alloc.links.length<=1000,'Invalid billing allocation');seen.add(alloc.lineIndex);
+  OK(alloc.links.every(x=>x&&Object.keys(x).length===2&&typeof x.doc==='string'&&Number.isSafeInteger(x.quantity)&&x.quantity>0)&&new Set(alloc.links.map(x=>x.doc)).size===alloc.links.length&&alloc.links.reduce((n,x)=>n+x.quantity,0)===Number(l.quantity),'Invalid billing source quantity');
+ }
+ OK(allocations.reduce((n,x)=>n+x.links.length,0)<=1000,'Unsupported billing source link count');
+ const calc=calculateReferenceInvoice({lines,wholeUnit:true,taxRateBps:taxRate,discount:'0',included:false});
+ OK(calc.netMinor>0&&calc.totalMinor>0,'Zero invoice not supported');
+ const payload=JSON.stringify({command:{doc,kind,date,lines,discount:'0',included:false,billingOrder:order,allocations},policy:{taxRate,accounts:a.accounts,items:lines.map(l=>a.items[l.item]),currency:a.currency,counterAccount}});
+ return db.transaction(()=>{
+  const prior=existing(db,a,doc,payload);if(prior)return prior;
+  for(const [idx,alloc] of allocations.entries()){
+   const l=lines[idx],unit=calc.lines[idx].unitMinor;
+   for(const link of alloc.links){
+    const sr=db.rows('SELECT kind,date,payload FROM p_doc WHERE tenant=? AND id=? AND sealed=1',a.tenant,id(link.doc))[0];
+    OK(sr?.kind===sourceKind&&date>=sr.date,'Invalid or future fulfillment reference');
+    const src=JSON.parse(sr.payload),row=src.command.lines.find(x=>x.lineIndex===alloc.lineIndex);
+    OK(src.command.order===order&&row&&row.item===l.item&&row.warehouse===l.warehouse&&(!sales&&row.rateMinor===unit&&src.policy.counterAccount===counterAccount||sales),'Original fulfillment values differ');
+    const used=db.rows(`SELECT COALESCE(SUM(CAST(json_extract(k.value,'$.quantity') AS INTEGER)),0) qty FROM p_doc d,json_each(d.payload,'$.command.allocations') a,json_each(a.value,'$.links') k WHERE d.tenant=? AND d.kind=? AND d.sealed=1 AND json_extract(d.payload,'$.command.billingOrder')=? AND json_extract(a.value,'$.lineIndex')=? AND json_extract(k.value,'$.doc')=?`,a.tenant,kind,order,alloc.lineIndex,link.doc)[0].qty;
+    OK(used>=0&&used+link.quantity<=Number(row.quantity),'Billing exceeds source fulfillment quantity');
+   }
+  }
+  const gl=sales?[line(party,calc.totalMinor,0),line(counterAccount,0,calc.netMinor)]:[line(counterAccount,calc.netMinor,0),line(party,0,calc.totalMinor)];
+  if(calc.taxMinor)gl.push(sales?line(vat,0,calc.taxMinor):line(vat,calc.taxMinor,0));
+  return persist(db,a,doc,kind,date,payload,{id:doc,kind,date,billingOrder:order,calculation:calc,gl,ple:{invoice:doc,account:party,amountMinor:calc.totalMinor},stock:null});
+ });
+}
 export function postReferenceInvoice(db,a,command){
  OK(command&&typeof command==="object"&&!Array.isArray(command),"Invalid invoice");
  if(Object.hasOwn(command,"lines"))return postInvoiceLines(db,a,command);
@@ -493,6 +613,8 @@ export function postReferenceSupplierPayment(db,a,command){
 // do not silently allocate it against the original invoice or receipt.
 export function postReferenceReturn(db,a,command){
  OK(command&&typeof command==="object"&&!Array.isArray(command),"Invalid return");
+ const invoice=db.rows("SELECT payload FROM p_doc WHERE tenant=? AND id=? AND sealed=1",a?.tenant??'',id(command.original))[0];
+ OK(!invoice||!JSON.parse(invoice.payload)?.command?.billingOrder,"Unsupported return of fulfillment-linked invoice");
  if(Object.hasOwn(command,"lines"))return postReferenceReturnLines(db,a,command);
  const {id:doc,date,original,quantity}=command;id(doc);id(original);authority(a,"return:post",date);currency(a);
  OK(Object.keys(command).every(k=>["id","date","original","quantity"].includes(k))&&typeof quantity==="string"&&/^\d+$/.test(quantity)&&Number.isSafeInteger(Number(quantity))&&Number(quantity)>0,"Unsupported return quantity");

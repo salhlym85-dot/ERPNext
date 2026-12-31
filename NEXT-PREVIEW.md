@@ -196,3 +196,36 @@ audit event, including protected withdrawals and exact linked consumption;
 older v3-v8 archives remain supported. Partial delivery/consumption,
 serial/batch reservations, production and reorder planning are not yet
 implemented. No incomplete UI has been activated.
+
+### Separate physical fulfillment and billing engine
+A stock-only, whole-unit, zero-discount and tax-exclusive Sales/Purchase
+Order may now be fulfilled in multiple immutable deliveries or receipts,
+then billed partially or fully against the actual unbilled source rows.
+Once this path begins the old direct order-to-stock-invoice conversion is
+blocked. A delivery debits FIFO COGS and credits inventory; a purchase
+receipt debits inventory and credits a protected received-not-billed
+liability. Billing posts AR/revenue/output VAT or debit received-not-billed
+liability/input VAT and credit AP, never another stock movement or COGS.
+The clearing account is created atomically on first receipt at an unused
+reserved-range code and classified as a protected liability (existing
+payable control). Existing chart classifications and account labels are
+not modified. The same inventory layers, payment ledger, and invoice
+rounding engine are used; VAT is calculated independently on each invoice,
+not forced to equal the tax estimate on a commercial order. A physical
+delivery consumes only the reservations belonging to the actual delivered
+order lines. Billing links each quantity to the oldest remaining physical
+row, including repeated SKUs on distinct order lines. The v6 posting seal
+and migration preserve prior v5 rows and evidence exactly; v10 recovery
+replays physical and billing documents with exact historical snapshots,
+source links, reservations, and chart creation chronology. The new
+authenticated engine API is `POST /api/fulfillment`; no standalone screen
+is activated yet. Existing invoice display hides the ineligible ordinary
+return action for invoices linked to physical documents. Physical-document
+printing, linked returns/corrections, over-delivery tolerances, mixed stock/
+service orders, zero-cost stock, fractional quantities, discounts, tax-
+inclusive pricing and variable received/billed prices are outstanding:
+unsupported paths fail closed instead of fabricating financial movements.
+Native ERPNext source contracts were reviewed (Delivery Note stock posting,
+Purchase Receipt GL, Sales/Purchase Invoice without update_stock); this
+release does not claim a submitted native ERPNext fixture for the new
+workflow. Tests use the isolated actual SQLite/Workerd posting engine.
