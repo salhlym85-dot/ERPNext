@@ -8,7 +8,7 @@ const row=(db,a,t,k,v)=>{const index=db.branchScopeCache?.tables.get(t+':'+k);re
 const uniq=xs=>[...new Set(xs)].sort();
 const combine=sets=>sets.some(x=>!Array.isArray(x)||!x.length)?null:uniq(sets.flat());
 const warehouse=(db,a,w)=>key(w)?db.branchScopeCache?db.branchScopeCache.warehouses.get(w)??null:branchOfWarehouse(db,a,w):null;
-function lineBranches(db,a,lines){
+function lineBranches(db,a,lines,service='MAIN'){
  if(!Array.isArray(lines)||!lines.length||lines.length>100)return null;
  const result=[];
  for(const l of lines){
@@ -17,14 +17,17 @@ function lineBranches(db,a,lines){
    const item=key(l.item)&&row(db,a,'w_item','code',l.item);
    if(!item)return null;
    if(item.stock){if(!key(item.warehouse))return null;fields=[item.warehouse];}
-   else{result.push('MAIN');continue;}
+   else{result.push(service);continue;}
   }
   for(const w of fields){const b=warehouse(db,a,w);if(!b)return null;result.push(b);}
  }
  return uniq(result);
 }
+function serviceAttribution(db,a,type,id){
+ const cache=db.branchScopeCache?.service;return cache?cache.get(type+':'+id)??null:db.rows('SELECT * FROM w_service_branch WHERE tenant=? AND source_type=? AND source_id=?',a.tenant,type,id)[0]??null;
+}
 export function tradeBranches(db,a,id){
- const t=key(id)&&row(db,a,'w_trade','id',id);return t?lineBranches(db,a,JSON.parse(t.request_json).lines):null;
+ const t=key(id)&&row(db,a,'w_trade','id',id);return t?lineBranches(db,a,JSON.parse(t.request_json).lines,serviceAttribution(db,a,'Trade',id)?.branch??'MAIN'):null;
 }
 export function terminalBranches(db,a,id){
  const t=key(id)&&row(db,a,'ps_terminal','id',id);if(!t)return null;const b=warehouse(db,a,JSON.parse(t.input).warehouse);return b?[b]:null;
@@ -67,10 +70,10 @@ export function businessDocumentBranches(db,a,id,seen=new Set()){
   if(r.billingOrder)fields.push(tradeBranches(db,a,r.billingOrder));
   if(r.order)fields.push(tradeBranches(db,a,r.order));
   if(physical.length)fields.push(uniq(physical));
-  if(m){const lines=JSON.parse(m.lines_json);if(lines.length)fields.push(lineBranches(db,a,lines));}
+  if(m){const lines=JSON.parse(m.lines_json),mapped=serviceAttribution(db,a,'Document',id)??(r.original?serviceAttribution(db,a,'Document',r.original):null)??(r.billingOrder?serviceAttribution(db,a,'Trade',r.billingOrder):null);if(lines.length)fields.push(lineBranches(db,a,lines,mapped?.branch??'MAIN'));}
   return fields.length?combine(fields):['MAIN'];
  }
- if(['Customer Advance','Supplier Advance'].includes(d.kind))return ['MAIN'];
+ if(['Customer Advance','Supplier Advance'].includes(d.kind))return [serviceAttribution(db,a,'Document',id)?.branch??'MAIN'];
  if(['Payment Entry','Allocated Payment','Credit Allocation','Credit Refund'].includes(d.kind)){
   const pos=row(db,a,'ps_payment','id',id);if(pos)return shiftBranches(db,a,pos.shift);
   const refs=uniq([...(r.ple?[r.ple.invoice]:[]),...(r.pleRows??[]).map(x=>x.invoice)].filter(x=>x!==id));
@@ -81,7 +84,7 @@ export function businessDocumentBranches(db,a,id,seen=new Set()){
 export function branchScopeAllows(a,branches){const grant=a?.roleProfile?.branchCodes;return grant===undefined||grant===null||Array.isArray(branches)&&branches.length>0&&branches.every(b=>grant.includes(b));}
 export function branchesForWarehouseInput(db,a,v){
  if(!v||!Array.isArray(v.lines)||!v.lines.length)return null;
- return lineBranches(db,a,v.lines);
+ const mapped=v?.original?serviceAttribution(db,a,'Trade',v.original):null;const branch=v.branch??mapped?.branch??'MAIN';if(!validBranchCodes(db,a,[branch]))return null;return lineBranches(db,a,v.lines,branch);
 }
 
 export function validBranchCodes(db,a,codes){
@@ -124,7 +127,7 @@ export function enforceBranchScope(db,a,path,v){
   const refs=v.allocations.map(l=>path==='credit-refund'?l.credit:l.invoice);
   if(path==='credit-allocation')refs.push(v.credit);
   branches=combine(refs.map(id=>businessDocumentBranches(db,a,id)));
- }else if(path==='advance')branches=['MAIN'];
+ }else if(path==='advance')branches=validBranchCodes(db,a,[v?.branch??'MAIN'])?[v?.branch??'MAIN']:null;
  else if(path==='print')branches=businessDocumentBranches(db,a,v?.id);
  else if(['pos-price','pos-open','pos-table'].includes(path))branches=terminalBranches(db,a,v?.terminal);
  else if(['pos-sale','pos-drawer','pos-close','pos-cart','pos-refund'].includes(path)){
@@ -152,7 +155,8 @@ export function branchScopedReadStore(db,a){
  load('w_count','id,input',['id']);
  for(const r of db.rows('SELECT DISTINCT id,warehouse FROM p_stock WHERE tenant=?',a.tenant)){if(!stock.has(r.id))stock.set(r.id,[]);stock.get(r.id).push(r);}
  const warehouses=new Map(db.rows("SELECT w.code,COALESCE(b.branch,'MAIN') branch FROM w_warehouse w LEFT JOIN w_branch_warehouse b ON b.tenant=w.tenant AND b.warehouse=w.code WHERE w.tenant=?",a.tenant).map(r=>[r.code,r.branch]));
- return {...db,branchScopeCache:{tables,stock,warehouses,memo:new Map()}};
+ const service=new Map(db.rows('SELECT * FROM w_service_branch WHERE tenant=?',a.tenant).map(r=>[r.source_type+':'+r.source_id,r]));
+ return {...db,branchScopeCache:{tables,stock,warehouses,service,memo:new Map()}};
 }
 export function projectBranchState(db,a,state){
  if(!scopedBranch(a))return state;

@@ -32,7 +32,7 @@ test('paid expense and explicit reversal use sealed journal and restore without 
  const rev={requestId:'reverse',original:exp.id,date:v.date,reason:'Receipt cancellation'},reversal=reverseWorkspaceExpense(db,owner,rev);assert.equal(reverseWorkspaceExpense(db,owner,rev).replayed,true);
  assert.throws(()=>reverseWorkspaceExpense(db,owner,{...rev,requestId:'again'}),/already reversed/);
  const ledger=workspaceState(db,owner).ledger;assert.ok(ledger.every(l=>l.debit===l.credit));assert.equal(readWorkspaceExpenses(db,owner)[0].reversal.id,reversal.id);assert.match(workspacePrint(db,owner,reversal.id),/Expense Reversal/);
- const archive=workspaceExport(db,owner);assert.equal(archive.schemaVersion,31);
+ const archive=workspaceExport(db,owner);assert.equal(archive.schemaVersion,32);
  const bad=structuredClone(archive);bad.data.e_expense[0].receipt_key+='x';assert.throws(()=>restoreWorkspace(db,target,bad),/Invalid expense parity/);assert.equal(workspaceState(db,target).company,null);
  assert.equal(restoreWorkspace(db,target,archive).restored,0);assert.deepEqual(workspaceState(db,target).ledger,ledger);assert.equal(readWorkspaceExpenses(db,target)[0].reversal.id,reversal.id);assert.equal(workspacePrint(db,target,exp.id),html);
  }finally{db.close();}

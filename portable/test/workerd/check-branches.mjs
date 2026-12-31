@@ -46,7 +46,7 @@ try{
  const role={requestId:'qty-only',code:'QTY',expectedRevision:0,nameAr:'الكمية',nameEn:'Quantities',baseRole:'accountant',viewModules:['inventory'],operations:['state','branches','branch-stock'],discounts:false,costs:false,profits:false,enabled:true};
  await data('roles/profile',role,a.cookie);await data('roles/assign',{requestId:'qty-assign',login:mk.login,expectedRevision:0,profile:'QTY',profileRevision:1},a.cookie);
  assert.equal((await data('branch-stock',{},m)).rows[0].valueMinor,null);
- const archive=await data('export',undefined,a.cookie,'GET');assert.equal(archive.payload.schemaVersion,31);
+ const archive=await data('export',undefined,a.cookie,'GET');assert.equal(archive.payload.schemaVersion,32);
  await data('platform/plan',{...p,requestId:'plan-lower',expectedRevision:1,maxBranches:1},admin.cookie);
  await data('platform/subscription',{...sub,requestId:'downgrade',expectedRevision:1,planRevision:2},admin.cookie);
  assert.equal((await data('branches',{},a.cookie)).activeCount,2);

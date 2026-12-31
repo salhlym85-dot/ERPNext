@@ -438,12 +438,11 @@ integration follow separately; no incomplete screen is activated.
   item names, internal messages and unlinked team notes remain shared when
   the base role and operation grants permit them; these are not claims of
   separately private branch master data.
-- Historically branchless ordinary service invoices and advances are MAIN.
+- Historically branchless ordinary service invoices and advances are MAIN. Explicit service branch selection is described below.
   Service-only POS receipts use their actual terminal branch. A stock/service
   document spanning branch evidence requires all associated branches;
   mixed-branch transfers are not exposed as complete documents to a
-  single-branch user. Its own stock balance is still updated. Explicit branch
-  selection for non-POS services and other modules, and apportioned
+  single-branch user. Its own stock balance is still updated. Other multi-branch modules and apportioned
   branch-specific GL/P&L, are separate work; branch-limited roles deliberately
   deny un-attributed accounting, HR, project and related operations.
 - Scoped state lookup batches tenant-local document/warehouse/terminal source
@@ -451,3 +450,25 @@ integration follow separately; no incomplete screen is activated.
   Tested 200 real posted invoices with 100 in the allowed branch and bounded
   projection queries; this is an isolated proof, not a live CPU or latency
   claim. Other time/space limits of the preview remain.
+
+### Explicit branch attribution for service documents (archive v32)
+- The standard invoice, quotation/order and advance APIs accept an optional
+  explicit `branch` for service lines or advances. The actual branch must be
+  active and authorized. For mixed documents the physical warehouse evidence
+  remains authoritative; selected branch applies to service lines only, and
+  authority must cover the entire document. Pure stock documents cannot be
+  relabeled by an explicit service branch.
+- The service branch witness is inserted atomically with the original sealed
+  source document. Retrying the same request cannot change the branch or
+  retrofit a previously implicit MAIN document. Quotation→order→invoice
+  inherits the immutable service attribution; returns, receipt and allocation
+  scope follow their linked source. No existing financial posting algorithm,
+  invoice numbering, inventory value or previous source record changes.
+- v32 archive includes protected branch/source witnesses with audit chronology,
+  actual service line validation and explicit/derived origin, rejecting
+  inconsistent branch evidence during recovery. v31 and earlier remain
+  readable and existing branchless ordinary service records remain MAIN.
+- This is an operational branch attribution, not a new branch-specific
+  accounting dimension or profit allocation. General branch journals, payroll,
+  project accounting, manufacturing/rental/expense attribution and full
+  directory recovery remain separate work.

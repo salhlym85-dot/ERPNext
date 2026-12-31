@@ -25,7 +25,7 @@ test('branch registration, explicit warehouse ownership and true FIFO transfer t
  assert.equal(r.rows.find(r=>r.branch==='EAST').quantity,4);assert.deepEqual(workspaceState(db,a).ledger,ledger);
  const limited={...a,role:'accountant',roleProfile:{costs:false,viewModules:['inventory']}};assert.equal(reportWorkspaceBranchStock(db,limited,{}).rows[0].valueMinor,null);
  assert.throws(()=>reportWorkspaceBranchStock(db,{...a,role:'sales'},{}),/Permission/);
- const archive=workspaceExport(db,a),target={...a,tenant:'WS-00000003-0000-4000-8000-000000000000',entitlement:{managed:true,maxBranches:1,modules:['inventory']}};assert.equal(archive.schemaVersion,31);
+ const archive=workspaceExport(db,a),target={...a,tenant:'WS-00000003-0000-4000-8000-000000000000',entitlement:{managed:true,maxBranches:1,modules:['inventory']}};assert.equal(archive.schemaVersion,32);
  const bad=structuredClone(archive);bad.data.w_branch_warehouse[0].branch='OTHER';assert.throws(()=>restoreWorkspace(db,target,bad),/branch archive parity/);assert.equal(workspaceState(db,target).company,null);
  restoreWorkspace(db,target,archive);assert.deepEqual(reportWorkspaceBranchStock(db,target,{}),r);assert.equal(readWorkspaceBranches(db,target,{}).activeCount,2);
  assert.throws(()=>createWorkspaceBranch(db,target,{...b,requestId:'downgraded',code:'WEST'}),/Branch limit/);

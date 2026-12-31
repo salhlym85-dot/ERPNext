@@ -32,7 +32,7 @@ test('first item persists a table draft, optimistic revisions and atomic checkou
  const c2=createWorkspacePOSCart(db,cashier,{...draft,requestId:'new'});dispatchWorkspacePOSKitchen(db,cashier,{requestId:'kitchen3',cart:c2.id,expectedRevision:1});const beforeCancel=workspaceState(db,owner),cancel={requestId:'cancel',cart:c2.id,expectedRevision:1,reason:'Customer left'};
  assert.throws(()=>cancelWorkspacePOSCart(db,cashier,cancel),/Permission/);const canceled=cancelWorkspacePOSCart(db,owner,cancel);assert.ok(JSON.parse(canceled.result).kitchen);assert.equal(readWorkspacePOSCarts(db,cashier).kitchens.at(-1).kind,'Cancel');assert.deepEqual(workspaceState(db,owner),beforeCancel);assert.equal(readWorkspacePOSCarts(db,cashier).tables[0].occupied,false);
  closeWorkspacePOSShift(db,cashier,{requestId:'close',shift:shift.id,countedCashMinor:4600,reason:''});
- const b={...owner,tenant:'WS-00000002-0000-4000-8000-000000000000'},archive=workspaceExport(db,owner);assert.equal(archive.schemaVersion,31);
+ const b={...owner,tenant:'WS-00000002-0000-4000-8000-000000000000'},archive=workspaceExport(db,owner);assert.equal(archive.schemaVersion,32);
  const tamper=structuredClone(archive);tamper.data.ps_kitchen[0].result='{}';assert.throws(()=>restoreWorkspace(db,b,tamper),/POS archive event parity/);assert.equal(workspaceState(db,b).company,null);
  assert.equal(restoreWorkspace(db,b,archive).restored,3);assert.deepEqual(workspaceState(db,b).ledger,workspaceState(db,owner).ledger);assert.equal(readWorkspacePOSCarts(db,b).tables[0].occupied,false);assert.equal(readWorkspacePOSCarts(db,b).kitchens.length,4);
  }finally{db.close();}
