@@ -464,7 +464,7 @@ export function issueServiceProgress(db,a,v){
  });
 }
 function orderBillingComplete(r,fulfillment,progress){
- if(r.kind!=='Sales Order')return false;if(r.invoice_id)return true;
+ if(!['Sales Order','Purchase Order'].includes(r.kind))return false;if(r.invoice_id)return true;
  const original=JSON.parse(r.request_json).lines,calc=JSON.parse(r.calculation_json);
  return original.every((line,i)=>{
   if(line.warehouse){
@@ -1005,23 +1005,23 @@ export function workspaceState(db,a){
  return {ok:true,user:{login:a.login,role:a.role,tenant:a.tenant},capabilities:CAP[a.role],company:c,items,parties,warehouses:db.rows('SELECT code,name FROM w_warehouse WHERE tenant=? ORDER BY code',a.tenant),documents:c?docs(db,a,c):[],commercial:c?tradeState(db,a):[],ledger,stocks,chart,journals,reservations:financial(a)||a.role==='sales'?db.rows('SELECT id,order_id,date,event,result,invoice_doc FROM w_reservation WHERE tenant=? ORDER BY rowid DESC',a.tenant).map(r=>({id:r.id,order:r.order_id,date:r.date,event:r.event,invoice:r.invoice_doc,...JSON.parse(r.result)})):[],inventoryCounts:financial(a)?db.rows('SELECT id,date,input,result FROM w_count WHERE tenant=? ORDER BY rowid DESC',a.tenant).map(r=>({id:r.id,date:r.date,memo:JSON.parse(r.input).memo,...JSON.parse(r.result)})):[],accounts:financial(a)?(chart.length?chart.map(x=>x.code+' - '+x.name):Object.values(ACCOUNTS)):[]};
 }
 const commercialSalesKinds=['Sales Invoice','Sales Return','Sales Credit Note','Sales Debit Note','Delivery Note','Delivery Return'];
-function salesActor(a){actor(a);ok((financial(a)||a.role==='sales')&&hasModule(a,'sales'),'Permission denied');}
+const commercialPurchaseKinds=['Purchase Invoice','Purchase Return','Purchase Credit Note','Purchase Debit Note','Purchase Receipt','Purchase Receipt Return'];
+function salesActor(a,purchase=false){actor(a);const module=purchase?'purchasing':'sales';ok((financial(a)||a.role===module)&&hasModule(a,module),'Permission denied');}
 function salesBase(db,a){
  const c=company(db,a,false);
  return {ok:true,user:{login:a.login,role:a.role,tenant:a.tenant},company:c,capabilities:CAP[a.role],items:[],parties:[],warehouses:[],documents:[],commercial:[],ledger:[],stocks:[],chart:[],journals:[],reservations:[],inventoryCounts:[],accounts:[],entitlement:a.entitlement,roleProfile:a.roleProfile??null};
 }
-const salesKindSql="'Sales Invoice','Sales Return','Sales Credit Note','Sales Debit Note','Delivery Note','Delivery Return'";
 const nonPOS="NOT EXISTS(SELECT 1 FROM ps_sale x WHERE x.tenant=d.tenant AND x.invoice=d.id) AND NOT EXISTS(SELECT 1 FROM ps_refund x WHERE x.tenant=d.tenant AND x.credit=d.id)";
-export function workspaceSalesSource(db,a){
- salesActor(a);const base=salesBase(db,a);
+export function workspaceSalesSource(db,a,purchase=false){
+ salesActor(a,purchase);const kinds=purchase?commercialPurchaseKinds:commercialSalesKinds,docKinds=kinds.map(k=>"'"+k+"'").join(','),moneyKinds=kinds.slice(0,4).map(k=>"'"+k+"'").join(',');const base=salesBase(db,a);
  if(!base.company)return base;
- base.documents=db.rows(`SELECT d.id,d.kind,d.date,m.created,m.party_code,m.party_kind,json_extract(m.party_json,'$.name') name,json_extract(d.result,'$.calculation.totalMinor') total,CASE WHEN d.kind IN('Sales Invoice','Sales Return','Sales Credit Note','Sales Debit Note') THEN COALESCE((SELECT SUM(p.amount) FROM p_ple p WHERE p.tenant=d.tenant AND p.invoice=d.id),0) ELSE NULL END outstanding,json_extract(d.result,'$.original') original FROM p_doc d JOIN w_meta m ON m.tenant=d.tenant AND m.id=d.id WHERE d.tenant=? AND d.sealed=1 AND d.kind IN(${salesKindSql}) AND ${nonPOS} ORDER BY d.date DESC,d.id DESC`,a.tenant).map(x=>({id:x.id,kind:x.kind,date:x.date,created:x.created,channel:'Commercial',party:{code:x.party_code,kind:x.party_kind,name:x.name},totalMinor:x.total,outstanding:x.outstanding,original:x.original}));
+ base.documents=db.rows(`SELECT d.id,d.kind,d.date,m.created,m.party_code,m.party_kind,json_extract(m.party_json,'$.name') name,json_extract(d.result,'$.calculation.totalMinor') total,CASE WHEN d.kind IN(${moneyKinds}) THEN COALESCE((SELECT SUM(p.amount) FROM p_ple p WHERE p.tenant=d.tenant AND p.invoice=d.id),0) ELSE NULL END outstanding,json_extract(d.result,'$.original') original FROM p_doc d JOIN w_meta m ON m.tenant=d.tenant AND m.id=d.id WHERE d.tenant=? AND d.sealed=1 AND d.kind IN(${docKinds}) AND ${nonPOS} ORDER BY d.date DESC,d.id DESC`,a.tenant).map(x=>({id:x.id,kind:x.kind,date:x.date,created:x.created,channel:'Commercial',party:{code:x.party_code,kind:x.party_kind,name:x.name},totalMinor:x.total,outstanding:x.outstanding,original:x.original}));
  return base;
 }
-export function workspaceSalesDetailSource(db,a,v){
- salesActor(a);ok(allKeys(v,['id']),'Invalid sales detail');code(v.id);
+export function workspaceSalesDetailSource(db,a,v,purchase=false){
+ salesActor(a,purchase);const kinds=purchase?commercialPurchaseKinds:commercialSalesKinds,partyKind=purchase?'Supplier':'Customer',settleKinds=[...kinds.slice(0,4),partyKind+' Advance'].map(k=>"'"+k+"'").join(',');ok(allKeys(v,['id']),'Invalid sales detail');code(v.id);
  const base=salesBase(db,a);if(!base.company)return base;
- base.documents=docs(db,a,base.company,v.id).filter(d=>d.channel==='Commercial'&&commercialSalesKinds.includes(d.kind));
+ base.documents=docs(db,a,base.company,v.id).filter(d=>d.channel==='Commercial'&&kinds.includes(d.kind));
  ok(base.documents.length===1,'Unknown commercial sales document');
  const doc=base.documents[0];
  const links=db.rows(`SELECT DISTINCT d.id,d.kind,d.date,json_extract(m.party_json,'$.name') name,COALESCE(json_extract(d.result,'$.calculation.totalMinor'),json_extract(d.result,'$.amountMinor'),ABS(json_extract(d.result,'$.ple.amountMinor'))) total FROM p_doc d JOIN w_meta m ON m.tenant=d.tenant AND m.id=d.id WHERE d.tenant=? AND d.sealed=1 AND d.id<>? AND (d.id=? OR json_extract(d.result,'$.original')=? OR EXISTS(SELECT 1 FROM p_ple p WHERE p.tenant=d.tenant AND p.id=d.id AND p.invoice=?)) AND ${nonPOS} ORDER BY d.date DESC,d.id DESC`,a.tenant,doc.id,doc.original??'',doc.id,doc.id);
@@ -1031,21 +1031,21 @@ export function workspaceSalesDetailSource(db,a,v){
  // customer. POS documents never become commercial-screen candidates.
  const permitted=id=>permittedDocument(db,a,id)&&branchScopeAllows(a,businessDocumentBranches(scoped,a,id));
  if(Number.isSafeInteger(doc.outstanding)&&can(a,'return')&&(!a.roleProfile||a.roleProfile.operations.includes('credit-allocation'))){
-  const candidates=db.rows(`SELECT d.id,d.kind,d.date,COALESCE((SELECT SUM(p.amount) FROM p_ple p WHERE p.tenant=d.tenant AND p.invoice=d.id),0) outstanding FROM p_doc d JOIN w_meta m ON m.tenant=d.tenant AND m.id=d.id WHERE d.tenant=? AND d.id<>? AND d.sealed=1 AND m.party_code=? AND m.party_kind='Customer' AND d.kind IN('Sales Invoice','Sales Debit Note','Sales Return','Sales Credit Note','Customer Advance') AND ${nonPOS} ORDER BY d.date,d.id`,a.tenant,doc.id,doc.party.code);
+  const candidates=db.rows(`SELECT d.id,d.kind,d.date,COALESCE((SELECT SUM(p.amount) FROM p_ple p WHERE p.tenant=d.tenant AND p.invoice=d.id),0) outstanding FROM p_doc d JOIN w_meta m ON m.tenant=d.tenant AND m.id=d.id WHERE d.tenant=? AND d.id<>? AND d.sealed=1 AND m.party_code=? AND m.party_kind=? AND d.kind IN(${settleKinds}) AND ${nonPOS} ORDER BY d.date,d.id`,a.tenant,doc.id,doc.party.code,partyKind);
   doc.settlementCandidates=candidates.filter(r=>permitted(r.id)&&(doc.outstanding>0?r.outstanding<0:doc.outstanding<0&&r.outstanding>0));
  }
- if((can(a,'receipt')||can(a,'return'))&&(!a.roleProfile||a.roleProfile.operations.some(x=>['allocated-payment','credit-refund'].includes(x))))doc.paymentAccounts=db.rows("SELECT code,name,control FROM g_account WHERE tenant=? AND active=1 AND root='Asset' AND control IN('cash','bank') ORDER BY code",a.tenant);
+ if((can(a,purchase?'supplierPayment':'receipt')||can(a,'return'))&&(!a.roleProfile||a.roleProfile.operations.some(x=>['allocated-payment','credit-refund'].includes(x))))doc.paymentAccounts=db.rows("SELECT code,name,control FROM g_account WHERE tenant=? AND active=1 AND root='Asset' AND control IN('cash','bank') ORDER BY code",a.tenant);
 
  return base;
 }
-export function workspaceSalesTradeSource(db,a,kind){
- salesActor(a);ok(['Quotation','Sales Order'].includes(kind),'Invalid commercial sales type');
+export function workspaceSalesTradeSource(db,a,kind,purchase=false){
+ salesActor(a,purchase);ok((purchase?['Purchase Order']:['Quotation','Sales Order']).includes(kind),'Invalid commercial sales type');
  const base=salesBase(db,a);if(!base.company)return base;
- base.commercial=db.rows("SELECT t.id,t.kind,t.date,t.created,t.original,json_extract(t.party_json,'$.name') party_name,json_extract(t.party_json,'$.code') party_code,json_extract(t.calculation_json,'$.totalMinor') total,(SELECT q.id FROM w_trade q WHERE q.tenant=t.tenant AND q.original=t.id) linked_order,l.invoice_id,(SELECT COUNT(*) FROM w_fulfillment f WHERE f.tenant=t.tenant AND f.order_id=t.id) fulfillment_count,(SELECT result FROM w_service_progress g WHERE g.tenant=t.tenant AND g.order_id=t.id ORDER BY rowid DESC LIMIT 1) progress_result,EXISTS(SELECT 1 FROM json_each(t.request_json,'$.lines') li WHERE json_type(li.value,'$.warehouse')='text') has_stock,CASE WHEN t.kind='Sales Order' AND NOT EXISTS(SELECT 1 FROM json_each(t.request_json,'$.lines') li WHERE (json_type(li.value,'$.warehouse')='text' AND (COALESCE((SELECT SUM(json_extract(l.value,'$.quantity')) FROM w_fulfillment f,json_each(f.result,'$.lines') l WHERE f.tenant=t.tenant AND f.order_id=t.id AND f.event='Bill' AND json_extract(l.value,'$.lineIndex')=CAST(li.key AS INTEGER)),0)-COALESCE((SELECT SUM(json_extract(l.value,'$.quantity')) FROM w_fulfillment_credit f,json_each(f.result,'$.allocations') l WHERE f.tenant=t.tenant AND f.order_id=t.id AND json_extract(l.value,'$.orderLineIndex')=CAST(li.key AS INTEGER)),0))<>CAST(json_extract(li.value,'$.quantity') AS INTEGER)) OR (json_type(li.value,'$.warehouse') IS NULL AND COALESCE((SELECT SUM(json_extract(l.value,'$.netMinor')) FROM w_service_progress p,json_each(p.result,'$.lines') l WHERE p.tenant=t.tenant AND p.order_id=t.id AND json_extract(l.value,'$.lineIndex')=CAST(li.key AS INTEGER)),0)<>json_extract(t.calculation_json,'$.lines['||li.key||'].netMinor'))) THEN 1 ELSE 0 END billing_complete FROM w_trade t LEFT JOIN w_trade_link l ON l.tenant=t.tenant AND l.order_id=t.id WHERE t.tenant=? AND t.kind=? ORDER BY t.date DESC,t.id DESC",a.tenant,kind).map(r=>({id:r.id,kind:r.kind,date:r.date,created:r.created,original:r.original,linkedOrder:r.linked_order,linkedInvoice:r.invoice_id,party:{kind:'Customer',code:r.party_code,name:r.party_name},calculation:{totalMinor:r.total},fulfillment:[],fulfillmentCount:r.fulfillment_count,billingComplete:!!r.billing_complete||!!r.invoice_id,progressStatus:r.progress_result?(JSON.parse(r.progress_result).remaining.every(n=>n===0)?(r.has_stock?'ServiceComplete':'Complete'):'Partial'):null}));
+ base.commercial=db.rows("SELECT t.id,t.kind,t.date,t.created,t.original,json_extract(t.party_json,'$.name') party_name,json_extract(t.party_json,'$.code') party_code,json_extract(t.calculation_json,'$.totalMinor') total,(SELECT q.id FROM w_trade q WHERE q.tenant=t.tenant AND q.original=t.id) linked_order,l.invoice_id,(SELECT COUNT(*) FROM w_fulfillment f WHERE f.tenant=t.tenant AND f.order_id=t.id) fulfillment_count,(SELECT result FROM w_service_progress g WHERE g.tenant=t.tenant AND g.order_id=t.id ORDER BY rowid DESC LIMIT 1) progress_result,EXISTS(SELECT 1 FROM json_each(t.request_json,'$.lines') li WHERE json_type(li.value,'$.warehouse')='text') has_stock,CASE WHEN t.kind IN('Sales Order','Purchase Order') AND NOT EXISTS(SELECT 1 FROM json_each(t.request_json,'$.lines') li WHERE (json_type(li.value,'$.warehouse')='text' AND (COALESCE((SELECT SUM(json_extract(l.value,'$.quantity')) FROM w_fulfillment f,json_each(f.result,'$.lines') l WHERE f.tenant=t.tenant AND f.order_id=t.id AND f.event='Bill' AND json_extract(l.value,'$.lineIndex')=CAST(li.key AS INTEGER)),0)-COALESCE((SELECT SUM(json_extract(l.value,'$.quantity')) FROM w_fulfillment_credit f,json_each(f.result,'$.allocations') l WHERE f.tenant=t.tenant AND f.order_id=t.id AND json_extract(l.value,'$.orderLineIndex')=CAST(li.key AS INTEGER)),0))<>CAST(json_extract(li.value,'$.quantity') AS INTEGER)) OR (json_type(li.value,'$.warehouse') IS NULL AND COALESCE((SELECT SUM(json_extract(l.value,'$.netMinor')) FROM w_service_progress p,json_each(p.result,'$.lines') l WHERE p.tenant=t.tenant AND p.order_id=t.id AND json_extract(l.value,'$.lineIndex')=CAST(li.key AS INTEGER)),0)<>json_extract(t.calculation_json,'$.lines['||li.key||'].netMinor'))) THEN 1 ELSE 0 END billing_complete FROM w_trade t LEFT JOIN w_trade_link l ON l.tenant=t.tenant AND l.order_id=t.id WHERE t.tenant=? AND t.kind=? ORDER BY t.date DESC,t.id DESC",a.tenant,kind).map(r=>({id:r.id,kind:r.kind,date:r.date,created:r.created,original:r.original,linkedOrder:r.linked_order,linkedInvoice:r.invoice_id,party:{kind:purchase?'Supplier':'Customer',code:r.party_code,name:r.party_name},calculation:{totalMinor:r.total},fulfillment:[],fulfillmentCount:r.fulfillment_count,billingComplete:!!r.billing_complete||!!r.invoice_id,progressStatus:r.progress_result?(JSON.parse(r.progress_result).remaining.every(n=>n===0)?(r.has_stock?'ServiceComplete':'Complete'):'Partial'):null}));
  return base;
 }
-export function workspaceSalesTradeDetailSource(db,a,v){
- salesActor(a);ok(allKeys(v,['id','kind'])&&['Quotation','Sales Order'].includes(v.kind),'Invalid trade detail');code(v.id);
+export function workspaceSalesTradeDetailSource(db,a,v,purchase=false){
+ salesActor(a,purchase);ok(allKeys(v,['id','kind'])&&(purchase?['Purchase Order']:['Quotation','Sales Order']).includes(v.kind),'Invalid trade detail');code(v.id);
  const base=salesBase(db,a);if(!base.company)return base;
  const d=tradeState(db,a,v.id).find(x=>x.kind===v.kind);ok(d,'Unknown commercial sales document');
  base.commercial=[d,...[d.original,d.linkedOrder].filter(Boolean).map(id=>tradeRow(db,a,id)).filter(Boolean).map(r=>({id:r.id,kind:r.kind,date:r.date,party:JSON.parse(r.party_json),fulfillment:[]}))];
@@ -1055,10 +1055,10 @@ export function workspaceSalesTradeDetailSource(db,a,v){
  base.reservations=db.rows('SELECT id,order_id,date,event,result,invoice_doc FROM w_reservation WHERE tenant=? AND order_id=? ORDER BY rowid DESC',a.tenant,d.id).map(r=>({id:r.id,order:r.order_id,date:r.date,event:r.event,invoice:r.invoice_doc,...JSON.parse(r.result)}));
  return base;
 }
-export function workspaceSalesFormSource(db,a){
- salesActor(a);const base=salesBase(db,a);if(!base.company)return base;
+export function workspaceSalesFormSource(db,a,purchase=false){
+ salesActor(a,purchase);const base=salesBase(db,a);if(!base.company)return base;
  base.items=itemRows(db,a).map(r=>({code:r.code,name:r.name,stock:!!r.stock,wholeUnit:!!r.whole,warehouse:r.warehouse}));
- base.parties=db.rows("SELECT code,kind,name,vat,city FROM w_party WHERE tenant=? AND kind='Customer' ORDER BY code",a.tenant);
+ base.parties=db.rows("SELECT code,kind,name,vat,city FROM w_party WHERE tenant=? AND kind=? ORDER BY code",a.tenant,purchase?'Supplier':'Customer');
  base.warehouses=db.rows('SELECT code,name FROM w_warehouse WHERE tenant=? ORDER BY code',a.tenant);
  base.salesBranches=branchDirectory(db,{...a,capabilities:['branch:read']}).branches.filter(b=>b.active&&branchScopeAllows(a,[b.code])).map(b=>({code:b.code,name:b.nameAr||b.nameEn}));
  return base;

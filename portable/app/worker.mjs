@@ -89,7 +89,7 @@ export class OperationalWorkspace extends DurableObject{
    if(!actor||typeof actor.tenant!=='string')return err('Permission denied',403);
    initializeWorkspace(db);
    if(path==='/verify-branch-grant')return js(grantProof(db,actor,input?.branchCodes));
-   const policyPath=path.startsWith('/restore-stage-')?'restore':path==='/capacity'||path==='/contact-export'?'export':path==='/confirmation-print'?'confirmation-list':['/home','/contacts','/contact-detail','/contact-statement','/contact-statement-print','/sales-list','/sales-detail','/sales-form','/sales-trade-list','/sales-trade-detail','/inventory','/inventory-form','/inventory-detail','/stock-ledger','/inventory-print','/inventory-export','/stock-ledger-export'].includes(path)?'state':['/fiscal-periods','/fiscal-close-preview','/fiscal-balance'].includes(path)?'settings-read':['/fiscal-activate','/fiscal-close'].includes(path)?'company':path.slice(1);
+   const policyPath=path.startsWith('/restore-stage-')?'restore':path==='/capacity'||path==='/contact-export'?'export':path==='/confirmation-print'?'confirmation-list':['/home','/contacts','/contact-detail','/contact-statement','/contact-statement-print','/sales-list','/sales-detail','/sales-form','/sales-trade-list','/sales-trade-detail','/purchase-list','/purchase-detail','/purchase-form','/purchase-trade-list','/purchase-trade-detail','/inventory','/inventory-form','/inventory-detail','/stock-ledger','/inventory-print','/inventory-export','/stock-ledger-export'].includes(path)?'state':['/fiscal-periods','/fiscal-close-preview','/fiscal-balance'].includes(path)?'settings-read':['/fiscal-activate','/fiscal-close'].includes(path)?'company':path.slice(1);
    enforceBranchScope(db,actor,policyPath,input);
    enforceWorkspaceEntitlement(db,actor,policyPath,input);
    const result=r=>js({ok:true,result:projectDocumentMutation(actor,path.slice(1),r,hasModule)});
@@ -139,18 +139,18 @@ export class OperationalWorkspace extends DurableObject{
     if(path==='/contact-statement-print'){if(actor.roleProfile&&!actor.roleProfile.operations.includes('print'))return err('Permission denied',403);return new Response(statementHTML(party,state.company,result),{headers:{...HEADERS,'Content-Type':'text/html; charset=utf-8','Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; font-src 'self'; frame-ancestors 'none'; base-uri 'none'"}});}
     return js(result);
    }
-   if(['/sales-trade-list','/sales-trade-detail'].includes(path)){
-    const source=path==='/sales-trade-list'?workspaceSalesTradeSource(db,actor,input?.kind):workspaceSalesTradeDetailSource(db,actor,input);
+   if(['/sales-trade-list','/sales-trade-detail','/purchase-trade-list','/purchase-trade-detail'].includes(path)){
+    const purchase=path.startsWith('/purchase'),list=path.endsWith('-list');const source=list?workspaceSalesTradeSource(db,actor,input?.kind,purchase):workspaceSalesTradeDetailSource(db,actor,input,purchase);
     const scoped=projectEntitledState(db,actor,projectBranchState(db,actor,source));
-    if(path==='/sales-trade-list')return js(commercialTradePage(scoped,input));
+    if(list)return js(commercialTradePage(scoped,input,purchase));
     if(!scoped.commercial.some(d=>d.id===input.id&&d.kind===input.kind))return err('Permission denied',403);
     return js(scoped);
    }
-   if(['/sales-list','/sales-detail','/sales-form'].includes(path)){
-    const source=path==='/sales-list'?workspaceSalesSource(db,actor):path==='/sales-detail'?workspaceSalesDetailSource(db,actor,input):workspaceSalesFormSource(db,actor);
+   if(['/sales-list','/sales-detail','/sales-form','/purchase-list','/purchase-detail','/purchase-form'].includes(path)){
+    const purchase=path.startsWith('/purchase'),list=path.endsWith('-list'),detail=path.endsWith('-detail');const source=list?workspaceSalesSource(db,actor,purchase):detail?workspaceSalesDetailSource(db,actor,input,purchase):workspaceSalesFormSource(db,actor,purchase);
     const scoped=projectEntitledState(db,actor,projectBranchState(db,actor,source));
-    if(path==='/sales-list')return js(commercialSalesPage(scoped,salesListInput(input)));
-    if(path==='/sales-detail'&&!scoped.documents.length)return err('Permission denied',403);
+    if(list)return js(commercialSalesPage(scoped,salesListInput(input,purchase),purchase));
+    if(detail&&!scoped.documents.length)return err('Permission denied',403);
     return js(scoped);
    }
    if(path==='/home'){const state=projectEntitledState(db,actor,projectBranchState(db,actor,workspaceHomeSource(db,actor)));if(actor.role==='owner'&&state.company)await this.prepareSchedule(db,actor.tenant);return js(homeProjection(state,input));}
@@ -346,7 +346,7 @@ export default {async fetch(r,env){
   if(path==='/api/inventory-print'&&method==='GET'){const q=new URL(r.url).searchParams;if(new Set(q.keys()).size!==[...q.keys()].length)return err('Invalid inventory print query',400);return internal(workspace,'/inventory-print',{actor,input:Object.fromEntries(q)});}
   if(['/api/contacts','/api/contact-detail','/api/contact-statement','/api/contact-export'].includes(path)&&method==='POST')return internal(workspace,path.slice(4),{actor,input:await body(r)});
   if(path==='/api/contact-statement-print'&&method==='GET'){const q=new URL(r.url).searchParams;if([...q.keys()].length!==4)return err('Invalid contact statement query',400);return internal(workspace,'/contact-statement-print',{actor,input:Object.fromEntries(q)});}
-  if(['/api/sales-list','/api/sales-detail','/api/sales-form','/api/sales-trade-list','/api/sales-trade-detail'].includes(path)&&method==='POST')return internal(workspace,path.slice(4),{actor,input:await body(r)});
+  if(['/api/sales-list','/api/sales-detail','/api/sales-form','/api/sales-trade-list','/api/sales-trade-detail','/api/purchase-list','/api/purchase-detail','/api/purchase-form','/api/purchase-trade-list','/api/purchase-trade-detail'].includes(path)&&method==='POST')return internal(workspace,path.slice(4),{actor,input:await body(r)});
   if(path==='/api/home'&&method==='POST')return internal(workspace,'/home',{actor,input:await body(r)});
   if(path==='/api/state'&&method==='GET')return internal(workspace,'/state',{actor});
   if(['/api/restore-stage-begin','/api/restore-stage-chunk','/api/restore-stage-commit','/api/restore-stage-abort'].includes(path)&&method==='POST'){if(actor.role!=='owner')return err('Permission denied',403);return internal(workspace,path.slice(4),{actor,input:await body(r,path.endsWith('-chunk')?CHUNK_REQUEST_MAX:65536)});}
