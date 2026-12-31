@@ -1,3 +1,4 @@
+import {archiveCapacity} from './archive-capacity.mjs';
 import {grantProof,enforceBranchScope,projectBranchState,projectBranchPOS,projectBranchCarts} from './branch-scope.mjs';
 import {projectDocumentMutation} from './entitlement-projection.mjs';
 import {saveRoleProfile,assignRoleProfile,effectiveRoleProfile,roleProfileCatalog} from './role-policy-engine.mjs';
@@ -67,10 +68,11 @@ export class OperationalWorkspace extends DurableObject{
    if(!actor||typeof actor.tenant!=='string')return err('Permission denied',403);
    initializeWorkspace(db);
    if(path==='/verify-branch-grant')return js(grantProof(db,actor,input?.branchCodes));
-   const policyPath=path.startsWith('/restore-stage-')?'restore':path.slice(1);
+   const policyPath=path.startsWith('/restore-stage-')?'restore':path==='/capacity'?'export':path.slice(1);
    enforceBranchScope(db,actor,policyPath,input);
    enforceWorkspaceEntitlement(db,actor,policyPath,input);
    const result=r=>js({ok:true,result:projectDocumentMutation(actor,path.slice(1),r,hasModule)});
+   if(path==='/capacity')return js(archiveCapacity(db,actor));
    if(path==='/state')return js(projectEntitledState(db,actor,projectBranchState(db,actor,workspaceState(db,actor))));
    if(path==='/company')return js({ok:true,company:saveCompany(db,actor,input)});
    if(path==='/warehouse')return js({ok:true,result:saveWarehouse(db,actor,input)});
@@ -189,7 +191,7 @@ export class OperationalWorkspace extends DurableObject{
    }
    if(path==='/export'){
     const data=workspaceExport(db,actor),payload=JSON.stringify(data),hash=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(payload)),sha256=Array.from(new Uint8Array(hash),v=>v.toString(16).padStart(2,'0')).join('');
-    return new Response(JSON.stringify({sha256,payload:data},null,2),{headers:{...HEADERS,'Content-Type':'application/json; charset=utf-8','Content-Disposition':'attachment; filename="NEXT-workspace-export.json"'}});
+    return new Response(JSON.stringify({sha256,payload:data}),{headers:{...HEADERS,'Content-Type':'application/json; charset=utf-8','Content-Disposition':'attachment; filename="NEXT-workspace-export.json"'}});
    }
    return notFound();
   }catch(e){return fail(e);}
@@ -236,6 +238,7 @@ export default {async fetch(r,env){
   if(path==='/api/message-send'&&method==='POST'){const input=await body(r),verified=await internal(directory,'/message-recipient',{session,input:{recipient:input.recipient}});if(!verified.ok)return verified;const {recipient}=await verified.json();return internal(workspace,'/message-send',{actor,input,verifiedRecipient:recipient});}
   if(path==='/api/expenses'&&method==='GET')return internal(workspace,'/expenses',{actor});
   if(path==='/api/bank-state'&&method==='GET')return internal(workspace,'/bank-state',{actor});
+  if(path==='/api/capacity'&&method==='GET'){if(actor.role!=='owner')return err('Permission denied',403);return internal(workspace,'/capacity',{actor});}
   if(path==='/api/state'&&method==='GET')return internal(workspace,'/state',{actor});
   if(['/api/restore-stage-begin','/api/restore-stage-chunk','/api/restore-stage-commit','/api/restore-stage-abort'].includes(path)&&method==='POST'){if(actor.role!=='owner')return err('Permission denied',403);return internal(workspace,path.slice(4),{actor,input:await body(r,path.endsWith('-chunk')?CHUNK_REQUEST_MAX:65536)});}
   if(path==='/api/restore'&&method==='POST'){if(actor.role!=='owner')return err('Permission denied',403);return internal(workspace,'/restore',{actor,input:await body(r,RESTORE_MAX)});}

@@ -65,7 +65,6 @@ export function postGeneralJournal(db,a,v,restoreCreated=null){
  return db.transaction(()=>{
   ok(restoreCreated===null||typeof restoreCreated==='string'&&Number.isFinite(Date.parse(restoreCreated))&&new Date(restoreCreated).toISOString()===restoreCreated,'Invalid archived journal timestamp');
   const input=canonical(v),prior=db.rows('SELECT id,payload FROM g_journal WHERE tenant=? AND request=?',a.tenant,v.requestId)[0];if(prior){ok(prior.payload===input,'Document ID conflict');return {...readJournal(db,a,prior.id),replayed:true};}
-  ok(db.rows('SELECT COUNT(*) n FROM g_journal WHERE tenant=?',a.tenant)[0].n<1000,'Workspace journal limit reached');
   let lines=v.lines;
   if(v.kind==='Reversal'){
    ok(validId(v.original)&&Array.isArray(lines)&&lines.length===0,'Invalid reversal request');

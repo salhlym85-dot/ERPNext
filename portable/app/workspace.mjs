@@ -1,3 +1,4 @@
+import {initializeArchiveCapacity,beginCapacityImport,endCapacityImport} from './archive-capacity.mjs';
 import {initializeServiceBranches,postServiceBranchDocument,insertServiceBranch,serviceBranch} from './service-branch-engine.mjs';
 import {scopedBranch,branchScopedReadStore,branchScopeAllows,businessDocumentBranches,warehouseAllowedByBranch,cartBranches,posDocumentBranches,branchNoticeAllowed} from './branch-scope.mjs';
 import {initializeBranches,registerBranch,reviseBranch,createBranchWarehouse,branchDirectory,HARD_BRANCH_LIMIT} from './branch-engine.mjs';
@@ -83,7 +84,7 @@ export function initializeWorkspace(db){
   // Add chart only for previously configured workspaces on migration.
   // The static source-document account labels/rows remain unmodified.
   for(const row of db.rows('SELECT tenant FROM w_company c WHERE NOT EXISTS(SELECT 1 FROM g_account g WHERE g.tenant=c.tenant)'))seedAccountingChart(nested(db),{tenant:row.tenant,login:'system-migration',capabilities:['chart:admin']});
- });initializeBranches(db);initializeServiceBranches(db);
+ });initializeBranches(db);initializeServiceBranches(db);initializeArchiveCapacity(db,RESTORE_TABLES);
 }
 function audit(db,a,action,entity){const seq=(db.rows('SELECT MAX(seq) n FROM w_audit WHERE tenant=?',a.tenant)[0]?.n??0)+1;db.run('INSERT INTO w_audit VALUES(?,?,?,?,?,?)',a.tenant,seq,a.login,action,entity,isoNow());}
 function company(db,a,required=true){const c=db.rows('SELECT * FROM w_company WHERE tenant=?',a.tenant)[0];if(required)ok(c,'Complete company setup first');return c??null;}
@@ -159,8 +160,6 @@ function record(db,a,requestId,alloc,party,c,lines,kind){
  db.run('INSERT INTO w_meta VALUES(?,?,?,?,?,?,?,?,?)',a.tenant,alloc.id,party.code,party.kind,JSON.stringify(party),JSON.stringify(c),JSON.stringify(lines),a.login,isoNow());
  db.run('INSERT INTO w_request VALUES(?,?,?,?)',a.tenant,requestId,alloc.id,alloc.input);audit(db,a,kind,alloc.id);
 }
-function docCount(db,a){return db.rows('SELECT COUNT(*) n FROM p_doc WHERE tenant=?',a.tenant)[0].n;}
-function withinQuota(db,a,alloc){if(!alloc.prior)ok(docCount(db,a)<1000,'Workspace document limit reached');}
 export function issueInvoice(db,a,v,ownOrder=null,rental=false,pos=false){
  actor(a);ok(exact(v,['requestId','kind','date','party','lines','discount','included'])&&['Sales Invoice','Purchase Invoice'].includes(v.kind)&&Array.isArray(v.lines)&&v.lines.length>0&&v.lines.length<=100,'Invalid invoice input');
  const sales=v.kind==='Sales Invoice';need(a,sales?'sales':'purchasing');const date=iso(v.date),partyCode=code(v.party),requestId=code(v.requestId);
@@ -170,7 +169,7 @@ export function issueInvoice(db,a,v,ownOrder=null,rental=false,pos=false){
  return db.transaction(()=>{
   const c=company(db,a),party=db.rows('SELECT * FROM w_party WHERE tenant=? AND code=? AND kind=?',a.tenant,partyCode,sales?'Customer':'Supplier')[0];ok(party,'Unknown contact');
   const auth=authority(db,a,c),items=itemRows(db,a),display=v.lines.map(l=>{const item=items.find(x=>x.code===l.item);ok(item,'Unknown item');return {...l,name:item.name,uom:item.whole?'Nos':'Unit'};});
-  const alloc=allocate(db,a,requestId,v,sales?'SI':'PI',date,pos);withinQuota(db,a,alloc);
+  const alloc=allocate(db,a,requestId,v,sales?'SI':'PI',date,pos);
   if(sales&&!alloc.prior)guardInvoiceWithdrawal(db,a,v.lines,ownOrder);
   const result=postReferenceInvoice(nested(db),auth,{id:alloc.id,kind:v.kind,date,lines:v.lines,discount:v.discount,included:v.included});
   record(db,a,requestId,alloc,party,c,display,'invoice.post');return result;
@@ -185,7 +184,7 @@ export function issueReceipt(db,a,v){
  const date=iso(v.date),requestId=code(v.requestId),invoice=code(v.invoice);
  return db.transaction(()=>{
   const c=company(db,a),m=meta(db,a,invoice);ok(m,'Unknown invoice');
-  const alloc=allocate(db,a,requestId,v,'RC',date);withinQuota(db,a,alloc);
+  const alloc=allocate(db,a,requestId,v,'RC',date);
   const result=postReferenceReceipt(nested(db),authority(db,a,c),{id:alloc.id,invoice,date,amountMinor:v.amountMinor});
   record(db,a,requestId,alloc,JSON.parse(m.party_json),JSON.parse(m.company_json),[],'receipt.post');return result;
  });
@@ -195,7 +194,7 @@ export function issueSupplierPayment(db,a,v){
  const date=iso(v.date),requestId=code(v.requestId),invoice=code(v.invoice);
  return db.transaction(()=>{
   const c=company(db,a),m=meta(db,a,invoice);ok(m,'Unknown invoice');
-  const alloc=allocate(db,a,requestId,v,'PV',date);withinQuota(db,a,alloc);
+  const alloc=allocate(db,a,requestId,v,'PV',date);
   const result=postReferenceSupplierPayment(nested(db),authority(db,a,c),{id:alloc.id,invoice,date,amountMinor:v.amountMinor});
   record(db,a,requestId,alloc,JSON.parse(m.party_json),JSON.parse(m.company_json),[],'supplier.payment');return result;
  });
@@ -227,7 +226,7 @@ function issueAllocation(db,a,v,creditMode,pos=false){
  ok(pos||!v.requestId.startsWith('pos-pay:'),'Reserved POS payment request');
  return db.transaction(()=>{
   const c=company(db,a),m=allocationMeta(db,a,v,creditMode);
-  const alloc=allocate(db,a,v.requestId,v,creditMode?'CA':v.direction==='Receive'?'RC':'PV',v.date,pos);withinQuota(db,a,alloc);
+  const alloc=allocate(db,a,v.requestId,v,creditMode?'CA':v.direction==='Receive'?'RC':'PV',v.date,pos);
   const result=(creditMode?postReferenceCreditAllocation:postReferenceAllocatedPayment)(nested(db),paymentAllocationAuthority(db,a,c,v,creditMode),paymentAllocationCommand(alloc.id,v,creditMode));
   record(db,a,v.requestId,alloc,JSON.parse(m.party_json),JSON.parse(m.company_json),[],creditMode?'credit.allocate':'payment.allocate');
   return result;
@@ -246,7 +245,7 @@ export function issueCreditRefund(db,a,v,pos=false){
  need(a,'return');refundInput(v);ok(pos||!v.requestId.startsWith('pos-refund:'),'Reserved POS refund request');
  return db.transaction(()=>{
   if(!pos)ok(!v.allocations.some(x=>db.rows('SELECT 1 FROM ps_refund WHERE tenant=? AND credit=?',a.tenant,x.credit).length),'Use POS refund flow for POS credits');
-  const c=company(db,a),m=refundMeta(db,a,v),alloc=allocate(db,a,v.requestId,v,'RF',v.date,pos);withinQuota(db,a,alloc);
+  const c=company(db,a),m=refundMeta(db,a,v),alloc=allocate(db,a,v.requestId,v,'RF',v.date,pos);
   const result=postReferenceCreditRefund(nested(db),refundAuthority(db,a,c,v),paymentAllocationCommand(alloc.id,v,false));
   record(db,a,v.requestId,alloc,JSON.parse(m.party_json),JSON.parse(m.company_json),[],'credit.refund');return result;
  });
@@ -261,7 +260,7 @@ export function issueAdvance(db,a,v){
  advanceInput(v);need(a,v.direction==='Receive'?'receipt':'supplierPayment');
  return db.transaction(()=>{
   const c=company(db,a),party=db.rows('SELECT * FROM w_party WHERE tenant=? AND code=? AND kind=?',a.tenant,v.party,v.direction==='Receive'?'Customer':'Supplier')[0];ok(party,'Unknown advance contact');
-  const alloc=allocate(db,a,v.requestId,v,'ADV',v.date);withinQuota(db,a,alloc);
+  const alloc=allocate(db,a,v.requestId,v,'ADV',v.date);
   const result=postReferenceAdvance(nested(db),advanceAuthority(db,a,c,v),advanceCommand(alloc.id,v));
   record(db,a,v.requestId,alloc,party,c,[],'advance.post');return result;
  });
@@ -287,7 +286,7 @@ export function issueReturn(db,a,v,pos=false){
   ok(!JSON.parse(src.payload).command?.billingOrder,'Unsupported return of fulfillment-linked invoice');
   ok(v.lines.every(r=>exact(r,['originalLineIndex','quantity'])&&Number.isInteger(r.originalLineIndex)),'Invalid return line');
   const originalRows=JSON.parse(m.lines_json),display=v.lines.slice().sort((x,y)=>x.originalLineIndex-y.originalLineIndex).map(l=>{const row=originalRows[l.originalLineIndex];ok(row,'Invalid original row');return {...row,quantity:l.quantity,originalLineIndex:l.originalLineIndex};});
-  const alloc=allocate(db,a,requestId,v,src.kind==='Sales Invoice'?'CN':'DN',date,pos);withinQuota(db,a,alloc);
+  const alloc=allocate(db,a,requestId,v,src.kind==='Sales Invoice'?'CN':'DN',date,pos);
   if(src.kind==='Purchase Invoice'&&!alloc.prior)guardInvoiceWithdrawal(db,a,display.map(r=>({item:r.item,warehouse:r.warehouse,quantity:r.quantity})),null);
   const result=postReferenceReturn(nested(db),authority(db,a,c),{id:alloc.id,date,original,lines:v.lines});
   record(db,a,requestId,alloc,JSON.parse(m.party_json),JSON.parse(m.company_json),display,'return.post');
@@ -338,7 +337,6 @@ export function issueTrade(db,a,v){
  return db.transaction(()=>{
   const c=company(db,a),input=canonical(v),existing=db.rows('SELECT * FROM w_trade WHERE tenant=? AND request_id=?',a.tenant,code(v.requestId))[0];
   if(existing){ok(existing.request_json===input,'Document ID conflict');return {id:existing.id,replayed:true};}
-  ok(db.rows('SELECT COUNT(*) n FROM w_trade WHERE tenant=?',a.tenant)[0].n<1000,'Workspace commercial document limit reached');
   const {calc,display}=tradeCalc(db,a,v,c),prior=verifyTradeOrigin(db,a,v),party=db.rows('SELECT * FROM w_party WHERE tenant=? AND code=? AND kind=?',a.tenant,v.party,v.kind==='Purchase Order'?'Supplier':'Customer')[0];ok(party,'Unknown contact');
   if(prior)ok(same(calc,JSON.parse(prior.calculation_json)),'Original quotation calculation differs');
   const id=allocateTrade(db,a,v.kind,v.date);
@@ -410,7 +408,7 @@ function reservationOrderLines(db,a,order){
 }
 function nextReservationId(db,a,date){
  const n=db.rows('SELECT COUNT(*) n FROM w_reservation WHERE tenant=? AND substr(date,1,4)=?',a.tenant,date.slice(0,4))[0].n+1;
- ok(n<=2000&&db.rows('SELECT COUNT(*) n FROM w_reservation WHERE tenant=?',a.tenant)[0].n<2000,'Workspace reservation limit reached');return 'RS-'+date.slice(0,4)+'-'+String(n).padStart(6,'0');
+ ok(n<=999999,'Workspace reservation limit reached');return 'RS-'+date.slice(0,4)+'-'+String(n).padStart(6,'0');
 }
 function reservationDate(db,a,order,date){
  const c=company(db,a);ok(iso(date)>=order.date&&date>=c.open_from&&date<=c.open_to,'Invalid reservation date');
@@ -518,7 +516,7 @@ export function issueFulfillment(db,a,v){
  return db.transaction(()=>{
   const c=company(db,a),order=fulfillmentOrder(db,a,v);tradeNeeds(a,order.kind);
   const kind=v.event==='Bill'?(order.kind==='Sales Order'?'Sales Invoice':'Purchase Invoice'):(v.event==='Deliver'?'Delivery Note':'Purchase Receipt');
-  const alloc=allocate(db,a,v.requestId,v,fulfillmentSeries(kind),v.date);withinQuota(db,a,alloc);
+  const alloc=allocate(db,a,v.requestId,v,fulfillmentSeries(kind),v.date);
   if(alloc.prior){
    const f=db.rows('SELECT * FROM w_fulfillment WHERE tenant=? AND doc=?',a.tenant,alloc.id)[0],d=db.rows('SELECT result,kind FROM p_doc WHERE tenant=? AND id=? AND sealed=1',a.tenant,alloc.id)[0];
    ok(f?.order_id===order.id&&f.event===v.event&&d?.kind===kind,'Document ID conflict');return visibleFulfillmentResult(a,{...JSON.parse(d.result),replayed:true});
@@ -554,7 +552,7 @@ export function issueFulfillmentCredit(db,a,v){
   const c=company(db,a),origin=db.rows("SELECT * FROM w_fulfillment WHERE tenant=? AND doc=? AND event='Bill'",a.tenant,v.original)[0],m=meta(db,a,v.original);
   ok(origin&&m&&v.date>=origin.date,'Unknown fulfillment-linked invoice');
   const order=tradeRow(db,a,origin.order_id);ok(order&&['Sales Order','Purchase Order'].includes(order.kind),'Invalid fulfillment credit order');
-  const alloc=allocate(db,a,v.requestId,v,order.kind==='Sales Order'?'CN':'DN',v.date);withinQuota(db,a,alloc);
+  const alloc=allocate(db,a,v.requestId,v,order.kind==='Sales Order'?'CN':'DN',v.date);
   if(alloc.prior){
    const prior=db.rows('SELECT c.original,d.result FROM w_fulfillment_credit c JOIN p_doc d ON d.tenant=c.tenant AND d.id=c.doc WHERE c.tenant=? AND c.doc=? AND d.sealed=1',a.tenant,alloc.id)[0];
    ok(prior?.original===v.original,'Document ID conflict');return {...JSON.parse(prior.result),replayed:true};
@@ -587,7 +585,7 @@ export function issuePhysicalReturn(db,a,v){
   const c=company(db,a),origin=db.rows("SELECT * FROM w_fulfillment WHERE tenant=? AND doc=? AND event IN('Deliver','Receive')",a.tenant,v.original)[0],m=meta(db,a,v.original);
   ok(origin&&m&&v.date>=origin.date,'Unknown original physical document');const order=tradeRow(db,a,origin.order_id);
   ok(order&&['Sales Order','Purchase Order'].includes(order.kind),'Invalid physical return order');
-  const alloc=allocate(db,a,v.requestId,v,order.kind==='Sales Order'?'DR':'RR',v.date);withinQuota(db,a,alloc);
+  const alloc=allocate(db,a,v.requestId,v,order.kind==='Sales Order'?'DR':'RR',v.date);
   if(alloc.prior){const row=db.rows('SELECT r.original,d.result FROM w_fulfillment_return r JOIN p_doc d ON d.tenant=r.tenant AND d.id=r.doc WHERE r.tenant=? AND r.doc=? AND d.sealed=1',a.tenant,alloc.id)[0];ok(row?.original===v.original,'Document ID conflict');return {...JSON.parse(row.result),replayed:true};}
   const last=db.rows('SELECT MAX(date) d FROM (SELECT date FROM w_fulfillment WHERE tenant=? AND order_id=? UNION ALL SELECT date FROM w_fulfillment_credit WHERE tenant=? AND order_id=? UNION ALL SELECT date FROM w_fulfillment_return WHERE tenant=? AND order_id=?)',a.tenant,order.id,a.tenant,order.id,a.tenant,order.id)[0].d;
   ok(!last||v.date>=last,'Backdated physical return');
@@ -621,7 +619,7 @@ export function issueStockEntry(db,a,v,internalCount=false){
  if(v.requestId.startsWith('COUNT-')&&!internalCount)ok(!!db.rows('SELECT 1 FROM w_request WHERE tenant=? AND request=?',a.tenant,v.requestId).length,'Invalid reserved stock count request');
  return db.transaction(()=>{
   const c=company(db,a),auth=stockAuthority(db,a,c,v.differenceAccount),display=stockDisplay(db,a,v);
-  const alloc=allocate(db,a,v.requestId,v,'SE',v.date);withinQuota(db,a,alloc);
+  const alloc=allocate(db,a,v.requestId,v,'SE',v.date);
   if(!alloc.prior)guardStockWithdrawal(db,a,v);
   const result=postReferenceStockEntry(nested(db),auth,{id:alloc.id,date:v.date,purpose:v.purpose,lines:v.lines});
   record(db,a,v.requestId,alloc,internalStockParty(a),c,display,'stock.post');return result;
@@ -640,7 +638,7 @@ function countDocInput(v,id,purpose,lines){
 }
 function nextCountId(db,a,date){
  const year=date.slice(0,4),n=db.rows('SELECT COUNT(*) n FROM w_count WHERE tenant=? AND substr(date,1,4)=?',a.tenant,year)[0].n+1;
- ok(n<=1000&&db.rows('SELECT COUNT(*) n FROM w_count WHERE tenant=?',a.tenant)[0].n<1000,'Workspace count document limit reached');
+ ok(n<=999999,'Workspace count document limit reached');
  return 'SC-'+year+'-'+String(n).padStart(6,'0');
 }
 export function issueStockCount(db,a,v){
@@ -1040,7 +1038,7 @@ export function restoreWorkspace(db,a,archive){
  need(a,'backup');
  ok(allKeys(archive,['format','schemaVersion','tenant','exportedAt','data'])&&archive.format==='NEXT-workspace-export-v1'&&[3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32].includes(archive.schemaVersion)&&/^WS-[a-f0-9-]{36}$/.test(archive.tenant)&&validTime(archive.exportedAt)&&allKeys(archive.data,archive.schemaVersion===3?BASE_RESTORE_TABLES:archive.schemaVersion===4?V4_RESTORE_TABLES:archive.schemaVersion<=7?V7_RESTORE_TABLES:archive.schemaVersion===8?V8_RESTORE_TABLES:archive.schemaVersion===9?V9_RESTORE_TABLES:archive.schemaVersion===10?V10_RESTORE_TABLES:archive.schemaVersion===11?V11_RESTORE_TABLES:archive.schemaVersion<=13?V13_RESTORE_TABLES:archive.schemaVersion<=16?V16_RESTORE_TABLES:archive.schemaVersion===17?V17_RESTORE_TABLES:archive.schemaVersion===18?V18_RESTORE_TABLES:archive.schemaVersion===19?V19_RESTORE_TABLES:archive.schemaVersion===20?V20_RESTORE_TABLES:archive.schemaVersion===21?V21_RESTORE_TABLES:archive.schemaVersion===22?V22_RESTORE_TABLES:archive.schemaVersion===23?V23_RESTORE_TABLES:archive.schemaVersion===24?V24_RESTORE_TABLES:archive.schemaVersion===25?V25_RESTORE_TABLES:archive.schemaVersion===26?V26_RESTORE_TABLES:archive.schemaVersion===27?V27_RESTORE_TABLES:archive.schemaVersion===28?V28_RESTORE_TABLES:archive.schemaVersion===29?V29_RESTORE_TABLES:archive.schemaVersion===30?V30_RESTORE_TABLES:archive.schemaVersion===31?V31_RESTORE_TABLES:RESTORE_TABLES),'Invalid workspace archive');
  const src=archive.tenant,data={...(archive.schemaVersion<32?{w_service_branch:[]}:{}),...(archive.schemaVersion<31?Object.fromEntries(BRANCH_TABLES.map(t=>[t,[]])):{}),...(archive.schemaVersion<30?Object.fromEntries(COLLAB_TABLES.map(t=>[t,[]])):{}),...(archive.schemaVersion<29?{ps_drawer:[]}:{}),...(archive.schemaVersion<28?Object.fromEntries(CART_TABLES.map(t=>[t,[]])):{}),...(archive.schemaVersion<27?Object.fromEntries(POS_TABLES.map(t=>[t,[]])):{}),...(archive.schemaVersion<26?Object.fromEntries(MANUFACTURING_TABLES.map(t=>[t,[]])):{}),...(archive.schemaVersion<25?Object.fromEntries(RENTAL_TABLES.map(t=>[t,[]])):{}),...(archive.schemaVersion<24?Object.fromEntries(TIME_TABLES.map(t=>[t,[]])):{}),...(archive.schemaVersion<23?Object.fromEntries(PROJECT_TABLES.map(t=>[t,[]])):{}),...(archive.schemaVersion<22?Object.fromEntries(ASSET_TABLES.map(t=>[t,[]])):{}),...(archive.schemaVersion<21?Object.fromEntries(CLAIM_TABLES.map(t=>[t,[]])):{}),...(archive.schemaVersion<20?Object.fromEntries(PAYROLL_TABLES.map(t=>[t,[]])):{}),...(archive.schemaVersion<19?{h_day:[]}:{}),...(archive.schemaVersion<18?{h_employee:[],h_profile:[],h_compensation:[]}:{}),...(archive.schemaVersion<17?{e_expense:[],e_reversal:[]}:{}),...(archive.schemaVersion<14?{b_statement:[],b_event:[],b_line:[]}:{}),...(archive.schemaVersion<12?{w_fulfillment_return:[]}:{}),...(archive.schemaVersion<11?{w_fulfillment_credit:[]}:{}),...(archive.schemaVersion<10?{w_fulfillment:[]}:{}),...(archive.schemaVersion<9?{w_reservation:[]}:{}),...(archive.schemaVersion<8?{w_count:[]}:{}),...(archive.schemaVersion<5?{g_account:[],g_journal:[],g_line:[],g_sequence:[]}:{}),...(archive.schemaVersion===3?{w_trade:[],w_trade_seq:[],w_trade_link:[]}:{}),...archive.data};
- ok(data.w_company.length===1&&data.p_doc.length<=1000,'Invalid archive workspace size');
+ ok(data.w_company.length===1,'Invalid archive workspace size');
  for(const t of RESTORE_TABLES){
   const rows=data[t];ok(Array.isArray(rows)&&rows.length<=100000&&rows.every(r=>r&&typeof r==='object'&&!Array.isArray(r)&&r.tenant===src),'Invalid archive tenant or table');
  }
@@ -1049,7 +1047,7 @@ export function restoreWorkspace(db,a,archive){
  return db.transaction(()=>{
   for(const t of RESTORE_TABLES)ok(!db.rows('SELECT 1 FROM '+t+' WHERE tenant=? LIMIT 1',a.tenant).length,'Workspace must be empty for recovery');
   for(const t of RESTORE_TABLES){const cols=db.rows('PRAGMA table_info('+t+')').map(r=>r.name);ok(data[t].every(r=>allKeys(r,cols)),'Invalid archive table columns');}
-  insertRow(db,'w_company',mapped(c));
+  beginCapacityImport(db,a);insertRow(db,'w_company',mapped(c));
   for(const r of data.w_warehouse){code(r.code);text(r.name);insertRow(db,'w_warehouse',mapped(r));}
   ok(data.w_warehouse.some(r=>r.code==='MAIN'),'Missing primary warehouse');
   for(const r of data.w_party){assertPartySnapshot(r,src);insertRow(db,'w_party',mapped(r));}
@@ -1076,7 +1074,7 @@ export function restoreWorkspace(db,a,archive){
    else addAccountingAccount(nested(db),chartAuthority,{code:row.code,name:row.name,root:row.root,control:row.control});
   }
   if(archive.schemaVersion>=5)ok(sameRows(db.rows('SELECT * FROM g_account WHERE tenant=?',a.tenant),data.g_account.map(mapped)),'Invalid archived chart');
-  ok(journalEvents.length===data.g_journal.length&&journalEvents.length<=1000&&new Set(journalEvents.map(e=>e.entity)).size===journalEvents.length,'Invalid journal archive audit history');
+  ok(journalEvents.length===data.g_journal.length&&new Set(journalEvents.map(e=>e.entity)).size===journalEvents.length,'Invalid journal archive audit history');
   for(const e of journalEvents){
    const row=data.g_journal.find(r=>r.id===e.entity);ok(row&&row.sealed===1&&row.actor===e.actor&&validTime(row.created),'Invalid archived journal');
    const v=JSON.parse(row.payload);
@@ -1087,7 +1085,7 @@ export function restoreWorkspace(db,a,archive){
   }
   for(const t of ['g_journal','g_line','g_sequence'])ok(sameRows(db.rows('SELECT * FROM '+t+' WHERE tenant=?',a.tenant),data[t].map(mapped)),'Invalid accounting archive parity: '+t);
   const commercialEvents=auditRows.filter(r=>r.action==='trade.create');
-  ok(commercialEvents.length===data.w_trade.length&&commercialEvents.length<=1000&&new Set(commercialEvents.map(r=>r.entity)).size===commercialEvents.length,'Invalid commercial audit history');
+  ok(commercialEvents.length===data.w_trade.length&&new Set(commercialEvents.map(r=>r.entity)).size===commercialEvents.length,'Invalid commercial audit history');
   const tradeMap=new Map(data.w_trade.map(r=>[r.id,r]));ok(tradeMap.size===commercialEvents.length,'Invalid commercial archive rows');
   for(const e of commercialEvents){
    const row=tradeMap.get(e.entity);ok(row&&row.actor===e.actor&&validTime(row.created),'Invalid commercial record');
@@ -1219,7 +1217,7 @@ export function restoreWorkspace(db,a,archive){
    ok(next?.action==='fulfillment.post'&&source?.kind==='Purchase Receipt'&&next.actor===e.actor,'Invalid archived receipt clearing creation');
   }
   const countEvents=auditRows.filter(e=>e.action==='stock.count');
-  ok(countEvents.length===data.w_count.length&&countEvents.length<=1000&&new Set(countEvents.map(e=>e.entity)).size===countEvents.length,'Invalid count archive audit history');
+  ok(countEvents.length===data.w_count.length&&new Set(countEvents.map(e=>e.entity)).size===countEvents.length,'Invalid count archive audit history');
   const countMap=new Map(data.w_count.map(r=>[r.id,r])),sourceEvents=new Map(events.map(e=>[e.entity,e]));
   const claimed=new Set();
   for(const e of countEvents){
@@ -1258,7 +1256,7 @@ export function restoreWorkspace(db,a,archive){
   // is then checked against the reservations that existed immediately
   // before it, allowing only a matching linked order's own consumption.
   const reservationEvents=auditRows.filter(e=>['reservation.post','reservation.consume'].includes(e.action));
-  ok(reservationEvents.length===data.w_reservation.length&&reservationEvents.length<=2000&&new Set(reservationEvents.map(e=>e.entity)).size===reservationEvents.length,'Invalid reservation archive history');
+  ok(reservationEvents.length===data.w_reservation.length&&new Set(reservationEvents.map(e=>e.entity)).size===reservationEvents.length,'Invalid reservation archive history');
   const resMap=new Map(data.w_reservation.map(r=>[r.id,r])),auditBySeq=new Map(auditRows.map(e=>[e.seq,e]));
   const linkedByInvoice=new Map(data.w_trade_link.map(l=>[l.invoice_id,l]));
   const stockAt=(item,warehouse,before)=>data.p_stock.filter(s=>s.item===item&&s.warehouse===warehouse&&sourceEvents.get(s.id)?.seq<before).sort((x,y)=>y.seq-x.seq)[0];
@@ -1649,6 +1647,6 @@ export function restoreWorkspace(db,a,archive){
   ok(sameRows(db.rows('SELECT * FROM w_service_branch WHERE tenant=?',a.tenant),data.w_service_branch.map(mapped)),'Invalid service branch archive parity');
   for(const r of auditRows)insertRow(db,'w_audit',mapped(r));
   audit(db,a,'backup.restore',src);
-  return {restored:events.length,items:data.w_item.length,parties:data.w_party.length};
+  endCapacityImport(db,a);return {restored:events.length,items:data.w_item.length,parties:data.w_party.length};
  });
 }

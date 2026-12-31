@@ -518,3 +518,20 @@ exact journal/receivable/metadata parity and a balanced recovered ledger.
 This is not yet unbounded or monthly automatic backup, nor a guarantee of
 production resource limits. Workspace-directory and external credentials
 remain outside the business archive.
+
+### Capacity by recoverable bytes, not document count
+The prior 1,000-document hard stop has been removed from core invoice,
+receipt, payment, stock and linked posting paths, commercial records,
+general journals and stock counts. A trusted SQLite trigger inventory counts
+UTF-8 serialized archival rows transactionally on insert/update/delete,
+reconstructs existing usage once on schema migration, and rolls back an
+oversized operation atomically. The compact archive uses a conservative
+64 KiB reserve against the verified 16 MiB recovery bound. The owner can
+see actual usage and receives a clear warning at 80%; this remains a finite
+bounded deployment, not unlimited storage. Legacy archive restore is allowed
+inside its private transaction even if it is above the current soft capacity.
+Other module-specific quotas/limits require their own review. Actual isolated
+Workers and Chromium verified 1,000 eight-line invoices plus a subsequent
+receipt (1,001 documents), balanced ledger, resumable encrypted archive of
+5,644,734 plaintext bytes / 7,526,509 encrypted bytes and exact re-import.
+No production capacity, network or CPU claim follows from local timing.
