@@ -1,0 +1,42 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {nodeStore} from '../src/node-store.mjs';
+import {initializeWorkspace,saveCompany,saveParty,saveItem,issueInvoice,issueTrade,invoiceTrade,workspaceState,workspaceExport,restoreWorkspace,workspacePrint} from '../app/workspace.mjs';
+const d='2026-12-31',a={tenant:'WS-00000001-0000-4000-8000-000000000000',login:'owner',role:'owner'},b={tenant:'WS-00000002-0000-4000-8000-000000000000',login:'newowner',role:'owner'};
+const company={name:'Test',legalName:'Test legal',vat:'',city:'',openFrom:'2026-01-01',openTo:d,taxRateBps:1500};
+function setup(db){
+ initializeWorkspace(db);saveCompany(db,a,company);saveParty(db,a,{code:'C',kind:'Customer',name:'Customer',vat:'',city:''});saveParty(db,a,{code:'S',kind:'Supplier',name:'Supplier',vat:'',city:''});saveItem(db,a,{code:'A',name:'Stock',stock:true,wholeUnit:true,warehouse:'MAIN'});
+}
+const quote={requestId:'q',kind:'Quotation',date:d,party:'C',lines:[{item:'A',quantity:'2',unitPrice:'11',warehouse:'MAIN'}],discount:'0',included:false,original:null};
+test('commercial order and quotation create no fiscal/stock rows; exact conversion, no duplicates; failed stock issue rolls back',()=>{
+ const db=nodeStore();try{
+ setup(db);const base=workspaceState(db,a);
+ const q=issueTrade(db,a,quote);assert.equal(q.id,'QT-2026-000001');assert.equal(q.calculation.totalMinor,2530);
+ const so={...quote,requestId:'so',kind:'Sales Order',original:q.id};const o=issueTrade(db,a,so);assert.equal(o.id,'SO-2026-000001');
+ assert.deepEqual(workspaceState(db,a).ledger,base.ledger);assert.deepEqual(workspaceState(db,a).stocks,base.stocks);
+ assert.throws(()=>issueTrade(db,a,{...so,requestId:'duplicate-conversion'}),/already converted/);
+ assert.throws(()=>invoiceTrade(db,a,{requestId:'bill',order:o.id,date:d}),/Insufficient/);
+ assert.equal(workspaceState(db,a).commercial.find(x=>x.id===o.id).linkedInvoice,null);
+ const po=issueTrade(db,a,{...quote,requestId:'po',kind:'Purchase Order',party:'S'});
+ assert.equal(invoiceTrade(db,a,{requestId:'receive',order:po.id,date:d}).id,'PI-2026-000001');
+ const sale=invoiceTrade(db,a,{requestId:'bill',order:o.id,date:d});assert.equal(sale.id,'SI-2026-000001');assert.equal(sale.calculation.totalMinor,q.calculation.totalMinor);
+ assert.equal(invoiceTrade(db,a,{requestId:'bill',order:o.id,date:d}).replayed,true);
+ assert.throws(()=>invoiceTrade(db,a,{requestId:'again',order:o.id,date:d}),/already invoiced/);
+ assert.equal(workspaceState(db,a).documents.find(x=>x.id===sale.id).commercialReference,o.id);
+ assert.match(workspacePrint(db,a,q.id),/Quotation/);assert.equal(workspacePrint(db,{...a,role:'purchasing'},q.id),null);
+ const archive=workspaceExport(db,a),bad=structuredClone(archive);bad.data.w_trade_link[0].invoice_id=sale.id;
+ assert.throws(()=>restoreWorkspace(db,b,bad),/Invalid archived order invoice link/);assert.equal(workspaceState(db,b).company,null);
+ assert.equal(restoreWorkspace(db,b,archive).restored,2);assert.equal(workspaceState(db,b).commercial.length,3);
+ assert.deepEqual(workspaceState(db,b).stocks,workspaceState(db,a).stocks);
+ }finally{db.close();}
+});
+test('older v3 archives retain compatibility; changed fiscal policy blocks order mispricing; permissions enforced',()=>{
+ const db=nodeStore();try{
+ setup(db);const v3=workspaceExport(db,a);v3.schemaVersion=3;for(const t of ['w_trade','w_trade_seq','w_trade_link'])delete v3.data[t];assert.equal(restoreWorkspace(db,b,v3).restored,0);
+ const order=issueTrade(db,a,{...quote,kind:'Sales Order'});saveCompany(db,a,{...company,taxRateBps:0});
+ assert.throws(()=>invoiceTrade(db,a,{requestId:'bad-tax',order:order.id,date:d}),/Original order calculation differs/);
+ assert.throws(()=>issueTrade(db,{...a,role:'purchasing'},quote),/Permission denied/);
+ assert.throws(()=>invoiceTrade(db,{...a,role:'viewer'},{requestId:'unauthorized',order:order.id,date:d}),/Permission denied/);
+ assert.equal(workspaceState(db,a).documents.length,0);
+ }finally{db.close();}
+});

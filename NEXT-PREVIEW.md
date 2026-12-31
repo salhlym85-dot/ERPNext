@@ -81,3 +81,22 @@ has source-contract and portable engine tests; a fresh submitted native
 supplier Payment Entry parity fixture remains outstanding. Bank choice,
 multi-invoice allocations, reconciliation, opening balances, advances and
 tax-deducted payments are not included yet.
+
+### Commercial document workflow
+The engine now supports persisted, numbered quotations, sales orders
+and purchase orders; their dedicated screen changes are staged for the
+subsequent screen-by-screen completion phase. A quotation may create one exact-value
+sales order, and each sales/purchase order can be converted once into a
+linked full invoice using the existing posting engine. Quotes and orders
+do not post GL, payment ledger or physical stock changes. The native source
+has reservation, delivery scheduling, credit-control, workflows and partial
+billing capabilities; those are deliberately not claimed here. The bounded
+current path issues the full invoice with its physical stock update only at
+conversion, so it does not yet represent separate delivery/receipt or stock
+reservation. Orders are immutable once saved, not editable drafts. Conversion
+refuses changed tax/cost calculation, duplicate links, invalid original
+quotation or insufficient stock and rolls back atomically. Source documents and linked invoices have server-authorized printable
+representations and immutable references. Archive schema 4 adds
+commercial rows and links, while recovery accepts older v3 archives without
+commercial rows. Recovered quote/order/invoice links and numbering are
+verified; old financial rows are replayed with the same engine.

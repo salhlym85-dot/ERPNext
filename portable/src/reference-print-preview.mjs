@@ -2,7 +2,7 @@
 // Only an internal trial renderer; not a tax invoice, ZATCA artifact or PDF/A.
 // Domain data are authoritative and server-scoped before rendering.
 const check=(ok,msg)=>{if(!ok)throw new Error(msg);};
-const TYPES={"Sales Invoice":"فاتورة بيع","Purchase Invoice":"فاتورة شراء","Quotation":"عرض سعر","Sales Return":"إشعار دائن — مرتجع بيع","Purchase Return":"إشعار مدين — مرتجع شراء"};
+const TYPES={"Sales Invoice":"فاتورة بيع","Purchase Invoice":"فاتورة شراء","Quotation":"عرض سعر","Sales Order":"أمر بيع","Purchase Order":"أمر شراء","Sales Return":"إشعار دائن — مرتجع بيع","Purchase Return":"إشعار مدين — مرتجع شراء"};
 function cents(v){check(Number.isSafeInteger(v)&&v>=0,"Invalid monetary integer");return v;}
 function sum(values){return values.reduce((n,v)=>cents(n+cents(v)),0);}
 function money(v){check(Number.isSafeInteger(v),"Invalid monetary integer");const n=BigInt(cents(Math.abs(v)));return (v<0?"-":"")+(n/100n).toString().replace(/\B(?=(\d{3})+(?!\d))/g,",")+"."+(n%100n).toString().padStart(2,"0");}

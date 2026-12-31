@@ -3,6 +3,7 @@
 // delegate to the same transactional portable engine verified against native
 // ERPNext. Actor/file namespaces and row tenant keys both isolate data.
 import {initializePosting,postReferenceInvoice,postReferenceReceipt,postReferenceSupplierPayment,postReferenceReturn,invoiceOutstanding,referenceReturnBalance} from '../src/reference-posting.mjs';
+import {calculateReferenceInvoice} from '../src/exact-invoice-calculation.mjs';
 import {renderReferencePrintPreview,renderReferencePaymentVoucher} from '../src/reference-print-preview.mjs';
 const ok=(v,msg)=>{if(!v)throw Error(msg);};
 const code=v=>{ok(typeof v==='string'&&/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,95}$/.test(v),'Invalid code');return v;};
@@ -30,7 +31,10 @@ const s=[
  'CREATE TABLE IF NOT EXISTS w_request(tenant TEXT NOT NULL,request TEXT NOT NULL,doc TEXT NOT NULL,payload TEXT NOT NULL,PRIMARY KEY(tenant,request),FOREIGN KEY(tenant,doc) REFERENCES p_doc(tenant,id)) STRICT',
  'CREATE TABLE IF NOT EXISTS w_meta(tenant TEXT NOT NULL,id TEXT NOT NULL,party_code TEXT NOT NULL,party_kind TEXT NOT NULL,party_json TEXT NOT NULL,company_json TEXT NOT NULL,lines_json TEXT NOT NULL,actor TEXT NOT NULL,created TEXT NOT NULL,PRIMARY KEY(tenant,id),FOREIGN KEY(tenant,id) REFERENCES p_doc(tenant,id)) STRICT',
  'CREATE TABLE IF NOT EXISTS w_audit(tenant TEXT NOT NULL,seq INTEGER NOT NULL,actor TEXT NOT NULL,action TEXT NOT NULL,entity TEXT NOT NULL,created TEXT NOT NULL,PRIMARY KEY(tenant,seq)) STRICT',
- ...['w_request','w_meta','w_audit'].flatMap(t=>[
+ 'CREATE TABLE IF NOT EXISTS w_trade(tenant TEXT NOT NULL,id TEXT NOT NULL,kind TEXT NOT NULL CHECK(kind IN(\'Quotation\',\'Sales Order\',\'Purchase Order\')),date TEXT NOT NULL,request_id TEXT NOT NULL,request_json TEXT NOT NULL,party_json TEXT NOT NULL,company_json TEXT NOT NULL,lines_json TEXT NOT NULL,calculation_json TEXT NOT NULL,original TEXT,actor TEXT NOT NULL,created TEXT NOT NULL,PRIMARY KEY(tenant,id),UNIQUE(tenant,request_id),UNIQUE(tenant,original),FOREIGN KEY(tenant,original) REFERENCES w_trade(tenant,id)) STRICT',
+ 'CREATE TABLE IF NOT EXISTS w_trade_seq(tenant TEXT NOT NULL,series TEXT NOT NULL,n INTEGER NOT NULL CHECK(n>0),PRIMARY KEY(tenant,series)) STRICT',
+ 'CREATE TABLE IF NOT EXISTS w_trade_link(tenant TEXT NOT NULL,order_id TEXT NOT NULL,invoice_id TEXT NOT NULL,request_id TEXT NOT NULL,PRIMARY KEY(tenant,order_id),UNIQUE(tenant,invoice_id),FOREIGN KEY(tenant,order_id) REFERENCES w_trade(tenant,id),FOREIGN KEY(tenant,invoice_id) REFERENCES p_doc(tenant,id)) STRICT',
+ ...['w_request','w_meta','w_audit','w_trade','w_trade_link'].flatMap(t=>[
   "CREATE TRIGGER IF NOT EXISTS "+t+"_update BEFORE UPDATE ON "+t+" BEGIN SELECT RAISE(ABORT,'Immutable workspace record'); END",
   "CREATE TRIGGER IF NOT EXISTS "+t+"_delete BEFORE DELETE ON "+t+" BEGIN SELECT RAISE(ABORT,'Immutable workspace record'); END"])
 ];
@@ -131,12 +135,85 @@ export function issueReturn(db,a,v){
   record(db,a,requestId,alloc,JSON.parse(m.party_json),JSON.parse(m.company_json),display,'return.post');return result;
  });
 }
+
+// Commercial commitments are intentionally not financial postings. The
+// existing engine is called only on conversion of an order into an invoice.
+const TRADE_SERIES={'Quotation':'QT','Sales Order':'SO','Purchase Order':'PO'};
+function tradeNeeds(a,kind){ok(Object.hasOwn(TRADE_SERIES,kind),'Unsupported commercial document');need(a,kind==='Purchase Order'?'purchasing':'sales');}
+function tradeRow(db,a,id){return db.rows('SELECT * FROM w_trade WHERE tenant=? AND id=?',a.tenant,id)[0];}
+function tradeCalc(db,a,v,c){
+ ok(allKeys(v,['requestId','kind','date','party','lines','discount','included','original'])&&Object.hasOwn(TRADE_SERIES,v.kind)&&Array.isArray(v.lines)&&v.lines.length>0&&v.lines.length<=100&&typeof v.included==='boolean','Invalid commercial document input');
+ code(v.requestId);code(v.party);ok(iso(v.date)>=c.open_from&&v.date<=c.open_to,'Posting period closed');
+ const items=itemRows(db,a);
+ const lines=v.lines.map(l=>{ok(exact(l,['item','quantity','unitPrice','warehouse']),'Invalid commercial line');const item=items.find(x=>x.code===l.item);ok(item,'Unknown item');
+  if(item.stock)ok(l.warehouse===item.warehouse,'Invalid commercial warehouse');else ok(l.warehouse===undefined,'Invalid service warehouse');
+  return {...l,wholeUnit:!!item.whole};
+ });
+ const calc=calculateReferenceInvoice({lines,wholeUnit:false,taxRateBps:c.tax_bps,discount:v.discount,included:v.included});ok(calc.totalMinor>0,'Zero document not supported');
+ return {calc,display:v.lines.map(l=>{const item=items.find(x=>x.code===l.item);return {...l,name:item.name,uom:item.whole?'Nos':'Unit'};})};
+}
+function allocateTrade(db,a,kind,date){
+ const series=TRADE_SERIES[kind]+'-'+date.slice(0,4),n=(db.rows('SELECT n FROM w_trade_seq WHERE tenant=? AND series=?',a.tenant,series)[0]?.n??0)+1;
+ ok(Number.isSafeInteger(n)&&n<=999999999,'Document number limit');
+ db.run('INSERT INTO w_trade_seq VALUES(?,?,?) ON CONFLICT(tenant,series) DO UPDATE SET n=excluded.n',a.tenant,series,n);
+ return series+'-'+String(n).padStart(6,'0');
+}
+function verifyTradeOrigin(db,a,v){
+ if(v.original===null)return null;
+ const prior=tradeRow(db,a,code(v.original));ok(v.kind==='Sales Order'&&prior?.kind==='Quotation'&&v.date>=prior.date,'Invalid original quotation');
+ ok(!db.rows('SELECT 1 FROM w_trade WHERE tenant=? AND original=?',a.tenant,prior.id).length,'Original quotation already converted');
+ const p=JSON.parse(prior.request_json);
+ ok(v.party===p.party&&same(v.lines,p.lines)&&v.discount===p.discount&&v.included===p.included,'Original quotation values differ');
+ return prior;
+}
+export function issueTrade(db,a,v){
+ actor(a);tradeNeeds(a,v.kind);
+ return db.transaction(()=>{
+  const c=company(db,a),input=canonical(v),existing=db.rows('SELECT * FROM w_trade WHERE tenant=? AND request_id=?',a.tenant,code(v.requestId))[0];
+  if(existing){ok(existing.request_json===input,'Document ID conflict');return {id:existing.id,replayed:true};}
+  ok(db.rows('SELECT COUNT(*) n FROM w_trade WHERE tenant=?',a.tenant)[0].n<1000,'Workspace commercial document limit reached');
+  const {calc,display}=tradeCalc(db,a,v,c),prior=verifyTradeOrigin(db,a,v),party=db.rows('SELECT * FROM w_party WHERE tenant=? AND code=? AND kind=?',a.tenant,v.party,v.kind==='Purchase Order'?'Supplier':'Customer')[0];ok(party,'Unknown contact');
+  if(prior)ok(same(calc,JSON.parse(prior.calculation_json)),'Original quotation calculation differs');
+  const id=allocateTrade(db,a,v.kind,v.date);
+  db.run('INSERT INTO w_trade VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)',a.tenant,id,v.kind,v.date,v.requestId,input,prior?prior.party_json:JSON.stringify(party),prior?prior.company_json:JSON.stringify(c),prior?prior.lines_json:JSON.stringify(display),JSON.stringify(calc),v.original,a.login,isoNow());
+  audit(db,a,'trade.create',id);return {id,calculation:calc};
+ });
+}
+function invoiceCommandForOrder(order,requestId,date){
+ const v=JSON.parse(order.request_json);
+ return {requestId,kind:order.kind==='Sales Order'?'Sales Invoice':'Purchase Invoice',date,party:v.party,lines:v.lines,discount:v.discount,included:v.included};
+}
+export function invoiceTrade(db,a,v){
+ actor(a);ok(allKeys(v,['requestId','order','date']),'Invalid order invoice input');
+ const requestId=code(v.requestId),id=code(v.order),date=iso(v.date);
+ return db.transaction(()=>{
+  const order=tradeRow(db,a,id);ok(order&&['Sales Order','Purchase Order'].includes(order.kind)&&date>=order.date,'Unknown or future order');tradeNeeds(a,order.kind);
+  const link=db.rows('SELECT * FROM w_trade_link WHERE tenant=? AND order_id=?',a.tenant,id)[0];
+  if(link)ok(link.request_id===requestId,'Order already invoiced');
+  const command=invoiceCommandForOrder(order,requestId,date),orderCommand=JSON.parse(order.request_json),policy=company(db,a);
+  const {calc}=tradeCalc(db,a,orderCommand,{...policy,open_from:JSON.parse(order.company_json).open_from,open_to:JSON.parse(order.company_json).open_to});
+  ok(same(calc,JSON.parse(order.calculation_json)),'Original order calculation differs');
+
+  // A request previously used for any independent invoice must not be
+  // attached retroactively to an order even if its content happens to match.
+  if(!link)ok(!db.rows('SELECT 1 FROM w_request WHERE tenant=? AND request=?',a.tenant,requestId).length,'Document ID conflict');
+  const result=issueInvoice(nested(db),a,command);
+  ok(same(result.calculation,JSON.parse(order.calculation_json)),'Original order calculation differs');
+  if(link)ok(result.id===link.invoice_id,'Document ID conflict');
+  else{db.run('INSERT INTO w_trade_link VALUES(?,?,?,?)',a.tenant,id,result.id,requestId);audit(db,a,'trade.invoice',id);}
+  return result;
+ });
+}
+function tradeVisible(a,kind){return financial(a)||a.role==='sales'&&kind!=='Purchase Order'||a.role==='purchasing'&&kind==='Purchase Order';}
+function tradeState(db,a){
+ return db.rows('SELECT t.*,l.invoice_id,(SELECT q.id FROM w_trade q WHERE q.tenant=t.tenant AND q.original=t.id) next_order FROM w_trade t LEFT JOIN w_trade_link l ON l.tenant=t.tenant AND l.order_id=t.id WHERE t.tenant=? ORDER BY t.rowid DESC',a.tenant).filter(r=>tradeVisible(a,r.kind)).map(r=>({id:r.id,kind:r.kind,date:r.date,party:JSON.parse(r.party_json),lines:JSON.parse(r.lines_json),calculation:JSON.parse(r.calculation_json),original:r.original,linkedInvoice:r.invoice_id,linkedOrder:r.next_order,command:JSON.parse(r.request_json)}));
+}
 function canSee(a,kind){return financial(a)||a.role==='sales'&&['Sales Invoice','Sales Return'].includes(kind)||a.role==='purchasing'&&['Purchase Invoice','Purchase Return'].includes(kind);}
 function docs(db,a,c){
  const auth=authority(db,a,c);
- return db.rows('SELECT d.id,d.kind,d.date,d.result,m.party_json,m.lines_json,m.actor,m.created FROM p_doc d JOIN w_meta m ON m.tenant=d.tenant AND m.id=d.id WHERE d.tenant=? AND d.sealed=1 ORDER BY d.rowid DESC',a.tenant).filter(r=>canSee(a,r.kind)).map(r=>{
+ return db.rows('SELECT d.id,d.kind,d.date,d.result,m.party_json,m.lines_json,m.actor,m.created,t.order_id FROM p_doc d JOIN w_meta m ON m.tenant=d.tenant AND m.id=d.id LEFT JOIN w_trade_link t ON t.tenant=d.tenant AND t.invoice_id=d.id WHERE d.tenant=? AND d.sealed=1 ORDER BY d.rowid DESC',a.tenant).filter(r=>canSee(a,r.kind)).map(r=>{
   const result=JSON.parse(r.result),note=['Sales Return','Purchase Return'].includes(r.kind),invoice=['Sales Invoice','Purchase Invoice'].includes(r.kind);
-  return {id:r.id,kind:r.kind,date:r.date,party:JSON.parse(r.party_json),lines:JSON.parse(r.lines_json),calculation:result.calculation??null,outstanding:invoice?invoiceOutstanding(db,auth,r.id):note?referenceReturnBalance(db,auth,r.id):null,original:result.original??result.ple?.invoice??null,gl:financial(a)?result.gl:[],stocks:financial(a)?result.stocks??(result.stock?[result.stock]:[]):[],amountMinor:r.kind==='Payment Entry'?Math.abs(result.ple.amountMinor):null,paymentType:r.kind==='Payment Entry'?(result.paymentType??'Receive'):null,returnedLines:result.returnLink?.lines??[]};
+  return {id:r.id,kind:r.kind,date:r.date,party:JSON.parse(r.party_json),lines:JSON.parse(r.lines_json),calculation:result.calculation??null,outstanding:invoice?invoiceOutstanding(db,auth,r.id):note?referenceReturnBalance(db,auth,r.id):null,original:result.original??result.ple?.invoice??null,gl:financial(a)?result.gl:[],stocks:financial(a)?result.stocks??(result.stock?[result.stock]:[]):[],amountMinor:r.kind==='Payment Entry'?Math.abs(result.ple.amountMinor):null,paymentType:r.kind==='Payment Entry'?(result.paymentType??'Receive'):null,commercialReference:r.order_id,returnedLines:result.returnLink?.lines??[]};
  });
 }
 export function workspaceState(db,a){
@@ -145,10 +222,17 @@ export function workspaceState(db,a){
  const parties=db.rows('SELECT code,kind,name,vat,city FROM w_party WHERE tenant=? ORDER BY kind,code',a.tenant).filter(r=>financial(a)||a.role==='sales'&&r.kind==='Customer'||a.role==='purchasing'&&r.kind==='Supplier');
  const ledger=financial(a)?db.rows('SELECT account,SUM(debit) debit,SUM(credit) credit FROM p_gl WHERE tenant=? GROUP BY account ORDER BY account',a.tenant):[];
  const stocks=db.rows('SELECT s.item,s.warehouse,s.balance_qty qty,s.balance_value value,s.rate FROM p_stock s WHERE s.tenant=? AND s.seq=(SELECT MAX(x.seq) FROM p_stock x WHERE x.tenant=s.tenant AND x.item=s.item AND x.warehouse=s.warehouse) ORDER BY s.item,s.warehouse',a.tenant).map(r=>financial(a)?r:{item:r.item,warehouse:r.warehouse,qty:r.qty,value:null,rate:null});
- return {ok:true,user:{login:a.login,role:a.role},capabilities:CAP[a.role],company:c,items,parties,warehouses:db.rows('SELECT code,name FROM w_warehouse WHERE tenant=? ORDER BY code',a.tenant),documents:c?docs(db,a,c):[],ledger,stocks,accounts:financial(a)?Object.values(ACCOUNTS):[]};
+ return {ok:true,user:{login:a.login,role:a.role},capabilities:CAP[a.role],company:c,items,parties,warehouses:db.rows('SELECT code,name FROM w_warehouse WHERE tenant=? ORDER BY code',a.tenant),documents:c?docs(db,a,c):[],commercial:c?tradeState(db,a):[],ledger,stocks,accounts:financial(a)?Object.values(ACCOUNTS):[]};
 }
 export function workspacePrint(db,a,id){
- actor(a);code(id);const d=db.rows('SELECT kind,date,result FROM p_doc WHERE tenant=? AND id=? AND sealed=1',a.tenant,id)[0],m=meta(db,a,id);
+ actor(a);code(id);
+ const trade=tradeRow(db,a,id);
+ if(trade){
+  if(!tradeVisible(a,trade.kind))return null;
+  const c=JSON.parse(trade.calculation_json),company=JSON.parse(trade.company_json),party=JSON.parse(trade.party_json),lines=JSON.parse(trade.lines_json),cmd=JSON.parse(trade.request_json);
+  return renderReferencePrintPreview({operationalWorkspace:true,tenant:a.tenant,id,date:trade.date,type:trade.kind,currency:'SAR',company:company.legal_name,party:party.name,subtotalMinor:c.subtotalMinor,discountMinor:c.discountMinor,netMinor:c.netMinor,taxMinor:c.taxMinor,totalMinor:c.totalMinor,taxInclusive:cmd.included===true,lines:lines.map((l,i)=>({code:l.item,name:l.name,uom:l.uom,qty:l.quantity,unitMinor:c.lines[i].unitMinor,amountMinor:c.lines[i].amountMinor,netMinor:c.lines[i].netMinor}))},{tenant:a.tenant,capabilities:['print:preview']});
+ }
+ const d=db.rows('SELECT kind,date,result FROM p_doc WHERE tenant=? AND id=? AND sealed=1',a.tenant,id)[0],m=meta(db,a,id);
  if(!d||!m||!canSee(a,d.kind) )return null;
  const r=JSON.parse(d.result),c=r.calculation,party=JSON.parse(m.party_json),company=JSON.parse(m.company_json),lines=JSON.parse(m.lines_json);
  if(d.kind==='Payment Entry')return renderReferencePaymentVoucher({tenant:a.tenant,id,date:d.date,company:company.legal_name,party:party.name,invoice:r.ple.invoice,amountMinor:Math.abs(r.ple.amountMinor),direction:r.paymentType??'Receive',currency:'SAR'},{tenant:a.tenant,capabilities:['print:preview']});
@@ -157,14 +241,16 @@ export function workspacePrint(db,a,id){
 }
 export function workspaceExport(db,a){
  need(a,'backup');
- const tables=['w_company','w_warehouse','w_party','w_item','p_doc','p_gl','p_ple','p_stock','p_fifo','p_return','p_return_line','w_request','w_meta','w_seq','w_audit'];
- return db.transaction(()=>({format:'NEXT-workspace-export-v1',schemaVersion:3,tenant:a.tenant,exportedAt:isoNow(),data:Object.fromEntries(tables.map(t=>[t,db.rows('SELECT * FROM '+t+' WHERE tenant=?',a.tenant)]))}));
+ const tables=RESTORE_TABLES;
+ return db.transaction(()=>({format:'NEXT-workspace-export-v1',schemaVersion:4,tenant:a.tenant,exportedAt:isoNow(),data:Object.fromEntries(tables.map(t=>[t,db.rows('SELECT * FROM '+t+' WHERE tenant=?',a.tenant)]))}));
 }
 
 // Restore only into a completely empty, independently authenticated owner
 // workspace. Rebuild the financial tables from the immutable request log
 // using the native-parity engine; never trust imported ledger/stock totals.
-const RESTORE_TABLES=['w_company','w_warehouse','w_party','w_item','p_doc','p_gl','p_ple','p_stock','p_fifo','p_return','p_return_line','w_request','w_meta','w_seq','w_audit'];
+const BASE_RESTORE_TABLES=['w_company','w_warehouse','w_party','w_item','p_doc','p_gl','p_ple','p_stock','p_fifo','p_return','p_return_line','w_request','w_meta','w_seq','w_audit'];
+const TRADE_TABLES=['w_trade','w_trade_seq','w_trade_link'];
+const RESTORE_TABLES=[...BASE_RESTORE_TABLES,...TRADE_TABLES];
 const FINANCIAL_TABLES=['p_doc','p_gl','p_ple','p_stock','p_fifo','p_return','p_return_line','w_seq'];
 const same=(a,b)=>canonical(a)===canonical(b);
 const allKeys=(v,keys)=>exact(v,keys)&&Object.keys(v).length===keys.length;
@@ -186,8 +272,8 @@ function insertRow(db,table,row){
 }
 export function restoreWorkspace(db,a,archive){
  need(a,'backup');
- ok(allKeys(archive,['format','schemaVersion','tenant','exportedAt','data'])&&archive.format==='NEXT-workspace-export-v1'&&archive.schemaVersion===3&&/^WS-[a-f0-9-]{36}$/.test(archive.tenant)&&validTime(archive.exportedAt)&&allKeys(archive.data,RESTORE_TABLES),'Invalid workspace archive');
- const src=archive.tenant,data=archive.data;
+ ok(allKeys(archive,['format','schemaVersion','tenant','exportedAt','data'])&&archive.format==='NEXT-workspace-export-v1'&&[3,4].includes(archive.schemaVersion)&&/^WS-[a-f0-9-]{36}$/.test(archive.tenant)&&validTime(archive.exportedAt)&&allKeys(archive.data,archive.schemaVersion===3?BASE_RESTORE_TABLES:RESTORE_TABLES),'Invalid workspace archive');
+ const src=archive.tenant,data=archive.schemaVersion===3?{...archive.data,w_trade:[],w_trade_seq:[],w_trade_link:[]}:archive.data;
  ok(data.w_company.length===1&&data.p_doc.length<=1000,'Invalid archive workspace size');
  for(const t of RESTORE_TABLES){
   const rows=data[t];ok(Array.isArray(rows)&&rows.length<=100000&&rows.every(r=>r&&typeof r==='object'&&!Array.isArray(r)&&r.tenant===src),'Invalid archive tenant or table');
@@ -207,7 +293,7 @@ export function restoreWorkspace(db,a,archive){
    insertRow(db,'w_item',mapped(r));
   }
   const auditRows=data.w_audit.slice().sort((x,y)=>x.seq-y.seq);
-  const actions=['company.create','company.update','warehouse.save','party.save','item.save','invoice.post','receipt.post','supplier.payment','return.post','backup.restore'];
+  const actions=['company.create','company.update','warehouse.save','party.save','item.save','invoice.post','receipt.post','supplier.payment','return.post','backup.restore','trade.create','trade.invoice'];
   ok(auditRows.length>0&&auditRows[0].action==='company.create','Invalid archive audit history');
   for(let i=0;i<auditRows.length;i++){const r=auditRows[i];ok(r.seq===i+1&&actions.includes(r.action)&&typeof r.actor==='string'&&r.actor.length>0&&r.actor.length<=120&&typeof r.entity==='string'&&r.entity.length>0&&r.entity.length<=256&&validTime(r.created),'Invalid archive audit sequence');}
   const events=auditRows.filter(r=>['invoice.post','receipt.post','supplier.payment','return.post'].includes(r.action));
@@ -250,6 +336,31 @@ export function restoreWorkspace(db,a,archive){
    ok(!alloc.prior&&alloc.id===d.id&&d.date===v.date&&result.id===d.id,'Invalid archive document number');
    insertRow(db,'w_meta',{...mapped(m),party_json:JSON.stringify(mapped(party)),company_json:JSON.stringify(mapped(snapshot))});
    insertRow(db,'w_request',mapped(req));
+  }
+  const commercialEvents=auditRows.filter(r=>r.action==='trade.create');
+  ok(commercialEvents.length===data.w_trade.length&&commercialEvents.length<=1000&&new Set(commercialEvents.map(r=>r.entity)).size===commercialEvents.length,'Invalid commercial audit history');
+  const tradeMap=new Map(data.w_trade.map(r=>[r.id,r]));ok(tradeMap.size===commercialEvents.length,'Invalid commercial archive rows');
+  for(const e of commercialEvents){
+   const row=tradeMap.get(e.entity);ok(row&&row.actor===e.actor&&validTime(row.created),'Invalid commercial record');
+   const v=JSON.parse(row.request_json),party=JSON.parse(row.party_json),snapshot=JSON.parse(row.company_json),display=JSON.parse(row.lines_json);
+   ok(row.request_json===canonical(v)&&row.request_id===v.requestId&&row.kind===v.kind&&row.date===v.date&&row.original===v.original,'Invalid commercial request');
+   assertCompanySnapshot(snapshot,src);assertPartySnapshot(party,src);
+   ok(party.code===v.party&&party.kind===(v.kind==='Purchase Order'?'Supplier':'Customer')&&data.w_party.some(p=>p.code===party.code&&p.kind===party.kind),'Invalid commercial party snapshot');
+   // Commercial records may predate a policy change before the first
+   // invoice, so re-evaluate using their own historical tax/period snapshot.
+   const {calc,display:expected}=tradeCalc(db,a,v,snapshot),prior=verifyTradeOrigin(db,a,v);
+   ok(same(calc,JSON.parse(row.calculation_json))&&Array.isArray(display)&&display.length===expected.length,'Invalid commercial calculation');
+   for(let i=0;i<display.length;i++){text(display[i].name);ok(same({...expected[i],name:display[i].name},display[i]),'Invalid commercial line snapshot');}
+   if(prior)ok(same(JSON.parse(prior.calculation_json),calc)&&same(JSON.parse(prior.party_json),mapped(party))&&same(JSON.parse(prior.company_json),mapped(snapshot))&&same(JSON.parse(prior.lines_json),display),'Invalid converted quotation snapshot');
+   ok(allocateTrade(db,a,v.kind,v.date)===row.id,'Invalid commercial number');
+   insertRow(db,'w_trade',{...mapped(row),party_json:JSON.stringify(mapped(party)),company_json:JSON.stringify(mapped(snapshot))});
+  }
+  ok(sameRows(db.rows('SELECT * FROM w_trade_seq WHERE tenant=?',a.tenant),data.w_trade_seq.map(mapped)),'Invalid commercial sequence');
+  const linkEvents=auditRows.filter(r=>r.action==='trade.invoice');ok(linkEvents.length===data.w_trade_link.length&&new Set(linkEvents.map(r=>r.entity)).size===linkEvents.length,'Invalid commercial invoice history');
+  for(const l of data.w_trade_link){
+   const e=linkEvents.find(x=>x.entity===l.order_id),order=tradeRow(db,a,l.order_id),req=requests.get(l.invoice_id),doc=sourceDocs.get(l.invoice_id);
+   ok(e&&order&&['Sales Order','Purchase Order'].includes(order.kind)&&req&&doc&&req.request===l.request_id&&doc.date>=order.date&&req.payload===canonical(invoiceCommandForOrder(order,l.request_id,doc.date))&&same(JSON.parse(doc.result).calculation,JSON.parse(order.calculation_json)),'Invalid archived order invoice link');
+   insertRow(db,'w_trade_link',mapped(l));
   }
   for(const t of FINANCIAL_TABLES)ok(sameRows(db.rows('SELECT * FROM '+t+' WHERE tenant=?',a.tenant),data[t].map(mapped)),'Invalid archive financial parity: '+t);
   for(const r of auditRows)insertRow(db,'w_audit',mapped(r));
