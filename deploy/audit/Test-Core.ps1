@@ -1,13 +1,15 @@
 # Fresh, private test stack: never run accounting fixtures on preview or original data.
 [CmdletBinding()]
-param([string]$DockerDirectory='D:\ERPNext-Docker',[ValidatePattern('^[a-z0-9]{1,12}$')][string]$RunId='first',
+param([string]$DockerDirectory='D:\ERPNext-Docker',[ValidatePattern('^[a-z0-9]{1,12}$')][string]$RunId='first',[string]$CandidateCompose='',
     [ValidateSet('Target Detail','Quotation','Sales Order','Sales Invoice','Purchase Order','Purchase Receipt','Purchase Invoice','Payment Entry','Journal Entry','Stock Entry','Lead','Opportunity','Customer','Campaign','Material Request','Request for Quotation','Supplier Quotation','Delivery Note','Bank Transaction','Payment Reconciliation','Bank Reconciliation Tool','Bank Clearance','Stock Reconciliation','Landed Cost Voucher','Item','Warehouse','Asset','Asset Depreciation Schedule','Asset Maintenance','Asset Repair','Project','Timesheet','Subcontracting Order','Subcontracting Receipt','BOM','Work Order','Quality Inspection','Issue','Maintenance Schedule','Maintenance Visit','POS Invoice','POS Opening Entry','POS Closing Entry','Subscription','Budget','Period Closing Voucher','Sales Taxes and Charges Template','Purchase Taxes and Charges Template','Tax Withholding Category','Dunning','Supplier','Contract','Company','Accounting Dimension','Serial and Batch Bundle')][string[]]$Suites=@('Target Detail','Quotation','Sales Order','Sales Invoice','Purchase Order','Purchase Receipt','Purchase Invoice','Payment Entry','Journal Entry','Stock Entry','Lead','Opportunity','Customer','Campaign','Material Request','Request for Quotation','Supplier Quotation','Delivery Note','Bank Transaction','Payment Reconciliation','Bank Reconciliation Tool','Bank Clearance','Stock Reconciliation','Landed Cost Voucher','Item','Warehouse','Asset','Asset Depreciation Schedule','Asset Maintenance','Asset Repair','Project','Timesheet','Subcontracting Order','Subcontracting Receipt','BOM','Work Order','Quality Inspection','Issue','Maintenance Schedule','Maintenance Visit','POS Invoice','POS Opening Entry','POS Closing Entry','Subscription','Budget','Period Closing Voucher','Sales Taxes and Charges Template','Purchase Taxes and Charges Template','Tax Withholding Category','Dunning','Supplier','Contract','Company','Accounting Dimension','Serial and Batch Bundle'))
 $ErrorActionPreference='Stop'
+. (Join-Path $PSScriptRoot '..\preview\Compose-Isolation.ps1')
 function Assert-Native([string]$Task) {
     if ($LASTEXITCODE -ne 0) { throw "$Task failed (exit $LASTEXITCODE)." }
 }
 $repo=(Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 $compose=Join-Path $DockerDirectory 'sumou-preview.yml'
+if ($CandidateCompose) { $compose=(Resolve-Path -LiteralPath $CandidateCompose).Path; if ([IO.Path]::GetFileName($compose) -notmatch '^sumou-preview-[a-f0-9]{12}\.yml$') {throw 'Expected a revision-specific candidate Compose file.'} }
 if (-not (Test-Path -LiteralPath $compose -PathType Leaf)) { throw 'Preview Compose not found.' }
 $yaml=[IO.File]::ReadAllText($compose)
 $tags=@([regex]::Matches($yaml,'(?m)^\s*image:\s*(sumou-erp-preview:[0-9a-f]{12})\s*$') | ForEach-Object {$_.Groups[1].Value} | Select-Object -Unique)
@@ -22,29 +24,13 @@ git -C $repo merge-base --is-ancestor $revision $head
 Assert-Native 'Verify deployed image revision is an ancestor'
 $diff=@(git -C $repo diff --name-only $revision $head -- erpnext/)
 Assert-Native 'Compare deployed and local ERPNext source'
-if ($diff.Count -gt 0) { throw 'Update the preview to the latest ERPNext source before testing.' }
+if ($diff.Count -gt 0) { throw 'Build the latest ERPNext source as an isolated candidate before testing.' }
 docker image inspect $image --format '{{.Id}}'
 Assert-Native 'Check deployed image'
 $project="sumou-regression-$revision-$RunId"
-# Inspect resolved resource names before creating any containers.
-$raw=@(docker compose -p $project -f $compose config --format json)
-Assert-Native 'Resolve isolated test stack'
-$config=($raw -join [Environment]::NewLine) | ConvertFrom-Json
-foreach($group in @($config.volumes,$config.networks)) {
-    foreach($property in $group.PSObject.Properties) {
-        $resource=$property.Value
-        if ($resource.external -or -not $resource.name.StartsWith($project+'_')) {
-            throw "Non-isolated resource: $($property.Name)"
-        }
-    }
-}
-foreach($name in @('backend','configurator','create-site','db','redis-cache','redis-queue')) {
-    $service=$config.services.PSObject.Properties[$name].Value
-    if (-not $service -or $service.container_name -or $service.ports) { throw "Unsafe test service: $name" }
-    foreach($v in @($service.volumes | Where-Object {$_})) {
-        if ($v.type -ne 'volume' -or -not $config.volumes.PSObject.Properties[$v.source]) { throw "Unexpected mount: $name" }
-    }
-}
+# Resolve and validate the complete model before creating any test resources.
+$null=Get-NextResolvedCompose -Project $project -Compose $compose -AppImage $image
+Assert-NextDockerOwnership -Project $project -Fresh
 $containers=@(docker ps -aq --filter "label=com.docker.compose.project=$project")
 Assert-Native 'Check existing test containers'
 $volumes=@(docker volume ls -q --filter "label=com.docker.compose.project=$project")
@@ -77,8 +63,8 @@ Assert-Native 'Build test-only dependencies'
 $testCompose=Join-Path $reportDir 'test-compose.yml'
 [IO.File]::WriteAllText($testCompose,$yaml.Replace($image,$testImage),(New-Object System.Text.UTF8Encoding($false)))
 $compose=$testCompose
-docker compose -p $project -f $compose config --quiet
-Assert-Native 'Validate test-only compose'
+$null=Get-NextResolvedCompose -Project $project -Compose $compose -AppImage $testImage
+Assert-NextDockerOwnership -Project $project -Fresh
 Write-Host "Isolated project: $project. No web port is started."
 try {
     docker compose -p $project -f $compose up -d db redis-cache redis-queue configurator create-site

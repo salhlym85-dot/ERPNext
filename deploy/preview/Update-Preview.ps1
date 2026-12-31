@@ -1,14 +1,16 @@
 # Update only the isolated preview created by Start-Preview.ps1.
 [CmdletBinding()]
-param([string]$DockerDirectory='D:\ERPNext-Docker',[string]$Site='frontend')
+param([string]$DockerDirectory='D:\ERPNext-Docker',[string]$Site='frontend',[switch]$BuildOnly)
 $ErrorActionPreference='Stop'
+. (Join-Path $PSScriptRoot 'Compose-Isolation.ps1')
+if ($Site -cne 'frontend') { throw 'Preview site must be frontend.' }
 function Assert-Native([string]$Task) {
     if ($LASTEXITCODE -ne 0) { throw "$Task failed (exit code $LASTEXITCODE)." }
 }
 $repo=(Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 $branch=git -C $repo branch --show-current
 Assert-Native 'Read branch'
-if ($branch -ne 'sumou-custom') { throw 'Expected sumou-custom branch.' }
+if ($branch -ne 'sumou-custom' -and (-not $BuildOnly -or $branch -notmatch '^dot/next-[a-z0-9-]+$')) { throw 'Expected sumou-custom or an explicit NEXT build-only feature branch.' }
 $dirty=@(git -C $repo status --porcelain)
 Assert-Native 'Check working tree'
 if ($dirty.Count -gt 0) { throw 'Local checkout has uncommitted changes. No update performed.' }
@@ -25,9 +27,13 @@ $imageMatches=[regex]::Matches($yaml,'(?m)^\s*image:\s*(sumou-erp-preview:[0-9a-
 $tags=@($imageMatches | ForEach-Object {$_.Groups[1].Value} | Select-Object -Unique)
 if ($imageMatches.Count -lt 8 -or $tags.Count -ne 1 -or $yaml -notmatch '"127\.0\.0\.1:8081:8080"') { throw 'Unexpected preview configuration; no change made.' }
 $oldImage=$tags[0]
+$null=Get-NextResolvedCompose -Project $project -Compose $compose -AppImage $oldImage
+Assert-NextDockerOwnership -Project $project
 if ($oldImage -eq $image) { Write-Host 'Preview configuration already targets this revision. Check service status.'; exit 0 }
-docker compose -p $project -f $compose exec -T backend bench --site $Site list-apps
-Assert-Native 'Check existing preview site'
+if (-not $BuildOnly) {
+    docker compose -p $project -f $compose exec -T backend bench --site $Site list-apps
+    Assert-Native 'Check existing preview site'
+}
 $changes=@(git -C $repo diff --no-renames --name-status $base HEAD -- erpnext/)
 Assert-Native 'List changed source files'
 $paths=@()
@@ -138,8 +144,13 @@ try {
 $candidate=Join-Path $DockerDirectory "sumou-preview-$commit.yml"
 $backup=Join-Path $DockerDirectory ("sumou-preview-before-"+$oldImage.Split(':')[1]+".yml")
 [IO.File]::WriteAllText($candidate,$yaml.Replace($oldImage,$image),$utf8)
-docker compose -p $project -f $candidate config --quiet
-Assert-Native 'Validate candidate Compose'
+$null=Get-NextResolvedCompose -Project $project -Compose $candidate -AppImage $image
+$null=Get-NextResolvedCompose -Project $project -Compose $compose -AppImage $oldImage
+Assert-NextDockerOwnership -Project $project
+if ($BuildOnly) {
+    Write-Host "Candidate image and Compose validated, no preview services modified: $candidate"
+    exit 0
+}
 $services=@('frontend','scheduler','queue-long','queue-short','websocket','backend')
 # Pause writers before backing up. The backend remains running for the backup command.
 docker compose -p $project -f $compose stop frontend scheduler queue-long queue-short websocket

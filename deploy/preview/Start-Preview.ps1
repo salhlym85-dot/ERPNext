@@ -2,6 +2,7 @@
 [CmdletBinding()]
 param([string]$DockerDirectory = 'D:\ERPNext-Docker')
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'Compose-Isolation.ps1')
 function Assert-Native([string]$Task) {
     if ($LASTEXITCODE -ne 0) { throw "$Task failed (exit code $LASTEXITCODE)." }
 }
@@ -73,8 +74,8 @@ $preview = Join-Path $DockerDirectory 'sumou-preview.yml'
 if (Test-Path -LiteralPath $preview) { throw "Preview Compose file already exists: $preview. Inspect it before continuing." }
 $yaml = $yaml.Replace($baseImage, $image).Replace('"8080:8080"', '"127.0.0.1:8081:8080"')
 [IO.File]::WriteAllText($preview, $yaml, $utf8)
-docker compose -p $project -f $preview config --quiet
-Assert-Native 'Validate preview Compose'
+$null=Get-NextResolvedCompose -Project $project -Compose $preview -AppImage $image
+Assert-NextDockerOwnership -Project $project -Fresh
 docker compose -p $project -f $preview up -d
 Assert-Native 'Start preview'
 Write-Host 'Preview services started; check create-site logs before signing in.'
