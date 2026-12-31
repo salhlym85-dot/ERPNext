@@ -90,8 +90,8 @@ async function login(page){
       const first=page.locator('.next-module-tile:visible').first();
       const shell=await first.getAttribute('data-next-shell');
       await first.click();
-      await page.waitForFunction(s=>frappe.app.sidebar.current_module===s&&String(frappe.get_route()[0]).toLowerCase()!=='desktop',shell,{timeout:20000});
-      await page.evaluate(()=>frappe.set_route('desktop'));
+      await page.waitForFunction(s=>frappe.app.sidebar.current_module===s&&!['','desktop'].includes(String(frappe.get_route()[0]).toLowerCase()),shell,{timeout:20000});
+      await page.evaluate(()=>frappe.set_route(''));
       await page.locator('.next-module-launcher:visible').waitFor({timeout:20000});
     });
     for(const [section,types] of Object.entries(routes)) for(const dt of types) {

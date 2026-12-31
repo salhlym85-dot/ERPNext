@@ -101,13 +101,13 @@
   }
   function renderLauncher(desktop){
     const route=frappe.get_route?.()||[];
-    if(String(route[0]||"").toLowerCase()!=="desktop")return;
+    if(!["","desktop"].includes(String(route[0]||"").toLowerCase()))return;
     const host=desktop?.wrapper?.length?desktop.wrapper:$(".desktop-container:visible").first();
     if(!host?.length||!host.is(":visible"))return;
     const entries=Object.entries(frappe.boot?.module_sidebars||{}).filter(([shell,mod])=>
       ["erpnext","hrms"].includes(mod.app)&&mod.items?.length&&
       frappe.app.sidebar.module_landing_route(shell));
-    const priority=["Accounts","Selling","Buying","Stock","Manufacturing","Projects","Assets","CRM","Support","Quality Management","HR","Payroll","Setup"];
+    const priority=["Accounts","Selling","Buying","Stock","Manufacturing","Projects","Assets","CRM","Support","Quality","HR","Payroll","Setup"];
     const rank=module=>{const i=priority.indexOf(module);return i<0?priority.length:i};
     entries.sort((a,b)=>rank(a[1].module)-rank(b[1].module)||String(a[1].label||a[0]).localeCompare(String(b[1].label||b[0])));
     const prior=host.children(".next-module-launcher");
