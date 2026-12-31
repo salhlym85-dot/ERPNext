@@ -4,12 +4,13 @@
 // ERPNext. Actor/file namespaces and row tenant keys both isolate data.
 import {initializePosting,postReferencePhysicalFulfillment,postReferencePhysicalReturn,postReferenceFulfillmentBilling,postReferenceFulfillmentCredit,postReferenceAllocatedPayment,postReferenceCreditAllocation,postReferenceCreditRefund,postReferenceAdvance,referenceAdvanceBalance,postReferenceInvoice,postReferenceReceipt,postReferenceSupplierPayment,postReferenceStockEntry,postReferenceReturn,invoiceOutstanding,referenceReturnBalance} from '../src/reference-posting.mjs';
 import {initializeAccounting,ensureReceiptClearingAccount,seedAccountingChart,addAccountingAccount,postGeneralJournal,readJournal,CORE_CHART} from './accounting-engine.mjs';
+import {initializeExpenses,postDirectExpense,reverseDirectExpense,expenseState,verifyExpenseArchive} from './expense-engine.mjs';
 import {initializeBank,importBankStatement,postBankAllocation,releaseBankAllocation,bankState} from './bank-engine.mjs';
 import {planReservation,assertReservedWithdrawal,planFullReservationConsumption} from './reservation-engine.mjs';
 import {planPhysicalFulfillment,planFulfillmentBilling,planDeliveryReservationConsumption} from './fulfillment-engine.mjs';
 import {planStockCount,finishStockCount} from './stock-count-engine.mjs';
 import {calculateReferenceInvoice} from '../src/exact-invoice-calculation.mjs';
-import {renderReferencePrintPreview,renderReferencePaymentVoucher,renderReferenceAllocationVoucher,renderReferenceAdvanceVoucher} from '../src/reference-print-preview.mjs';
+import {renderReferencePrintPreview,renderReferencePaymentVoucher,renderReferenceAllocationVoucher,renderReferenceAdvanceVoucher,renderReferenceExpenseVoucher} from '../src/reference-print-preview.mjs';
 const ok=(v,msg)=>{if(!v)throw Error(msg);};
 const code=v=>{ok(typeof v==='string'&&/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,95}$/.test(v),'Invalid code');return v;};
 const text=(v,max=120)=>{ok(typeof v==='string'&&v.trim().length>0&&v.trim().length<=max&&!/[\u0000-\u001f\u007f]/.test(v),'Invalid text');return v.trim();};
@@ -58,7 +59,7 @@ const s=[
   "CREATE TRIGGER IF NOT EXISTS "+t+"_delete BEFORE DELETE ON "+t+" BEGIN SELECT RAISE(ABORT,'Immutable workspace record'); END"])
 ];
 export function initializeWorkspace(db){
- initializePosting(db);initializeAccounting(db);initializeBank(db);
+ initializePosting(db);initializeAccounting(db);initializeBank(db);initializeExpenses(db);
  db.transaction(()=>{for(const q of s)db.run(q);
   // Add chart only for previously configured workspaces on migration.
   // The static source-document account labels/rows remain unmodified.
@@ -609,8 +610,16 @@ export function createWorkspaceAccount(db,a,v){
  need(a,'chartAdmin');return db.transaction(()=>{const result=addAccountingAccount(nested(db),accountingAuthority(a,company(db,a)),v);audit(db,a,'account.create',result);return result;});
 }
 export function postWorkspaceJournal(db,a,v){
- need(a,'journal');return db.transaction(()=>{const j=postGeneralJournal(nested(db),accountingAuthority(a,company(db,a)),v);if(!j.replayed)audit(db,a,'journal.post',j.id);return j;});
+ need(a,'journal');return db.transaction(()=>{if(v?.kind==='Reversal')ok(!db.rows('SELECT 1 FROM e_expense WHERE tenant=? AND id=?',a.tenant,v.original).length,'Expense must be reversed through its original document');const j=postGeneralJournal(nested(db),accountingAuthority(a,company(db,a)),v);if(!j.replayed)audit(db,a,'journal.post',j.id);return j;});
 }
+function expenseAuthority(a,c){const auth=accountingAuthority(a,c);return {...auth,capabilities:[...auth.capabilities,'expense:post']};}
+function workspaceExpenseMutation(db,a,v,operation,action){
+ need(a,'journal');const c=company(db,a);
+ return db.transaction(()=>{const r=operation(nested(db),expenseAuthority(a,c),v);if(!r.replayed){audit(db,a,'journal.post',r.id);audit(db,a,action,r.id);}return r;});
+}
+export function issueWorkspaceExpense(db,a,v){return workspaceExpenseMutation(db,a,v,postDirectExpense,'expense.post');}
+export function reverseWorkspaceExpense(db,a,v){return workspaceExpenseMutation(db,a,v,reverseDirectExpense,'expense.reverse');}
+export function readWorkspaceExpenses(db,a){actor(a);ok(financial(a),'Permission denied');return expenseState(db,expenseAuthority(a,company(db,a)));}
 function workspaceLedger(db,a){
  return db.rows("SELECT account,SUM(debit) debit,SUM(credit) credit FROM (SELECT account,debit,credit FROM p_gl WHERE tenant=? UNION ALL SELECT x.code||' - '||x.name account,l.debit,l.credit FROM g_line l JOIN g_account x ON x.tenant=l.tenant AND x.code=l.account JOIN g_journal j ON j.tenant=l.tenant AND j.id=l.id WHERE l.tenant=? AND j.sealed=1) GROUP BY account ORDER BY account",a.tenant,a.tenant);
 }
@@ -626,6 +635,13 @@ export function workspaceState(db,a){
 }
 export function workspacePrint(db,a,id){
  actor(a);code(id);
+ const expenseReverse=db.rows('SELECT * FROM e_reversal WHERE tenant=? AND id=?',a.tenant,id)[0],expense=db.rows('SELECT * FROM e_expense WHERE tenant=? AND id=?',a.tenant,expenseReverse?.original??id)[0];
+ if(expense){
+  if(!financial(a))return null;
+  const v=JSON.parse(expense.input),p=JSON.parse(expense.result),r=expenseReverse?JSON.parse(expenseReverse.input):null;
+  const label=code=>{const row=db.rows('SELECT name FROM g_account WHERE tenant=? AND code=?',a.tenant,code)[0];ok(row,'Missing expense account');return code+' - '+row.name;};
+  return renderReferenceExpenseVoucher({tenant:a.tenant,id,kind:r?'Expense Reversal':'Paid Expense',company:expense.company_name,date:r?.date??v.date,payee:v.payee,reference:v.reference,memo:v.memo,account:label(v.account),amountMinor:p.total,currency:'SAR',lines:p.lines.filter(l=>l.debit>0).map(l=>({account:label(l.account),amountMinor:l.debit})),...(r?{original:expense.id,reason:r.reason}:{})},{tenant:a.tenant,capabilities:['print:preview']});
+ }
  const trade=tradeRow(db,a,id);
  if(trade){
   if(!tradeVisible(a,trade.kind))return null;
@@ -653,7 +669,7 @@ export function workspacePrint(db,a,id){
 export function workspaceExport(db,a){
  need(a,'backup');
  const tables=RESTORE_TABLES;
- return db.transaction(()=>({format:'NEXT-workspace-export-v1',schemaVersion:16,tenant:a.tenant,exportedAt:isoNow(),data:Object.fromEntries(tables.map(t=>[t,db.rows('SELECT * FROM '+t+' WHERE tenant=?',a.tenant)]))}));
+ return db.transaction(()=>({format:'NEXT-workspace-export-v1',schemaVersion:17,tenant:a.tenant,exportedAt:isoNow(),data:Object.fromEntries(tables.map(t=>[t,db.rows('SELECT * FROM '+t+' WHERE tenant=?',a.tenant)]))}));
 }
 
 // Restore only into a completely empty, independently authenticated owner
@@ -670,7 +686,9 @@ const V10_RESTORE_TABLES=[...V9_RESTORE_TABLES,'w_fulfillment'];
 const V11_RESTORE_TABLES=[...V10_RESTORE_TABLES,'w_fulfillment_credit'];
 const V13_RESTORE_TABLES=[...V11_RESTORE_TABLES,'w_fulfillment_return'];
 const BANK_TABLES=['b_statement','b_event','b_line'];
-const RESTORE_TABLES=[...V13_RESTORE_TABLES,...BANK_TABLES];
+const V16_RESTORE_TABLES=[...V13_RESTORE_TABLES,...BANK_TABLES];
+const EXPENSE_TABLES=['e_expense','e_reversal'];
+const RESTORE_TABLES=[...V16_RESTORE_TABLES,...EXPENSE_TABLES];
 const FINANCIAL_TABLES=['p_doc','p_gl','p_ple','p_stock','p_fifo','p_return','p_return_line','w_seq'];
 const same=(a,b)=>canonical(a)===canonical(b);
 const allKeys=(v,keys)=>exact(v,keys)&&Object.keys(v).length===keys.length;
@@ -692,8 +710,8 @@ function insertRow(db,table,row){
 }
 export function restoreWorkspace(db,a,archive){
  need(a,'backup');
- ok(allKeys(archive,['format','schemaVersion','tenant','exportedAt','data'])&&archive.format==='NEXT-workspace-export-v1'&&[3,4,5,6,7,8,9,10,11,12,13,14,15,16].includes(archive.schemaVersion)&&/^WS-[a-f0-9-]{36}$/.test(archive.tenant)&&validTime(archive.exportedAt)&&allKeys(archive.data,archive.schemaVersion===3?BASE_RESTORE_TABLES:archive.schemaVersion===4?V4_RESTORE_TABLES:archive.schemaVersion<=7?V7_RESTORE_TABLES:archive.schemaVersion===8?V8_RESTORE_TABLES:archive.schemaVersion===9?V9_RESTORE_TABLES:archive.schemaVersion===10?V10_RESTORE_TABLES:archive.schemaVersion===11?V11_RESTORE_TABLES:archive.schemaVersion<=13?V13_RESTORE_TABLES:RESTORE_TABLES),'Invalid workspace archive');
- const src=archive.tenant,data={...(archive.schemaVersion<14?{b_statement:[],b_event:[],b_line:[]}:{}),...(archive.schemaVersion<12?{w_fulfillment_return:[]}:{}),...(archive.schemaVersion<11?{w_fulfillment_credit:[]}:{}),...(archive.schemaVersion<10?{w_fulfillment:[]}:{}),...(archive.schemaVersion<9?{w_reservation:[]}:{}),...(archive.schemaVersion<8?{w_count:[]}:{}),...(archive.schemaVersion<5?{g_account:[],g_journal:[],g_line:[],g_sequence:[]}:{}),...(archive.schemaVersion===3?{w_trade:[],w_trade_seq:[],w_trade_link:[]}:{}),...archive.data};
+ ok(allKeys(archive,['format','schemaVersion','tenant','exportedAt','data'])&&archive.format==='NEXT-workspace-export-v1'&&[3,4,5,6,7,8,9,10,11,12,13,14,15,16,17].includes(archive.schemaVersion)&&/^WS-[a-f0-9-]{36}$/.test(archive.tenant)&&validTime(archive.exportedAt)&&allKeys(archive.data,archive.schemaVersion===3?BASE_RESTORE_TABLES:archive.schemaVersion===4?V4_RESTORE_TABLES:archive.schemaVersion<=7?V7_RESTORE_TABLES:archive.schemaVersion===8?V8_RESTORE_TABLES:archive.schemaVersion===9?V9_RESTORE_TABLES:archive.schemaVersion===10?V10_RESTORE_TABLES:archive.schemaVersion===11?V11_RESTORE_TABLES:archive.schemaVersion<=13?V13_RESTORE_TABLES:archive.schemaVersion<=16?V16_RESTORE_TABLES:RESTORE_TABLES),'Invalid workspace archive');
+ const src=archive.tenant,data={...(archive.schemaVersion<17?{e_expense:[],e_reversal:[]}:{}),...(archive.schemaVersion<14?{b_statement:[],b_event:[],b_line:[]}:{}),...(archive.schemaVersion<12?{w_fulfillment_return:[]}:{}),...(archive.schemaVersion<11?{w_fulfillment_credit:[]}:{}),...(archive.schemaVersion<10?{w_fulfillment:[]}:{}),...(archive.schemaVersion<9?{w_reservation:[]}:{}),...(archive.schemaVersion<8?{w_count:[]}:{}),...(archive.schemaVersion<5?{g_account:[],g_journal:[],g_line:[],g_sequence:[]}:{}),...(archive.schemaVersion===3?{w_trade:[],w_trade_seq:[],w_trade_link:[]}:{}),...archive.data};
  ok(data.w_company.length===1&&data.p_doc.length<=1000,'Invalid archive workspace size');
  for(const t of RESTORE_TABLES){
   const rows=data[t];ok(Array.isArray(rows)&&rows.length<=100000&&rows.every(r=>r&&typeof r==='object'&&!Array.isArray(r)&&r.tenant===src),'Invalid archive tenant or table');
@@ -713,7 +731,7 @@ export function restoreWorkspace(db,a,archive){
    insertRow(db,'w_item',mapped(r));
   }
   const auditRows=data.w_audit.slice().sort((x,y)=>x.seq-y.seq);
-  const actions=['company.create','company.update','warehouse.save','party.save','item.save','invoice.post','receipt.post','supplier.payment','return.post','backup.restore','trade.create','trade.invoice','account.create','journal.post','stock.post','stock.count','reservation.post','reservation.consume','account.clearing','fulfillment.post','fulfillment.bill','fulfillment.credit','fulfillment.return','payment.allocate','credit.allocate','credit.refund','advance.post','bank.import','bank.allocate','bank.release'];
+  const actions=['company.create','company.update','warehouse.save','party.save','item.save','invoice.post','receipt.post','supplier.payment','return.post','backup.restore','trade.create','trade.invoice','account.create','journal.post','stock.post','stock.count','reservation.post','reservation.consume','account.clearing','fulfillment.post','fulfillment.bill','fulfillment.credit','fulfillment.return','payment.allocate','credit.allocate','credit.refund','advance.post','bank.import','bank.allocate','bank.release','expense.post','expense.reverse'];
   ok(auditRows.length>0&&auditRows[0].action==='company.create','Invalid archive audit history');
   for(let i=0;i<auditRows.length;i++){const r=auditRows[i];ok(r.seq===i+1&&actions.includes(r.action)&&typeof r.actor==='string'&&r.actor.length>0&&r.actor.length<=120&&typeof r.entity==='string'&&r.entity.length>0&&r.entity.length<=256&&validTime(r.created),'Invalid archive audit sequence');}
   const events=auditRows.filter(r=>['invoice.post','receipt.post','supplier.payment','return.post','stock.post','fulfillment.post','fulfillment.bill','fulfillment.credit','fulfillment.return','payment.allocate','credit.allocate','credit.refund','advance.post'].includes(r.action));
@@ -995,6 +1013,18 @@ export function restoreWorkspace(db,a,archive){
    const {replayed,...produced}=result;ok(!replayed&&same(produced,mapped(row)),'Invalid archived bank event parity');
   }
   for(const t of BANK_TABLES)ok(sameRows(db.rows('SELECT * FROM '+t+' WHERE tenant=?',a.tenant),data[t].map(mapped)),'Invalid bank archive parity '+t);
+  const expenseEvents=auditRows.filter(e=>['expense.post','expense.reverse'].includes(e.action));
+  ok(expenseEvents.length===data.e_expense.length+data.e_reversal.length&&new Set(expenseEvents.map(e=>e.entity)).size===expenseEvents.length,'Invalid expense archive history');
+  for(const e of expenseEvents){
+   const posting=journalById.get(e.entity),row=(e.action==='expense.post'?data.e_expense:data.e_reversal).find(r=>r.id===e.entity);
+   ok(row&&posting&&posting.seq===e.seq-1&&row.actor===posting.actor&&validTime(row.created),'Invalid expense journal chronology');
+   const original=e.action==='expense.reverse'?db.rows('SELECT * FROM e_expense WHERE tenant=? AND id=?',a.tenant,row.original)[0]:null;
+   ok(e.action!=='expense.reverse'||original,'Missing archived expense original');
+   verifyExpenseArchive(db,{...expenseAuthority(a,mapped(c)),login:row.actor},row,e,original);
+   insertRow(db,e.action==='expense.post'?'e_expense':'e_reversal',mapped(row));
+  }
+  for(const expense of data.e_expense){const reversal=data.g_journal.find(j=>j.original===expense.id&&j.kind==='Reversal');ok(!reversal||data.e_reversal.some(r=>r.id===reversal.id&&r.original===expense.id),'Missing expense reversal evidence');}
+  for(const t of EXPENSE_TABLES)ok(sameRows(db.rows('SELECT * FROM '+t+' WHERE tenant=?',a.tenant),data[t].map(mapped)),'Invalid expense archive parity '+t);
   for(const r of auditRows)insertRow(db,'w_audit',mapped(r));
   audit(db,a,'backup.restore',src);
   return {restored:events.length,items:data.w_item.length,parties:data.w_party.length};
