@@ -19,8 +19,8 @@ const scopes={
  purchasing:['supplier-payment']
 };
 const fixed=new Map(Object.entries(scopes).flatMap(([module,routes])=>routes.map(route=>[route,module])));
-const common=new Set(['state','company','settings-read','settings-save','settings-history','message-send','message-mark','messages','note-create','note-revise','notes','notifications','notification-mark','restore','export','branches','branch-create','branch-revise','branch-warehouse']);
-const reads=new Set(['state','settings-read','settings-history','messages','notes','notifications','export','print','expenses','bank-state','hr-read','attendance-read','payroll-preview','payroll-read','claim-read','assets','project-report','task-read','time-read','rental-read','manufacturing-read','pos-read','pos-carts','branches','branch-stock']);
+const common=new Set(['state','company','settings-read','settings-save','settings-history','message-send','message-mark','messages','note-create','note-revise','notes','notifications','notification-mark','confirmation-list','confirmation-create','confirmation-response','restore','export','branches','branch-create','branch-revise','branch-warehouse']);
+const reads=new Set(['state','settings-read','settings-history','messages','notes','notifications','confirmation-list','export','print','expenses','bank-state','hr-read','attendance-read','payroll-preview','payroll-read','claim-read','assets','project-report','task-read','time-read','rental-read','manufacturing-read','pos-read','pos-carts','branches','branch-stock']);
 const product=['sales','purchasing','pos','inventory','rental','manufacturing'];
 const allowed=(a,m)=>(!a.entitlement?.managed||a.entitlement.modules.includes(m))&&(!a.roleProfile||a.roleProfile.viewModules.includes(m)&&(a.roleProfile.costs||['sales','pos','inventory'].includes(m)));
 export function hasModule(a,m){return allowed(a,m);}

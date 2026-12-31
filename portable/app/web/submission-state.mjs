@@ -2,7 +2,7 @@
 // The request is persisted BEFORE sending. A response proving posting is
 // distinct from a refreshed view. A retry always uses the identical bytes.
 // No account credentials, backup phrases or keys enter this store.
-export const FISCAL_PATHS=new Set(['invoice','trade','trade-invoice','receipt','supplier-payment','return','fiscal-activate','fiscal-close']);
+export const FISCAL_PATHS=new Set(['invoice','trade','trade-invoice','receipt','supplier-payment','return','fiscal-activate','fiscal-close','confirmation-create','confirmation-response']);
 export function submissionCoordinator({storage,login,tenant,post,refresh}){
  if(typeof tenant!=='string'||!tenant||typeof login!=='string'||!login)throw Error('Missing workspace identity');
  const storageKey='next.fiscal.pending.v2.'+tenant+'.'+login;let pending=null,running=false;
