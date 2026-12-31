@@ -24,7 +24,7 @@ export function commercialSalesPage(state,v){
 export function commercialTradePage(state,v){
  ok(v&&Object.keys(v).length===5&&['kind','query','from','to','page'].every(k=>Object.hasOwn(v,k))&&['Quotation','Sales Order'].includes(v.kind)&&typeof v.query==='string'&&v.query.length<=120&&typeof v.from==='string'&&typeof v.to==='string'&&(!v.from||iso(v.from))&&(!v.to||iso(v.to))&&(!v.from||!v.to||v.from<=v.to)&&Number.isSafeInteger(v.page)&&v.page>=1&&v.page<=100000,'Invalid sales trade query');
  const q=normalize(v.query),all=state.commercial.filter(x=>x.kind===v.kind&&(!v.from||x.date>=v.from)&&(!v.to||x.date<=v.to)),matching=all.filter(x=>normalize([x.id,x.party.name,x.party.code,x.linkedOrder,x.linkedInvoice,x.date].join(' ')).includes(q));
- const linked=all.filter(x=>v.kind==='Quotation'?x.linkedOrder:x.linkedInvoice||x.progressStatus==='Complete'),pages=Math.max(1,Math.ceil(matching.length/25)),page=Math.min(v.page,pages);
+ const linked=all.filter(x=>v.kind==='Quotation'?x.linkedOrder:x.linkedInvoice||x.billingComplete||x.progressStatus==='Complete'),pages=Math.max(1,Math.ceil(matching.length/25)),page=Math.min(v.page,pages);
  const totalMinor=all.reduce((n,x)=>{ok(Number.isSafeInteger(x.calculation.totalMinor)&&Number.isSafeInteger(n+x.calculation.totalMinor),'Trade amount limit');return n+x.calculation.totalMinor;},0);
  return {...state,commercial:[],tradePage:{kind:v.kind,page,pages,total:matching.length,rows:matching.slice((page-1)*25,page*25),metrics:{count:all.length,totalMinor,linked:linked.length,unlinked:all.length-linked.length}}};
 }

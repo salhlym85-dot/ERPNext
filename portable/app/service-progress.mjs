@@ -5,8 +5,9 @@ const minor=n=>Number.isSafeInteger(n)&&n>=0&&n<=1e12;
 const toPrice=n=>String(Math.floor(n/100))+'.'+String(n%100).padStart(2,'0');
 export function planServiceProgress(order,requested,history,getItem){
  ok(order?.kind==='Sales Order'&&Array.isArray(order.lines)&&order.lines.length>0&&Array.isArray(order.calculation?.lines)&&order.calculation.lines.length===order.lines.length,'Invalid service order');
- ok(order.lines.every(l=>getItem(l.item)?.stock===false),'Progress billing is only for service orders; physical supply uses delivery billing');
- const limit=order.calculation.lines.map(l=>{ok(minor(l.netMinor),'Invalid original consideration');return l.netMinor;});
+ const service=order.lines.map(l=>{const item=getItem(l.item);ok(item&&typeof item.stock==='boolean','Unknown original item policy');return !item.stock;});
+ ok(service.some(Boolean),'No service lines eligible for milestone billing');
+ const limit=order.calculation.lines.map((l,i)=>{ok(minor(l.netMinor),'Invalid original consideration');return service[i]?l.netMinor:0;});
  const used=limit.map(()=>0);
  for(const event of history)for(const l of event.lines){
   ok(Number.isInteger(l.lineIndex)&&l.lineIndex>=0&&l.lineIndex<used.length&&minor(l.netMinor)&&l.netMinor>0,'Invalid prior progress billing');
@@ -15,7 +16,7 @@ export function planServiceProgress(order,requested,history,getItem){
  const seen=new Set();
  ok(Array.isArray(requested)&&requested.length>0&&requested.length<=100,'Invalid progress billing lines');
  const lines=requested.map(l=>{
-  ok(l&&Object.keys(l).length===2&&Number.isInteger(l.lineIndex)&&l.lineIndex>=0&&l.lineIndex<limit.length&&minor(l.netMinor)&&l.netMinor>0&&!seen.has(l.lineIndex),'Invalid or duplicate progress line');
+  ok(l&&Object.keys(l).length===2&&Number.isInteger(l.lineIndex)&&l.lineIndex>=0&&l.lineIndex<limit.length&&service[l.lineIndex]&&minor(l.netMinor)&&l.netMinor>0&&!seen.has(l.lineIndex),'Invalid or duplicate progress line');
   seen.add(l.lineIndex);ok(l.netMinor<=limit[l.lineIndex]-used[l.lineIndex],'Progress billing exceeds remaining order consideration');
   return {lineIndex:l.lineIndex,netMinor:l.netMinor};
  }).sort((a,b)=>a.lineIndex-b.lineIndex);

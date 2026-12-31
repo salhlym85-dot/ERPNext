@@ -181,7 +181,7 @@ function tradeList(){
     }else save('trade-invoice',{order:d.id,date:v.date,requestId},()=>{detail=null;view=purchase?'purchases':'sales';});
    },label)));
   }
-  if(!q&&!purchase&&!d.linkedInvoice){if(d.lines.every(l=>state.items.find(i=>i.code===l.item)?.stock===false))serviceProgressPanel(d);else orderExecutionPanel(d);}
+  if(!q&&!purchase&&!d.linkedInvoice){if(d.lines.some(l=>state.items.find(i=>i.code===l.item)?.stock===false))serviceProgressPanel(d);if(d.lines.some(l=>state.items.find(i=>i.code===l.item)?.stock===true))orderExecutionPanel(d);}
   return;
  }
  if(tradeUI[view]){
@@ -202,8 +202,8 @@ function tradeList(){
  find.oninput=update;update();root.append(section('السجل',find,box));
 }
 function serviceProgressPanel(d){
- const progress=d.progress??[],remaining=progress.at(-1)?.result.remaining??d.calculation.lines.map(l=>l.netMinor);
- const panel=section('المستخلصات وفوترة الخدمات المرحلية',E('p','فوترة جزء من قيمة أمر الخدمة حسب المستخلص أو المرحلة المعتمدة، دون حركة مخزون. الضريبة تُحسب على كل فاتورة مستقلة.','field-note'),table(['البند','صافي العقد','المفوّتَر','المتبقي'],d.lines.map((l,i)=>[l.name,money(d.calculation.lines[i].netMinor),money(d.calculation.lines[i].netMinor-remaining[i]),money(remaining[i])])));if(progress.length)panel.append(table(['المستخلص','التاريخ','رقم الفاتورة','الصافي',''],progress.map(p=>[p.reference,p.date,p.invoice,money(p.result.netMinor),btn('فتح الفاتورة',()=>void go('sales',p.invoice))])));
+ const progress=d.progress??[],services=d.lines.map((l,i)=>({l,i})).filter(({l})=>state.items.find(x=>x.code===l.item)?.stock===false),remaining=progress.at(-1)?.result.remaining??d.calculation.lines.map((l,i)=>services.some(x=>x.i===i)?l.netMinor:0);
+ const panel=section('المستخلصات وفوترة الخدمات المرحلية',E('p','فوترة جزء من قيمة أمر الخدمة حسب المستخلص أو المرحلة المعتمدة، دون حركة مخزون. الضريبة تُحسب على كل فاتورة مستقلة.','field-note'),table(['البند','صافي العقد','المفوّتَر','المتبقي'],services.map(({l,i})=>[l.name,money(d.calculation.lines[i].netMinor),money(d.calculation.lines[i].netMinor-remaining[i]),money(remaining[i])])));if(progress.length)panel.append(table(['المستخلص','التاريخ','رقم الفاتورة','الصافي',''],progress.map(p=>[p.reference,p.date,p.invoice,money(p.result.netMinor),btn('فتح الفاتورة',()=>void go('sales',p.invoice))])));
  if(can('sales')&&operation('service-progress')&&remaining.some(n=>n>0)){
   const inputs=d.lines.map((l,i)=>remaining[i]>0?field('amount'+i,l.name+' · المتبقي '+money(remaining[i]),'0'):null).filter(Boolean);
   const formEl=form([field('date','تاريخ الفاتورة',date(),'date'),field('reference','مرجع المستخلص / المرحلة'),...inputs],v=>{try{const lines=d.lines.map((_,i)=>({lineIndex:i,netMinor:v['amount'+i]===undefined?0:parseNoteMoney(v['amount'+i])})).filter(x=>x.netMinor>0);if(!lines.length||lines.some(l=>l.netMinor>remaining[l.lineIndex]))throw Error('أدخل قيمة مستخلص ضمن المتبقي.');if(!confirm('ترحيل فاتورة المستخلص؟'))return;save('service-progress',{requestId:'REQ-'+crypto.randomUUID(),order:d.id,date:v.date,reference:v.reference.trim(),lines});}catch(e){$('status').textContent=e.message;}},'ترحيل فاتورة المستخلص');formEl.elements.reference.maxLength=120;panel.append(formEl);
@@ -217,8 +217,8 @@ function orderExecutionPanel(d){
   for(const r of reservations)for(const x of r.lines??[])if(x.lineIndex===i)reserved+=Number(x.change);
   return {ordered:Number(l.quantity),fulfilled,billed,reserved,stock:!!state.items.find(x=>x.code===l.item)?.stock,warehouse:l.warehouse};
  });
- const eligible=d.command?.included===false&&d.calculation?.discountMinor===0&&counts.every(x=>x.stock&&Number.isSafeInteger(x.ordered));
- const panel=section('تنفيذ أمر البيع',table(['البند','المطلوب','محجوز','مسلّم','مفوّتَر','جاهز للفوترة'],lines.map((l,i)=>[l.name,counts[i].ordered,counts[i].reserved,counts[i].fulfilled,counts[i].billed,counts[i].fulfilled-counts[i].billed])));
+ const eligible=d.command?.included===false&&d.calculation?.discountMinor===0&&counts.some(x=>x.stock)&&counts.filter(x=>x.stock).every(x=>Number.isSafeInteger(x.ordered));
+ const panel=section('تنفيذ أمر البيع',table(['البند','المطلوب','محجوز','مسلّم','مفوّتَر','جاهز للفوترة'],lines.map((l,i)=>({l,i})).filter(({i})=>counts[i].stock).map(({l,i})=>[l.name,counts[i].ordered,counts[i].reserved,counts[i].fulfilled,counts[i].billed,counts[i].fulfilled-counts[i].billed])));
  const make=(label,event,available,path)=>{const ixs=counts.map((x,i)=>({i,x,available:available(x)})).filter(x=>x.available>0&&x.x.stock);if(!ixs.length)return;
   const f=form([field('date','التاريخ',date(),'date'),...ixs.map(v=>field('qty'+v.i,lines[v.i].name+' · المتاح '+v.available,'0'))],v=>{try{const selected=ixs.map(x=>({lineIndex:x.i,quantity:Number(v['qty'+x.i])})).filter(x=>x.quantity>0);if(!selected.length||!selected.every(l=>Number.isSafeInteger(l.quantity)&&l.quantity<=available(counts[l.lineIndex])))throw Error('حدد كمية صحيحة ضمن المتاح.');if(!confirm('تأكيد '+label+'؟'))return;save(path,{requestId:'REQ-'+crypto.randomUUID(),order:d.id,date:v.date,event,lines:selected});}catch(e){$('status').textContent=e.message;}},label);panel.append(f);
  };

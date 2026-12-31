@@ -27,7 +27,7 @@ original project's existing analytical GL if linked. A POS invoice can only
 be corrected through the dedicated POS workflow.
 
 ## Contract progress and delivery
-Service-only sales orders permit multiple milestone invoices based on the
+Service portions of sales orders, including mixed material/service orders, permit multiple milestone invoices based on the
 exact remaining original net consideration by line. Price/quantity already
 contained in the order are not re-priced by the user. Each milestone has
 an explicit reference, unique immutable linked invoice and separate
@@ -41,9 +41,7 @@ financial cancellation, and actual physical return use the existing
 whole-unit FIFO and fulfillment engines; they affect inventory only at
 the physical step, not the separate bill. Separate physical fulfillment
 currently supports whole-unit stock orders, exclusive prices and no
-discount. Mixed stock/service orders still support direct full invoicing;
-mixed partial fulfillment or contract amendments require an explicit
-additional validated allocation path.
+discount. Mixed material/service orders support exclusive undiscounted physical partial billing and independently bounded service milestones, without double counting. Discounted or tax-inclusive physical partial billing and contract amendments require an additional verified allocation path.
 
 ## Evidence and security
 Unit proofs in service-progress.test.mjs and price-adjustment-note.test.mjs

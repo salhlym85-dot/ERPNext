@@ -61,3 +61,27 @@ test('historical signed balance confirmation includes new service progress and p
   const archive=workspaceExport(db,a);restoreWorkspace(db,b,archive);assert.equal(workspaceListConfirmations(db,b,{code:'C',kind:'Customer',page:1}).rows[0].balanceMinor,10350);
  }finally{db.close();}
 });
+import {issueFulfillment,issueStockEntry,workspaceSalesTradeSource} from '../app/workspace.mjs';
+test('mixed material/service order bills independently across milestones and deliveries, exact VAT, FIFO and restoration',()=>{
+ const {db}=fixture();try{
+  saveItem(db,a,{code:'G',name:'Goods',stock:true,wholeUnit:true,warehouse:'MAIN'});
+  issueStockEntry(db,a,{requestId:'stock',date,purpose:'Material Receipt',differenceAccount:'5101',memo:'Fixture',lines:[{item:'G',warehouse:'MAIN',quantity:'5',rateMinor:4000}]});
+  const order=issueTrade(db,a,{requestId:'mixed',kind:'Sales Order',date,party:'C',lines:[{item:'G',warehouse:'MAIN',quantity:'2',unitPrice:'100'},{item:'S',quantity:'1',unitPrice:'1000'}],discount:'0',included:false,original:null});
+  const sp={requestId:'service1',order:order.id,date,reference:'Service stage one',lines:[{lineIndex:1,netMinor:50000}]};
+  const first=issueServiceProgress(db,a,sp);assert.equal(first.calculation.totalMinor,57500);
+  assert.throws(()=>issueServiceProgress(db,a,{...sp,requestId:'bad-stock',lines:[{lineIndex:0,netMinor:100}]}),/Invalid/);
+  assert.throws(()=>invoiceTrade(db,a,{requestId:'duplicate',order:order.id,date}),/requires/);
+  const physical={requestId:'deliver',order:order.id,date,event:'Deliver',lines:[{lineIndex:0,quantity:1}]};
+  const d=issueFulfillment(db,a,physical);assert.equal(d.kind,'Delivery Note');assert.throws(()=>issueFulfillment(db,a,{...physical,requestId:'bad-service',lines:[{lineIndex:1,quantity:1}]}),/physical/);
+  const one=issueFulfillment(db,a,{...physical,requestId:'bill',event:'Bill'});assert.equal(one.calculation.totalMinor,11500);
+  issueServiceProgress(db,a,{...sp,requestId:'service2',reference:'Service stage two'});
+  const mid=workspaceSalesTradeSource(db,a,'Sales Order').commercial.find(x=>x.id===order.id);assert.equal(mid.billingComplete,false);assert.equal(mid.progressStatus,'ServiceComplete');
+  issueFulfillment(db,a,{...physical,requestId:'deliver2'});const two=issueFulfillment(db,a,{...physical,requestId:'bill2',event:'Bill'});assert.equal(two.calculation.totalMinor,11500);
+  const after=workspaceState(db,a);assert.equal(after.stocks[0].qty,3);assert.equal(after.stocks[0].value,12000);
+  assert.equal(after.commercial.find(x=>x.id===order.id).billingComplete,true);
+  assert.equal(workspaceSalesTradeSource(db,a,'Sales Order').commercial.find(x=>x.id===order.id).billingComplete,true);
+  assert.equal(after.documents.filter(d=>d.kind==='Sales Invoice').reduce((n,d)=>n+d.calculation.totalMinor,0),138000);
+  assert.equal(after.ledger.reduce((n,x)=>n+x.debit-x.credit,0),0);
+  const archive=workspaceExport(db,a);assert.equal(archive.schemaVersion,38);restoreWorkspace(db,b,archive);assert.deepEqual(workspaceState(db,b).ledger,after.ledger);assert.deepEqual(workspaceState(db,b).stocks,after.stocks);
+ }finally{db.close();}
+});
