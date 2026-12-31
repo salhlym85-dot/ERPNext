@@ -1,6 +1,6 @@
 {
   "name": "erpnext",
-  "packageManager": "yarn@1.22.22",
+  "packageManager": "yarn@4.19.0",
   "description": "Open Source ERP System powered by the Frappe Framework",
   "repository": {
     "type": "git",
@@ -13,12 +13,16 @@
     "url": "https://github.com/frappe/erpnext/issues"
   },
   "scripts": {
-    "postinstall": "cd banking && yarn install --frozen-lockfile && cd ../islands && yarn install --frozen-lockfile",
+    "postinstall": "node portable/preview/root-build.mjs install",
     "dev": "cd banking && yarn dev",
-    "build": "cd banking && yarn build && cd ../islands && yarn build",
-    "test:js": "node --test \"erpnext/tests/js/**/*.test.mjs\""
+    "build": "node portable/preview/root-build.mjs build",
+    "test:js": "node --test \"erpnext/tests/js/**/*.test.mjs\"",
+    "build:preview": "node portable/preview/build.mjs",
+    "build:native": "node portable/preview/root-build.mjs native"
   },
-  "devDependencies": {},
+  "devDependencies": {
+    "wrangler": "4.177.0"
+  },
   "dependencies": {
     "occt-import-js": "^0.0.23",
     "onscan.js": "^1.5.2",

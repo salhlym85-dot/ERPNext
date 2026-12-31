@@ -11,3 +11,9 @@ for(const d of docs)test('render verified native fields '+d.id,()=>{
 test('unauthorized tenant and missing capability rejected',()=>{assert.throws(()=>renderReferencePrintPreview(docs[0],{...auth,tenant:'wrong'}));assert.throws(()=>renderReferencePrintPreview(docs[0],{...auth,capabilities:[]}));});
 test('invalid subtotal and tax/total refused',()=>{for(const key of ['subtotalMinor','netMinor','taxMinor','totalMinor']){const bad=structuredClone(docs[0]);bad[key]++;assert.throws(()=>renderReferencePrintPreview(bad,auth));}});
 test('untrusted HTML escaped rather than executed',()=>{const d=structuredClone(docs[0]);d.party='<img src=x onerror=alert(1)>';d.lines[0].name='<script>alert(1)</script>';const html=renderReferencePrintPreview(d,auth);assert.ok(html.includes('&lt;script&gt;'));assert.ok(!html.includes('<script>')&&!html.includes('<img src=x'));});
+
+test('tax-inclusive preview preserves gross, net and VAT independently',()=>{
+ const d={tenant:'synthetic',type:'Sales Invoice',currency:'SAR',company:'Synthetic',id:'inclusive',party:'Synthetic buyer',date:'2026-12-31',taxInclusive:true,subtotalMinor:11500,discountMinor:0,netMinor:10000,taxMinor:1500,totalMinor:11500,lines:[{code:'SERVICE',name:'Service',uom:'Nos',qty:'1',unitMinor:11500,amountMinor:11500,netMinor:10000}]};
+ const auth={tenant:'synthetic',capabilities:['print:preview']};
+ const html=renderReferencePrintPreview(d,auth);assert.match(html,/Subtotal incl\. VAT/);assert.match(html,/Rate incl\. VAT/);assert.match(html,/SAR 115\.00/);assert.throws(()=>renderReferencePrintPreview({...d,taxInclusive:false},auth),/Print total mismatch/);
+});
