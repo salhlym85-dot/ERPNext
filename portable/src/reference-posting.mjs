@@ -1,3 +1,4 @@
+import {allocatedBillingCalculation,remainingConsideration} from './allocated-consideration.mjs';
 import {planPriceAdjustment} from './price-adjustment-note.mjs';
 import {planPaymentAllocation,planCreditAllocation,planCreditRefund} from './payment-allocation-engine.mjs';
 import {planPhysicalReturn} from './physical-return-engine.mjs';
@@ -469,6 +470,28 @@ const priceNoteSeal=`CREATE TRIGGER p_price_note_seal BEFORE UPDATE ON p_doc WHE
  OR NOT EXISTS(SELECT 1 FROM p_gl g WHERE g.tenant=OLD.tenant AND g.id=OLD.id AND g.account=json_extract(OLD.payload,CASE WHEN OLD.kind LIKE 'Sales %' THEN '$.policy.accounts.revenue' ELSE '$.policy.accounts.expense' END) AND (CASE WHEN OLD.kind LIKE 'Sales %' THEN g.credit-g.debit ELSE g.debit-g.credit END)=json_extract(OLD.result,'$.calculation.netMinor'))
  OR (json_extract(OLD.result,'$.calculation.taxMinor')<>0 AND NOT EXISTS(SELECT 1 FROM p_gl g WHERE g.tenant=OLD.tenant AND g.id=OLD.id AND g.account=json_extract(OLD.payload,CASE WHEN OLD.kind LIKE 'Sales %' THEN '$.policy.accounts.outputTax' ELSE '$.policy.accounts.inputTax' END) AND (CASE WHEN OLD.kind LIKE 'Sales %' THEN g.credit-g.debit ELSE g.debit-g.credit END)=json_extract(OLD.result,'$.calculation.taxMinor')))
  ) BEGIN SELECT RAISE(ABORT,'Invalid price adjustment seal'); END`;
+const allocatedBillingSeal=`CREATE TRIGGER p_allocated_billing_seal BEFORE UPDATE ON p_doc WHEN json_type(OLD.payload,'$.command.priceAllocation') IS NOT NULL AND (
+ OLD.kind<>'Sales Invoice' OR json_extract(OLD.result,'$.allocatedConsideration') IS NOT 1
+ OR json_array_length(OLD.payload,'$.command.priceAllocation') IS NOT json_array_length(OLD.result,'$.calculation.lines')
+ OR EXISTS(SELECT 1 FROM json_each(OLD.payload,'$.command.priceAllocation') p WHERE
+  json_type(p.value,'$.netMinor') IS NOT 'integer' OR json_extract(p.value,'$.netMinor')<0
+  OR json_extract(p.value,'$.quantity') IS NOT CAST(json_extract(OLD.payload,'$.command.lines['||p.key||'].quantity') AS INTEGER)
+  OR json_extract(p.value,'$.netMinor') IS NOT json_extract(OLD.result,'$.calculation.lines['||p.key||'].netMinor')
+  OR json_extract(p.value,'$.netMinor') IS NOT json_extract(OLD.result,'$.calculation.lines['||p.key||'].amountMinor')
+  OR json_extract(p.value,'$.afterQuantity') IS NOT json_extract(p.value,'$.billedQuantity')+json_extract(p.value,'$.quantity')
+  OR json_extract(p.value,'$.afterNetMinor') IS NOT json_extract(p.value,'$.billedNetMinor')+json_extract(p.value,'$.netMinor')
+  OR json_extract(p.value,'$.afterQuantity')>json_extract(p.value,'$.ordered')
+  OR json_extract(p.value,'$.afterNetMinor')>json_extract(p.value,'$.originalNetMinor'))
+ OR json_extract(OLD.result,'$.calculation.netMinor') IS NOT (SELECT COALESCE(SUM(json_extract(p.value,'$.netMinor')),0) FROM json_each(OLD.payload,'$.command.priceAllocation') p)
+ OR json_extract(OLD.result,'$.calculation.discountMinor') IS NOT 0
+ OR json_extract(OLD.result,'$.calculation.taxMinor') IS NOT (json_extract(OLD.result,'$.calculation.netMinor')*json_extract(OLD.payload,'$.policy.taxRate')+5000)/10000
+ OR json_extract(OLD.result,'$.calculation.totalMinor') IS NOT json_extract(OLD.result,'$.calculation.netMinor')+json_extract(OLD.result,'$.calculation.taxMinor')
+ ) BEGIN SELECT RAISE(ABORT,'Invalid allocated billing seal'); END`;
+function initializeAllocatedBillingGuard(db){
+ const actual=db.rows("SELECT sql FROM sqlite_master WHERE type='trigger' AND name='p_allocated_billing_seal'")[0]?.sql;
+ if(actual===undefined){OK(!db.rows("SELECT 1 FROM p_doc WHERE json_type(payload,'$.command.priceAllocation') IS NOT NULL LIMIT 1").length,'Missing allocated billing guard');db.run(allocatedBillingSeal);}
+ else OK(actual===allocatedBillingSeal,'Allocated billing guard mismatch');
+}
 function initializePriceNoteGuard(db){
  const actual=db.rows("SELECT sql FROM sqlite_master WHERE type='trigger' AND name='p_price_note_seal'")[0]?.sql;
  if(actual===undefined){OK(!db.rows(`SELECT 1 FROM p_doc WHERE kind IN (${priceNoteKinds}) LIMIT 1`).length,'Missing price note integrity guard');db.run(priceNoteSeal);}
@@ -509,7 +532,7 @@ export function initializePosting(db){
   return postingVersion;
  })();
  if(versionResult===11)migratePriceNoteAllocation(db);
- initializePriceNoteGuard(db);
+ initializePriceNoteGuard(db);initializeAllocatedBillingGuard(db);
  return 12;
  });
 }
@@ -753,8 +776,8 @@ export function postReferencePhysicalReturn(db,a,command){
 }
 export function postReferenceFulfillmentBilling(db,a,command){
  OK(command&&typeof command==='object'&&!Array.isArray(command),'Invalid fulfillment invoice');
- const {id:doc,kind,date,order,lines,allocations}=command;id(doc);id(order);authority(a,'fulfillment:bill',date);currency(a);
- OK(Object.keys(command).every(k=>['id','kind','date','order','lines','allocations'].includes(k))&&['Sales Invoice','Purchase Invoice'].includes(kind)&&Array.isArray(lines)&&lines.length>0&&lines.length<=100&&Array.isArray(allocations)&&allocations.length===lines.length,'Invalid fulfillment invoice input');
+ const {id:doc,kind,date,order,lines,allocations,priceAllocation}=command;id(doc);id(order);authority(a,'fulfillment:bill',date);currency(a);
+ OK(Object.keys(command).every(k=>['id','kind','date','order','lines','allocations','priceAllocation'].includes(k))&&['Sales Invoice','Purchase Invoice'].includes(kind)&&Array.isArray(lines)&&lines.length>0&&lines.length<=100&&Array.isArray(allocations)&&allocations.length===lines.length,'Invalid fulfillment invoice input');
  const sales=kind==='Sales Invoice',sourceKind=sales?'Delivery Note':'Purchase Receipt',taxRate=a.taxRateBps,party=account(a,sales?'receivable':'payable'),vat=account(a,sales?'outputTax':'inputTax'),counterAccount=account(a,sales?'revenue':'stockReceivedNotBilled');
  OK(new Set([party,vat,counterAccount]).size===3&&counterAccount!==account(a,'inventory'),'Invalid fulfillment accounts');
  const seen=new Set();
@@ -766,9 +789,10 @@ export function postReferenceFulfillmentBilling(db,a,command){
   OK(alloc.links.every(x=>x&&Object.keys(x).length===2&&typeof x.doc==='string'&&Number.isSafeInteger(x.quantity)&&x.quantity>0)&&new Set(alloc.links.map(x=>x.doc)).size===alloc.links.length&&alloc.links.reduce((n,x)=>n+x.quantity,0)===Number(l.quantity),'Invalid billing source quantity');
  }
  OK(allocations.reduce((n,x)=>n+x.links.length,0)<=1000,'Unsupported billing source link count');
- const calc=calculateReferenceInvoice({lines,wholeUnit:true,taxRateBps:taxRate,discount:'0',included:false});
+ OK(priceAllocation===undefined||sales&&Array.isArray(priceAllocation)&&priceAllocation.length===lines.length&&priceAllocation.every((p,i)=>p.quantity===Number(lines[i].quantity)),'Invalid allocated sale billing evidence');
+ const calc=priceAllocation?allocatedBillingCalculation(priceAllocation,taxRate):calculateReferenceInvoice({lines,wholeUnit:true,taxRateBps:taxRate,discount:'0',included:false});
  OK(calc.netMinor>0&&calc.totalMinor>0,'Zero invoice not supported');
- const payload=JSON.stringify({command:{doc,kind,date,lines,discount:'0',included:false,billingOrder:order,allocations},policy:{taxRate,accounts:a.accounts,items:lines.map(l=>a.items[l.item]),currency:a.currency,counterAccount}});
+ const payload=JSON.stringify({command:{doc,kind,date,lines,discount:'0',included:false,billingOrder:order,allocations,...(priceAllocation?{priceAllocation}:{})},policy:{taxRate,accounts:a.accounts,items:lines.map(l=>a.items[l.item]),currency:a.currency,counterAccount}});
  return db.transaction(()=>{
   const prior=existing(db,a,doc,payload);if(prior)return prior;
   for(const [idx,alloc] of allocations.entries()){
@@ -784,7 +808,7 @@ export function postReferenceFulfillmentBilling(db,a,command){
   }
   const gl=sales?[line(party,calc.totalMinor,0),line(counterAccount,0,calc.netMinor)]:[line(counterAccount,calc.netMinor,0),line(party,0,calc.totalMinor)];
   if(calc.taxMinor)gl.push(sales?line(vat,0,calc.taxMinor):line(vat,calc.taxMinor,0));
-  return persist(db,a,doc,kind,date,payload,{id:doc,kind,date,billingOrder:order,calculation:calc,gl,ple:{invoice:doc,account:party,amountMinor:calc.totalMinor},stock:null});
+  return persist(db,a,doc,kind,date,payload,{id:doc,kind,date,billingOrder:order,...(priceAllocation?{allocatedConsideration:true}:{}),calculation:calc,gl,ple:{invoice:doc,account:party,amountMinor:calc.totalMinor},stock:null});
  });
 }
 // Financial cancellation only, with explicit reason. The original physical
@@ -808,7 +832,11 @@ export function postReferenceFulfillmentCredit(db,a,command){
   const prior=db.rows('SELECT d.payload,d.result,d.date FROM p_return h JOIN p_doc d ON h.tenant=d.tenant AND h.id=d.id WHERE h.tenant=? AND h.original=? ORDER BY d.rowid',a.tenant,original).map(r=>({...r,payload:JSON.parse(r.payload),result:JSON.parse(r.result)}));
   OK(prior.every(r=>r.payload.creditMode==='financial-cancel'&&Array.isArray(r.payload.creditAllocations)&&date>=r.date),'Invalid prior fulfillment credit history');
   const allocations=planFulfillmentCredit(old.lines,old.allocations,prior.flatMap(r=>r.payload.creditAllocations),requested);
-  const calc=calculateReferenceReturn({lines:requested.map(r=>({quantity:r.quantity,unitPrice:old.lines[r.originalLineIndex].unitPrice})),wholeUnit:true,taxRateBps:a.taxRateBps,discount:'0',included:false});
+  const allocated=old.priceAllocation?requested.map(r=>{
+   let creditedQuantity=0,creditedNetMinor=0;for(const p of prior){const pos=p.payload.lines.findIndex(l=>l.originalLineIndex===r.originalLineIndex);if(pos>=0){creditedQuantity+=Number(p.payload.lines[pos].quantity);creditedNetMinor-=p.result.calculation.lines[pos].netMinor;}}
+   return remainingConsideration({ordered:Number(old.lines[r.originalLineIndex].quantity),originalNetMinor:previous.calculation.lines[r.originalLineIndex].netMinor,billedQuantity:creditedQuantity,billedNetMinor:creditedNetMinor,quantity:Number(r.quantity)});
+  }):null;
+  const calc=allocated?allocatedBillingCalculation(allocated,a.taxRateBps,{credit:true}):calculateReferenceReturn({lines:requested.map(r=>({quantity:r.quantity,unitPrice:old.lines[r.originalLineIndex].unitPrice})),wholeUnit:true,taxRateBps:a.taxRateBps,discount:'0',included:false});
   const n=prior.reduce((sum,r)=>add(sum,-r.result.calculation.netMinor),0),t=prior.reduce((sum,r)=>add(sum,-r.result.calculation.taxMinor),0);
   OK(calc.netMinor>0&&calc.totalMinor>0&&add(n,calc.netMinor)<=previous.calculation.netMinor&&add(t,calc.taxMinor)<=previous.calculation.taxMinor,'Return exceeds original financial value');
   const fully=old.lines.every((l,i)=>Number(l.quantity)===prior.flatMap(r=>r.payload.creditAllocations).filter(x=>x.originalLineIndex===i).reduce((s,x)=>s+Number(x.quantity),0)+allocations.filter(x=>x.originalLineIndex===i).reduce((s,x)=>s+Number(x.quantity),0));
@@ -816,8 +844,8 @@ export function postReferenceFulfillmentCredit(db,a,command){
   const gl=sales?[line(counter,calc.netMinor,0),line(party,0,calc.totalMinor)]:[line(counter,0,calc.netMinor),line(party,calc.totalMinor,0)];
   if(calc.taxMinor)gl.push(sales?line(vat,calc.taxMinor,0):line(vat,0,calc.taxMinor));
   const signed={subtotalMinor:-calc.subtotalMinor,discountMinor:0,netMinor:-calc.netMinor,taxMinor:0-calc.taxMinor,totalMinor:-calc.totalMinor,lines:calc.lines.map(l=>({amountMinor:0-l.amountMinor,netMinor:0-l.netMinor,netRateMinor:l.netRateMinor,unitMinor:l.unitMinor}))};
-  const payload=JSON.stringify({doc,date,original,lines:requested,reason,kind,policy,creditMode:'financial-cancel',creditOrder:old.billingOrder,creditAllocations:allocations});
-  const result={id:doc,kind,nativeType:source.kind,date,original,creditMode:'financial-cancel',creditOrder:old.billingOrder,creditAllocations:allocations,reason,returnLink:{original,absoluteTotalMinor:calc.totalMinor,lines:requested.map(r=>({originalLineIndex:r.originalLineIndex,quantityMicros:quantityMicros(r.quantity,true)}))},calculation:signed,gl,ple:{invoice:doc,account:party,amountMinor:-calc.totalMinor},stock:null};
+  const payload=JSON.stringify({doc,date,original,lines:requested,reason,kind,policy,creditMode:'financial-cancel',creditOrder:old.billingOrder,creditAllocations:allocations,...(allocated?{priceAllocation:allocated}:{})});
+  const result={id:doc,kind,nativeType:source.kind,date,original,creditMode:'financial-cancel',creditOrder:old.billingOrder,creditAllocations:allocations,...(allocated?{allocatedConsideration:true}:{}),reason,returnLink:{original,absoluteTotalMinor:calc.totalMinor,lines:requested.map(r=>({originalLineIndex:r.originalLineIndex,quantityMicros:quantityMicros(r.quantity,true)}))},calculation:signed,gl,ple:{invoice:doc,account:party,amountMinor:-calc.totalMinor},stock:null};
   return persist(db,a,doc,kind,date,payload,result);
  });
 }

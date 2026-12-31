@@ -40,8 +40,7 @@ Physical stock deliveries, reservations, delivered-quantity billing,
 financial cancellation, and actual physical return use the existing
 whole-unit FIFO and fulfillment engines; they affect inventory only at
 the physical step, not the separate bill. Separate physical fulfillment
-currently supports whole-unit stock orders, exclusive prices and no
-discount. Mixed material/service orders support exclusive undiscounted physical partial billing and independently bounded service milestones, without double counting. Discounted or tax-inclusive physical partial billing and contract amendments require an additional verified allocation path.
+currently supports whole-unit stock orders. Sales delivery billing includes discounted and tax-inclusive source orders via an exact allocated net consideration witness, recalculating VAT on each independently issued bill, preserving the remaining contractual value after cancellation and replacement, and keeping stock movement separate. Purchase stock receipt valuation remains on its original bounded contract. Mixed material/service orders combine this physical workflow with independently bounded service milestones. Contract amendments beyond price adjustment, cancellation or explicit new order require separate workflow. Archive v39 identifies discounted/inclusive partial sales fulfillment. The printed average net unit rate is labeled rounded; line net amounts are authoritative.
 
 ## Evidence and security
 Unit proofs in service-progress.test.mjs and price-adjustment-note.test.mjs

@@ -217,14 +217,14 @@ function orderExecutionPanel(d){
   for(const r of reservations)for(const x of r.lines??[])if(x.lineIndex===i)reserved+=Number(x.change);
   return {ordered:Number(l.quantity),fulfilled,billed,reserved,stock:!!state.items.find(x=>x.code===l.item)?.stock,warehouse:l.warehouse};
  });
- const eligible=d.command?.included===false&&d.calculation?.discountMinor===0&&counts.some(x=>x.stock)&&counts.filter(x=>x.stock).every(x=>Number.isSafeInteger(x.ordered));
+ const eligible=counts.some(x=>x.stock)&&counts.filter(x=>x.stock).every(x=>Number.isSafeInteger(x.ordered));
  const panel=section('تنفيذ أمر البيع',table(['البند','المطلوب','محجوز','مسلّم','مفوّتَر','جاهز للفوترة'],lines.map((l,i)=>({l,i})).filter(({i})=>counts[i].stock).map(({l,i})=>[l.name,counts[i].ordered,counts[i].reserved,counts[i].fulfilled,counts[i].billed,counts[i].fulfilled-counts[i].billed])));
  const make=(label,event,available,path)=>{const ixs=counts.map((x,i)=>({i,x,available:available(x)})).filter(x=>x.available>0&&x.x.stock);if(!ixs.length)return;
   const f=form([field('date','التاريخ',date(),'date'),...ixs.map(v=>field('qty'+v.i,lines[v.i].name+' · المتاح '+v.available,'0'))],v=>{try{const selected=ixs.map(x=>({lineIndex:x.i,quantity:Number(v['qty'+x.i])})).filter(x=>x.quantity>0);if(!selected.length||!selected.every(l=>Number.isSafeInteger(l.quantity)&&l.quantity<=available(counts[l.lineIndex])))throw Error('حدد كمية صحيحة ضمن المتاح.');if(!confirm('تأكيد '+label+'؟'))return;save(path,{requestId:'REQ-'+crypto.randomUUID(),order:d.id,date:v.date,event,lines:selected});}catch(e){$('status').textContent=e.message;}},label);panel.append(f);
  };
  if(can('sales')&&operation('reservation')){make('حجز الكميات','Reserve',x=>x.ordered-x.fulfilled-x.reserved,'reservation');make('تحرير الحجز','Release',x=>x.reserved,'reservation');}
  if(eligible&&can('sales')&&operation('fulfillment')){make('ترحيل إذن تسليم جزئي','Deliver',x=>x.ordered-x.fulfilled,'fulfillment');make('فوترة الكميات المسلّمة','Bill',x=>x.fulfilled-x.billed,'fulfillment');}
- else if(!eligible)panel.append(E('p','الفوترة الكاملة متاحة. التسليم الجزئي المنفصل متاح حاليًا للأوامر المخزنية غير المخصومة والأسعار غير الشاملة.','field-note'));
+ else if(!eligible)panel.append(E('p','التسليم الجزئي المنفصل يتطلب كميات مخزنية صحيحة.','field-note'));
  root.append(panel);
 }
 async function refreshContactDetail(){const u=contactUI;if(u.detailLoading||!u.selected)return;const gen=++u.epoch,selected={...u.selected};u.detailLoading=true;try{const r=await api('contact-detail',{...selected,page:u.detailPage});if(gen!==u.epoch||view!=='contacts')return;u.details=r;u.detailPage=r.page;u.detailLoading=false;draw();}catch(e){if(gen===u.epoch&&view==='contacts'){u.detailLoading=false;const el=$('contact-detail-loading');if(el)el.replaceChildren(E('p',errs[e.message]||'تعذر تحميل ملف الجهة.'),btn('إعادة المحاولة',refreshContactDetail));}}finally{if(gen===u.epoch)u.detailLoading=false;}}
@@ -321,6 +321,7 @@ function documentDetail(d){
  if(d.original&&d.original!==d.id)panel.append(E('p','مرجع المستند الأصلي: '+d.original,'field-note'));
  if(d.creditReason)panel.append(E('p','سبب التعديل: '+d.creditReason,'field-note'));
  if(adjustment)panel.append(table(['الصنف المرجعي','التعديل المالي قبل الضريبة'],d.lines.map((l,i)=>[l.name,money(d.adjustmentLines[i].netMinor)])),E('p','تعديل القيمة المالية فقط؛ لا ينتج عنه تغيير في الكميات أو تكلفة المخزون.','field-note'));
+ else if(d.allocatedConsideration)panel.append(table(['الصنف','الكمية','المستودع','السعر المرجعي','الصافي المخصص'],d.lines.map((l,i)=>[l.name,l.quantity,l.warehouse||'—',l.unitPrice??'—',money(d.calculation.lines[i].netMinor)])),E('p','الصافي محسوب من القيمة المتفق عليها بعد الخصومات أو فصل الضريبة، حسب الكميات الفعلية المفوترة.','field-note'));
  else panel.append(table(['الصنف','الكمية','المستودع','السعر'],d.lines.map(l=>[l.name,l.quantity,l.warehouse||'—',l.unitPrice??'—'])));
  if(d.calculation)panel.append(table(['الصافي','الضريبة','الإجمالي','المتبقي'],[[money(d.calculation.netMinor),money(d.calculation.taxMinor),money(d.calculation.totalMinor),money(d.outstanding)]]));
  const actions=E('div',null,'actions');if(view==='sales'&&d.commercialReference&&allow('salesOrders'))actions.append(btn('أمر البيع · '+d.commercialReference,()=>void go('salesOrders',d.commercialReference)));if(operation('print'))actions.append(btn('معاينة وطباعة',()=>window.open('/api/print/'+encodeURIComponent(d.id),'_blank','noopener')));actions.append(btn('رجوع',()=>{detail=null;draw();}));panel.append(actions);root.append(panel);
