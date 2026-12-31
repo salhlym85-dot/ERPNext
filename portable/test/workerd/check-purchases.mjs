@@ -42,6 +42,13 @@ assert.equal((await req('service-progress',progress)).status,403);
 const pB=(await data('purchase-progress',progress)).result;assert.equal(pB.kind,'Purchase Invoice');assert.equal(pB.calculation.totalMinor,5750);assert.equal((pB.stocks??[]).length,0);
 assert.equal((await data('purchase-trade-detail',{kind:'Purchase Order',id:mixed.id})).commercial[0].billingComplete,true);
 assert.equal((await req('purchase-progress',{...progress,requestId:'bad-overbill'})).status,409);
-const archive=await data('export',undefined);assert.equal(archive.payload.schemaVersion,40);await data('restore',archive,foreign);assert.deepEqual((await data('purchase-list',filter,foreign)).salesPage,(await data('purchase-list',filter)).salesPage);
+const fractional=(await data('trade',{requestId:'fractional-po',date,kind:'Purchase Order',party:'SUP',lines:[{item:'A',warehouse:'MAIN',quantity:'3',unitPrice:'100'},{item:'S',quantity:'1',unitPrice:'0'}],discount:'0.01',included:false,original:null})).result;
+const fr=(await data('fulfillment',{requestId:'fractional-receipt',date,order:fractional.id,event:'Receive',lines:[{lineIndex:0,quantity:3}]})).result;assert.equal(fr.valueMinor,29999);
+const fb=(await data('fulfillment',{requestId:'fractional-bill',date,order:fractional.id,event:'Bill',lines:[{lineIndex:0,quantity:2}]})).result;assert.equal(fb.calculation.netMinor,19999);assert.equal(fb.calculation.taxMinor,3000);assert.equal((await data('purchase-detail',{id:fb.id})).documents[0].allocatedConsideration,true);
+const fc=(await data('fulfillment-credit',{requestId:'fractional-credit',date,original:fb.id,reason:'Price quantity correction',lines:[{originalLineIndex:0,quantity:'1'}]})).result;assert.equal(fc.calculation.netMinor,-10000);
+const fRet=(await data('physical-return',{requestId:'fractional-return',date,original:fr.id,reason:'Return exact',lines:[{lineIndex:0,quantity:1}]})).result;assert.equal(fRet.originalValueMinor,10000);
+const fRep=(await data('fulfillment',{requestId:'fractional-replacement',date,order:fractional.id,event:'Receive',lines:[{lineIndex:0,quantity:1}]})).result;assert.equal(fRep.valueMinor,10000);
+const fFinal=(await data('fulfillment',{requestId:'fractional-final',date,order:fractional.id,event:'Bill',lines:[{lineIndex:0,quantity:2}]})).result;assert.equal(fFinal.calculation.netMinor,20000);
+const archive=await data('export',undefined);assert.equal(archive.payload.schemaVersion,41);await data('restore',archive,foreign);assert.deepEqual((await data('purchase-list',filter,foreign)).salesPage,(await data('purchase-list',filter)).salesPage);
 console.log('PASS: isolated supplier purchase screen routes, partial purchase receipt and invoice, actual payables, allocation and refund, document access and role scope');
 }finally{await mf?.dispose();rmSync(root,{recursive:true,force:true});}

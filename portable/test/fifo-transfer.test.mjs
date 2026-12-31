@@ -35,15 +35,16 @@ test('actual shared posting transfer creates two exact warehouse legs, no GL/PLE
  assert.equal(db.rows("SELECT SUM(debit-credit) n FROM p_gl")[0].n,0);
  }finally{db.close();}
 });
-test('failed second transfer leg rolls back all rows, insufficient, fractional cost and invalid tenant/warehouse rejected',()=>{
+test('failed second transfer leg rolls back all rows; fractional valuation is exact and invalid scope rejected',()=>{
  const db=nodeStore();try{initializePosting(db);postReferenceStockEntry(db,auth,receive);
  const broken={...db,run(sql,...args){if(sql.startsWith('INSERT INTO p_fifo')&&args[1]==='move'&&args[3]==='W2')return;return db.run(sql,...args);}};
  assert.throws(()=>postReferenceStockEntry(broken,auth,move),/Invalid journal seal/);
  assert.equal(db.rows("SELECT COUNT(*) n FROM p_doc WHERE id='move'")[0].n,0);assert.equal(db.rows("SELECT COUNT(*) n FROM p_stock WHERE warehouse='W2'")[0].n,0);
  assert.throws(()=>postReferenceStockEntry(db,auth,{...move,id:'over',lines:[{...move.lines[0],quantity:'13'}]}),/Insufficient/);
- assert.throws(()=>postReferenceStockEntry(db,auth,{...move,id:'fraction',lines:[{...move.lines[0],quantity:'7'}]}),/Fractional/);
+
  assert.throws(()=>postReferenceStockEntry(db,{...auth,tenant:'other'},move),/Insufficient/);
  assert.throws(()=>postReferenceStockEntry(db,auth,{...move,id:'same',lines:[{...move.lines[0],toWarehouse:'W'}]}),/Unauthorized/);
  assert.equal(postReferenceStockEntry(db,auth,move).stocks[1].balanceQty,8);
+ const other={...auth,tenant:'fraction-tenant'};postReferenceStockEntry(db,other,receive);const frac=postReferenceStockEntry(db,other,{...move,id:'fraction',lines:[{...move.lines[0],quantity:'7'}]});assert.equal(frac.valueMinor,34000);assert.deepEqual(frac.stocks[1].fifo.layers,[[7,4857,7,34000,0]]);assert.equal(frac.stocks[0].balanceValueMinor+frac.stocks[1].balanceValueMinor,69000);
  }finally{db.close();}
 });

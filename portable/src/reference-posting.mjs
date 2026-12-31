@@ -1,9 +1,10 @@
+import {allocateReceiptCost,purchaseCostCalculation,purchaseCreditCosts} from "./purchase-receipt-cost.mjs";
 import {allocatedBillingCalculation,remainingConsideration} from './allocated-consideration.mjs';
 import {planPriceAdjustment} from './price-adjustment-note.mjs';
 import {planPaymentAllocation,planCreditAllocation,planCreditRefund} from './payment-allocation-engine.mjs';
 import {planPhysicalReturn} from './physical-return-engine.mjs';
 import {planFulfillmentCredit} from './fulfillment-credit-engine.mjs';
-import {stepFifo} from "./fifo-valuation.mjs";
+import {stepFifoExact,fifoExactTotals,cumulativeMinor} from "./fifo-exact.mjs";
 import {calculateReferenceInvoice,calculateReferenceReturn} from './exact-invoice-calculation.mjs';
 // Bounded transactional Phase 4 differential proof, synthetic only. A trusted
 // authority supplies tenant, permission, account map, approved tax policy,
@@ -442,6 +443,23 @@ function migratePriceNoteAllocation(db){
  db.run('DROP TRIGGER p_doc_seal');db.run(sealV12);
  db.run('UPDATE p_schema_version SET version=12 WHERE slot=1');
 }
+// A fractional inward transfer must carry the exact outward amount as a
+// compact rational layer, instead of rounding the average rate. Preserve
+// the v12 definition and verify all sealed rows before migrating it.
+const oldTransferRemainder="OR (-s.value_diff)%(-s.quantity)<>0";
+const exactTransferRemainder="OR ((-s.value_diff)%(-s.quantity)<>0 AND NOT EXISTS(SELECT 1 FROM p_fifo f WHERE f.tenant=t.tenant AND f.id=t.id AND f.line_idx=t.line_idx AND json_array_length(f.queue,'$[#-1]')=5 AND json_extract(f.queue,'$[#-1][0]') IS t.quantity AND json_extract(f.queue,'$[#-1][2]') IS t.quantity AND json_extract(f.queue,'$[#-1][3]') IS t.value_diff AND json_extract(f.queue,'$[#-1][4]') IS 0))";
+const sealV13=sealV12.replace(oldTransferRemainder,exactTransferRemainder)
+ .replace("OLD.kind='Purchase Receipt' AND (s.quantity<=0 OR s.value_diff IS NOT s.quantity*json_extract(OLD.payload,'$.command.lines['||s.line_idx||'].rateMinor'))","OLD.kind='Purchase Receipt' AND (s.quantity<=0 OR s.value_diff IS NOT COALESCE(json_extract(OLD.payload,'$.command.lines['||s.line_idx||'].netMinor'),s.quantity*json_extract(OLD.payload,'$.command.lines['||s.line_idx||'].rateMinor')))")
+ .replace("SUM(CAST(json_extract(l.value,'$.quantity') AS INTEGER)*json_extract(l.value,'$.rateMinor'))","SUM(COALESCE(json_extract(l.value,'$.netMinor'),CAST(json_extract(l.value,'$.quantity') AS INTEGER)*json_extract(l.value,'$.rateMinor')))")
+ .replace("OLD.kind='Delivery Return' AND (s.quantity<=0 OR s.value_diff IS NOT s.quantity*json_extract(OLD.payload,'$.command.lines['||s.line_idx||'].rateMinor'))","OLD.kind='Delivery Return' AND (s.quantity<=0 OR s.value_diff IS NOT COALESCE(json_extract(OLD.payload,'$.command.lines['||s.line_idx||'].netMinor'),s.quantity*json_extract(OLD.payload,'$.command.lines['||s.line_idx||'].rateMinor')))")
+ .replace("ABS(orig.value_diff)=ABS(orig.quantity)*json_extract(OLD.payload,'$.command.lines['||s.line_idx||'].rateMinor')","ABS(orig.value_diff)=COALESCE(json_extract(OLD.payload,'$.command.lines['||s.line_idx||'].sourceValueMinor'),ABS(orig.quantity)*json_extract(OLD.payload,'$.command.lines['||s.line_idx||'].rateMinor'))")
+ .replace("IS NOT ABS(s.quantity)*json_extract(OLD.payload,'$.command.lines['||s.line_idx||'].rateMinor')","IS NOT COALESCE(json_extract(OLD.payload,'$.command.lines['||s.line_idx||'].netMinor'),ABS(s.quantity)*json_extract(OLD.payload,'$.command.lines['||s.line_idx||'].rateMinor'))");
+OK(sealV13!==sealV12,'Exact transfer seal construction mismatch');
+function migrateExactTransfer(db){
+ const predicate=sealV12.slice(sealV12.indexOf(' OR json_valid(OLD.result)'),sealV12.indexOf(' BEGIN SELECT RAISE')).replaceAll('OLD.','migrated_doc.');
+ OK(db.rows(`SELECT migrated_doc.id FROM p_doc migrated_doc WHERE migrated_doc.sealed<>1${predicate} LIMIT 1`).length===0,'Existing v12 posting snapshot failed migration integrity check');
+ db.run('DROP TRIGGER p_doc_seal');db.run(sealV13);db.run('UPDATE p_schema_version SET version=13 WHERE slot=1');
+}
 const priceNoteKinds="'Sales Credit Note','Sales Debit Note','Purchase Credit Note','Purchase Debit Note'";
 const priceNoteSeal=`CREATE TRIGGER p_price_note_seal BEFORE UPDATE ON p_doc WHEN OLD.kind IN (${priceNoteKinds}) AND (
  OLD.sealed<>0 OR NEW.sealed<>1
@@ -492,6 +510,33 @@ function initializeAllocatedBillingGuard(db){
  if(actual===undefined){OK(!db.rows("SELECT 1 FROM p_doc WHERE json_type(payload,'$.command.priceAllocation') IS NOT NULL LIMIT 1").length,'Missing allocated billing guard');db.run(allocatedBillingSeal);}
  else OK(actual===allocatedBillingSeal,'Allocated billing guard mismatch');
 }
+// Exact purchase receipt/cost witnesses are protected separately from the
+// historical sales-only allocated consideration trigger.
+const purchaseCostSeal=`CREATE TRIGGER p_purchase_cost_seal BEFORE UPDATE ON p_doc WHEN (
+ (OLD.kind='Purchase Receipt' AND EXISTS(SELECT 1 FROM json_each(OLD.payload,'$.command.lines') l WHERE json_type(l.value,'$.netMinor') IS NOT NULL AND (json_type(l.value,'$.netMinor') IS NOT 'integer' OR json_extract(l.value,'$.netMinor')<CAST(json_extract(l.value,'$.quantity') AS INTEGER) OR json_extract(l.value,'$.rateMinor') IS NOT (2*json_extract(l.value,'$.netMinor')+CAST(json_extract(l.value,'$.quantity') AS INTEGER))/(2*CAST(json_extract(l.value,'$.quantity') AS INTEGER)))))
+ OR ((json_type(OLD.payload,'$.command.purchaseCosts') IS NOT NULL OR json_type(OLD.payload,'$.purchaseCosts') IS NOT NULL OR json_extract(OLD.result,'$.purchaseConsideration') IS 1) AND (
+  OLD.kind NOT IN ('Purchase Invoice','Purchase Return') OR json_extract(OLD.result,'$.purchaseConsideration') IS NOT 1
+  OR COALESCE(json_type(OLD.payload,'$.command.purchaseCosts'),json_type(OLD.payload,'$.purchaseCosts')) IS NOT 'array'
+  OR json(COALESCE(json_extract(OLD.payload,'$.command.purchaseCosts'),json_extract(OLD.payload,'$.purchaseCosts'))) IS NOT json(json_extract(OLD.result,'$.purchaseCosts'))
+  OR json_array_length(OLD.result,'$.purchaseCosts') IS NOT json_array_length(OLD.result,'$.calculation.lines')
+  OR EXISTS(SELECT 1 FROM json_each(OLD.result,'$.purchaseCosts') c WHERE
+   json_array_length(c.value,'$.links') IS NOT json_array_length(OLD.payload,CASE WHEN OLD.kind='Purchase Invoice' THEN '$.command.allocations['||c.key||'].links' ELSE '$.creditAllocations['||c.key||'].links' END)
+   OR json_extract(c.value,CASE WHEN OLD.kind='Purchase Invoice' THEN '$.lineIndex' ELSE '$.orderLineIndex' END) IS NOT json_extract(OLD.payload,CASE WHEN OLD.kind='Purchase Invoice' THEN '$.command.allocations['||c.key||'].lineIndex' ELSE '$.creditAllocations['||c.key||'].orderLineIndex' END)
+   OR (SELECT COALESCE(SUM(json_extract(k.value,'$.netMinor')),0) FROM json_each(c.value,'$.links') k) IS NOT ABS(json_extract(OLD.result,'$.calculation.lines['||c.key||'].netMinor'))
+   OR EXISTS(SELECT 1 FROM json_each(c.value,'$.links') k WHERE
+    json_type(k.value,'$.netMinor') IS NOT 'integer' OR json_extract(k.value,'$.netMinor')<json_extract(k.value,'$.quantity')
+    OR json_extract(k.value,'$.doc') IS NOT json_extract(OLD.payload,CASE WHEN OLD.kind='Purchase Invoice' THEN '$.command.allocations['||c.key||'].links['||k.key||'].doc' ELSE '$.creditAllocations['||c.key||'].links['||k.key||'].doc' END)
+    OR json_extract(k.value,'$.quantity') IS NOT json_extract(OLD.payload,CASE WHEN OLD.kind='Purchase Invoice' THEN '$.command.allocations['||c.key||'].links['||k.key||'].quantity' ELSE '$.creditAllocations['||c.key||'].links['||k.key||'].quantity' END)
+   )
+  )
+  OR (SELECT COALESCE(SUM(ABS(json_extract(l.value,'$.netMinor'))),0) FROM json_each(OLD.result,'$.calculation.lines') l) IS NOT ABS(json_extract(OLD.result,'$.calculation.netMinor'))
+ ))
+ ) BEGIN SELECT RAISE(ABORT,'Invalid purchase cost seal'); END`;
+function initializePurchaseCostGuard(db){
+ const actual=db.rows("SELECT sql FROM sqlite_master WHERE type='trigger' AND name='p_purchase_cost_seal'")[0]?.sql;
+ if(actual===undefined){OK(!db.rows("SELECT 1 FROM p_doc d WHERE json_type(d.payload,'$.command.purchaseCosts') IS NOT NULL OR json_type(d.payload,'$.purchaseCosts') IS NOT NULL OR (d.kind='Purchase Receipt' AND EXISTS(SELECT 1 FROM json_each(d.payload,'$.command.lines') l WHERE json_type(l.value,'$.netMinor') IS NOT NULL)) LIMIT 1").length,'Missing purchase cost guard');db.run(purchaseCostSeal);}
+ else OK(actual===purchaseCostSeal,'Purchase cost guard mismatch');
+}
 function initializePriceNoteGuard(db){
  const actual=db.rows("SELECT sql FROM sqlite_master WHERE type='trigger' AND name='p_price_note_seal'")[0]?.sql;
  if(actual===undefined){OK(!db.rows(`SELECT 1 FROM p_doc WHERE kind IN (${priceNoteKinds}) LIMIT 1`).length,'Missing price note integrity guard');db.run(priceNoteSeal);}
@@ -502,8 +547,9 @@ export function initializePosting(db){
  const versionResult=(()=>{
   db.run('CREATE TABLE IF NOT EXISTS p_schema_version(slot INTEGER PRIMARY KEY CHECK(slot=1),version INTEGER NOT NULL CHECK(version>0)) STRICT');
   const version=db.rows('SELECT version FROM p_schema_version WHERE slot=1')[0]?.version;
-  OK(version===undefined||version===1||version===2||version===3||version===4||version===5||version===6||version===7||version===8||version===9||version===10||version===postingVersion||version===12,'Unsupported posting schema version');
+  OK(version===undefined||version===1||version===2||version===3||version===4||version===5||version===6||version===7||version===8||version===9||version===10||version===postingVersion||version===12||version===13,'Unsupported posting schema version');
   const actual=()=>db.rows("SELECT sql FROM sqlite_master WHERE type='trigger' AND name='p_doc_seal'")[0]?.sql;
+  if(version===13){OK(actual()===sealV13,'Posting seal definition mismatch');return version;}
   if(version===12){OK(actual()===sealV12,'Posting seal definition mismatch');return version;}
   if(version===postingVersion){
    OK(actual()===sealV11,'Posting seal definition mismatch');
@@ -532,8 +578,9 @@ export function initializePosting(db){
   return postingVersion;
  })();
  if(versionResult===11)migratePriceNoteAllocation(db);
- initializePriceNoteGuard(db);initializeAllocatedBillingGuard(db);
- return 12;
+ if(versionResult!==13)migrateExactTransfer(db);
+ initializePriceNoteGuard(db);initializeAllocatedBillingGuard(db);initializePurchaseCostGuard(db);
+ return 13;
  });
 }
 function authority(a,cap,date){
@@ -601,12 +648,11 @@ function computeStock(db,a,{item,warehouse,quantity,itemPolicy,netMinor,date,sal
    const state=prev.fifo?{queue:JSON.stringify(prev.fifo.layers),balance_qty:prev.balance_qty,balance_value:prev.balance_value}:db.rows("SELECT queue,balance_qty,balance_value FROM p_fifo WHERE tenant=? AND id=? AND line_idx=?",a.tenant,prev.id,prev.line_idx)[0];
    OK(state&&state.balance_qty===prev.balance_qty&&state.balance_value===prev.balance_value,"Missing authoritative FIFO queue");
    layers=JSON.parse(state.queue);
-   const qty=layers.reduce((n,l)=>add(n,cents(l[0])),0),value=layers.reduce((n,l)=>add(n,cents(l[0]*l[1])),0);
-   OK(qty===prev.balance_qty&&value===prev.balance_value,"FIFO queue snapshot mismatch");
+   const totals=fifoExactTotals(layers);
+   OK(totals.quantity===prev.balance_qty&&totals.value===prev.balance_value,"FIFO queue snapshot mismatch");
   }
-  OK(layers.every(l=>l[1]>0)&&(sales||netMinor>0),"Zero-cost fiscal posting requires native contract");
-  OK(sales||netMinor%q===0,"Fractional receipt valuation needs native contract");
-  const fifo=stepFifo(layers,{quantity:sales?-q:q,receiptRateMinor:sales?undefined:netMinor/q,purchaseReturnRateMinor});
+  OK(layers.every(l=>l[1]>0)&&(sales||netMinor>=q),"Zero-cost fiscal posting requires native contract");
+  const fifo=stepFifoExact(layers,{quantity:sales?-q:q,receiptValueMinor:sales?undefined:netMinor,purchaseReturnRateMinor});
   let rateMinor=fifo.displayRateMinor;
   if(fifo.balanceQty===0){
    // Native stock_ledger retains the previous precise valuation rate and
@@ -663,7 +709,7 @@ export function postReferenceStockTransfer(db,a,command){
   const stream=new Map(),stocks=[];let amount=0;
   for(const [idx,l] of lines.entries()){
    const out=computeStock(db,a,{item:l.item,warehouse:l.fromWarehouse,itemPolicy:a.items[l.item],quantity:l.quantity,netMinor:0,date,sales:true},stream);
-   const value=cents(-out.valueDiffMinor);OK(value>0&&value%Number(l.quantity)===0,'Fractional transfer valuation requires native contract');
+   const value=cents(-out.valueDiffMinor);OK(value>=Number(l.quantity),'Zero-cost transfer requires native contract');
    const incoming=computeStock(db,a,{item:l.item,warehouse:l.toWarehouse,itemPolicy:a.items[l.item],quantity:l.quantity,netMinor:value,date,sales:false},stream);
    OK(incoming.valueDiffMinor===value&&out.quantity+incoming.quantity===0,'Transfer value reconciliation failed');
    amount=add(amount,value);stocks.push({...out,lineIndex:idx*2},{...incoming,lineIndex:idx*2+1});
@@ -709,20 +755,20 @@ export function postReferencePhysicalFulfillment(db,a,command){
  OK(inventory!==counterAccount,'Invalid physical counter account');
  const seen=new Set();
  for(const l of lines){
-  OK(l&&typeof l==='object'&&!Array.isArray(l)&&Object.keys(l).every(k=>['lineIndex','item','warehouse','quantity','rateMinor'].includes(k))&&Number.isInteger(l.lineIndex)&&l.lineIndex>=0&&l.lineIndex<100&&!seen.has(l.lineIndex),'Invalid physical order line');
+  OK(l&&typeof l==='object'&&!Array.isArray(l)&&Object.keys(l).every(k=>['lineIndex','item','warehouse','quantity','rateMinor','netMinor'].includes(k))&&Number.isInteger(l.lineIndex)&&l.lineIndex>=0&&l.lineIndex<100&&!seen.has(l.lineIndex),'Invalid physical order line');
   seen.add(l.lineIndex);
   const item=id(l.item),warehouse=id(l.warehouse),policy=a.items[item];
   OK(policy?.stock&&policy.wholeUnit&&policy.valuationMethod==='FIFO'&&warehouseAllowed(a,policy,warehouse),'Unauthorized physical item or warehouse');
   OK(typeof l.quantity==='string'&&/^\d+$/.test(l.quantity)&&Number.isSafeInteger(Number(l.quantity))&&Number(l.quantity)>0,'Invalid physical quantity');
-  if(receipt){OK(cents(l.rateMinor)>0,'Invalid receipt valuation');cents(Number(l.quantity)*l.rateMinor);}
-  else OK(l.rateMinor===undefined,'Delivery cost must come from FIFO');
+  if(receipt){OK(cents(l.rateMinor)>0,'Invalid receipt valuation');if(l.netMinor===undefined)cents(Number(l.quantity)*l.rateMinor);else OK(cents(l.netMinor)>=Number(l.quantity)&&l.rateMinor===cumulativeMinor(l.netMinor,Number(l.quantity),1),'Invalid exact receipt cost');}
+  else OK(l.rateMinor===undefined&&l.netMinor===undefined,'Delivery cost must come from FIFO');
  }
- const payload=JSON.stringify({command:{doc,kind,date,order,lines:lines.map(l=>receipt?{lineIndex:l.lineIndex,item:l.item,warehouse:l.warehouse,quantity:l.quantity,rateMinor:l.rateMinor}:{lineIndex:l.lineIndex,item:l.item,warehouse:l.warehouse,quantity:l.quantity})},policy:{currency:a.currency,inventory,counterAccount,items:lines.map(l=>a.items[l.item])}});
+ const payload=JSON.stringify({command:{doc,kind,date,order,lines:lines.map(l=>receipt?{lineIndex:l.lineIndex,item:l.item,warehouse:l.warehouse,quantity:l.quantity,rateMinor:l.rateMinor,...(l.netMinor!==undefined?{netMinor:l.netMinor}:{})}:{lineIndex:l.lineIndex,item:l.item,warehouse:l.warehouse,quantity:l.quantity})},policy:{currency:a.currency,inventory,counterAccount,items:lines.map(l=>a.items[l.item])}});
  return db.transaction(()=>{
   const prior=existing(db,a,doc,payload);if(prior)return prior;
   const stream=new Map(),stocks=[];let amount=0;
   for(const [idx,l] of lines.entries()){
-   const stock=computeStock(db,a,{item:l.item,warehouse:l.warehouse,itemPolicy:a.items[l.item],quantity:l.quantity,netMinor:receipt?Number(l.quantity)*l.rateMinor:0,date,sales:!receipt},stream);
+   const stock=computeStock(db,a,{item:l.item,warehouse:l.warehouse,itemPolicy:a.items[l.item],quantity:l.quantity,netMinor:receipt?(l.netMinor??Number(l.quantity)*l.rateMinor):0,date,sales:!receipt},stream);
    stocks.push({...stock,lineIndex:idx});amount=add(amount,Math.abs(stock.valueDiffMinor));
   }
   OK(amount>0,'Zero physical valuation not supported');
@@ -742,6 +788,30 @@ function physicalSourceUsage(db,a,order,source,lineIndex,sales){
  OK(used>=credited&&returned>=0,'Invalid physical source usage');
  return {billed:used-credited,returned};
 }
+// Derive remaining quantity AND value from prior immutable bills, exact
+// credits and physical returns for a specific original receipt row.
+function purchaseSourceBalance(db,a,order,source,index){
+ const d=db.rows("SELECT payload,result FROM p_doc WHERE tenant=? AND id=? AND kind='Purchase Receipt' AND sealed=1",a.tenant,source)[0];
+ OK(d,'Unknown purchase receipt cost');const req=JSON.parse(d.payload),result=JSON.parse(d.result),pos=req.command.lines.findIndex(l=>l.lineIndex===index),line=req.command.lines[pos],stock=result.stocks[pos];
+ OK(line&&stock&&req.command.order===order&&stock.quantity===Number(line.quantity)&&stock.valueDiffMinor>0,'Invalid receipt valuation source');
+ let quantity=stock.quantity,value=stock.valueDiffMinor;
+ const bills=db.rows("SELECT payload FROM p_doc WHERE tenant=? AND kind='Purchase Invoice' AND sealed=1 AND json_extract(payload,'$.command.billingOrder')=?",a.tenant,order);
+ for(const r of bills){const p=JSON.parse(r.payload).command;for(const [i,x] of p.allocations.entries())if(x.lineIndex===index)for(const l of x.links.filter(k=>k.doc===source)){
+  const exact=p.purchaseCosts?.[i]?.links.find(k=>k.doc===source);OK(!p.purchaseCosts||exact&&exact.quantity===l.quantity,'Invalid billed purchase cost');
+  quantity-=l.quantity;value-=exact?exact.netMinor:l.quantity*line.rateMinor;
+ }}
+ const credits=db.rows("SELECT payload FROM p_doc WHERE tenant=? AND kind='Purchase Return' AND sealed=1 AND json_extract(payload,'$.creditOrder')=?",a.tenant,order);
+ for(const r of credits){const p=JSON.parse(r.payload);for(const [i,x] of p.creditAllocations.entries())if(x.orderLineIndex===index)for(const l of x.links.filter(k=>k.doc===source)){
+  const exact=p.purchaseCosts?.[i]?.links.find(k=>k.doc===source);OK(!p.purchaseCosts||exact&&exact.quantity===l.quantity,'Invalid credited purchase cost');
+  quantity+=l.quantity;value+=exact?exact.netMinor:l.quantity*line.rateMinor;
+ }}
+ for(const r of db.rows("SELECT result FROM p_doc WHERE tenant=? AND kind='Purchase Receipt Return' AND sealed=1 AND json_extract(payload,'$.command.returnAgainst')=?",a.tenant,source)){
+  for(const l of JSON.parse(r.result).returnLines.filter(l=>l.lineIndex===index)){quantity-=l.quantity;value-=l.originalValueMinor;}
+ }
+ const usage=physicalSourceUsage(db,a,order,source,index,false);
+ OK(quantity===stock.quantity-usage.billed-usage.returned&&Number.isSafeInteger(value)&&value>=quantity&&(quantity!==0||value===0),'Purchase receipt cost does not reconcile');
+ return {quantity,value,sourceQuantity:stock.quantity,sourceValue:stock.valueDiffMinor,exact:Object.hasOwn(line,'netMinor'),line};
+}
 // A physical return is never an invoice credit. The already-billed quantity
 // must first be explicitly financially cancelled. The original outgoing
 // average determines a delivery return; receipt return prefers its original
@@ -759,12 +829,15 @@ export function postReferencePhysicalReturn(db,a,command){
   OK(req.policy.inventory===inventory&&req.policy.counterAccount===counterAccount&&req.policy.currency===a.currency&&inventory!==counterAccount&&(sales||varianceAccount!==inventory&&varianceAccount!==counterAccount),'Original physical accounting policy differs');
   const replay=db.rows('SELECT payload,result,sealed FROM p_doc WHERE tenant=? AND id=?',a.tenant,doc)[0];
   if(replay){const p=JSON.parse(replay.payload).command;OK(replay.sealed===1&&p?.returnAgainst===original&&p.date===date&&p.reason===reason&&JSON.stringify(p.lines.map(l=>({lineIndex:l.lineIndex,quantity:Number(l.quantity)})))===JSON.stringify(requested),'Document ID conflict');return {...JSON.parse(replay.result),replayed:true};}
-  const plan=planPhysicalReturn(req.command.lines,previous.stocks,requested,i=>physicalSourceUsage(db,a,order,original,i,sales));
+  const plan=planPhysicalReturn(req.command.lines,previous.stocks,requested,i=>physicalSourceUsage(db,a,order,original,i,sales),({line:l,stock,usage,quantity})=>{
+   if(sales){const q=Math.abs(stock.quantity),value=Math.abs(stock.valueDiffMinor);return cumulativeMinor(value,q,usage.returned+quantity)-cumulativeMinor(value,q,usage.returned);}
+   const b=purchaseSourceBalance(db,a,order,original,l.lineIndex);return allocateReceiptCost(b.quantity,b.value,quantity);
+  });
   for(const l of plan){const policy=a.items[l.item];OK(policy?.stock&&policy.wholeUnit&&policy.valuationMethod==='FIFO'&&JSON.stringify(policy)===JSON.stringify(req.policy.items[l.sourceIndex])&&warehouseAllowed(a,policy,l.warehouse),'Original physical item policy differs');}
-  const payload=JSON.stringify({command:{doc,kind,date,order,returnAgainst:original,reason,lines:plan.map(l=>({lineIndex:l.lineIndex,sourceIndex:l.sourceIndex,item:l.item,warehouse:l.warehouse,quantity:String(l.quantity),rateMinor:l.rateMinor}))},policy:{currency:a.currency,inventory,counterAccount,varianceAccount,items:plan.map(l=>a.items[l.item])}});
+  const payload=JSON.stringify({command:{doc,kind,date,order,returnAgainst:original,reason,lines:plan.map(l=>({lineIndex:l.lineIndex,sourceIndex:l.sourceIndex,item:l.item,warehouse:l.warehouse,quantity:String(l.quantity),rateMinor:l.rateMinor,...(l.sourceValueMinor!==undefined?{sourceValueMinor:l.sourceValueMinor,netMinor:l.originalValueMinor}:{})}))},policy:{currency:a.currency,inventory,counterAccount,varianceAccount,items:plan.map(l=>a.items[l.item])}});
   const stream=new Map(),stocks=[],returnLines=[];let actual=0,commercial=0;
   for(const [idx,l] of plan.entries()){
-   const movement=computeStock(db,a,{item:l.item,warehouse:l.warehouse,itemPolicy:a.items[l.item],quantity:String(l.quantity),netMinor:l.originalValueMinor,date,sales:!sales,purchaseReturnRateMinor:sales?undefined:l.rateMinor},stream);
+   const movement=computeStock(db,a,{item:l.item,warehouse:l.warehouse,itemPolicy:a.items[l.item],quantity:String(l.quantity),netMinor:l.originalValueMinor,date,sales:!sales,purchaseReturnRateMinor:sales?undefined:l.sourceValueMinor!==undefined?{numerator:l.sourceValueMinor,denominator:Number(req.command.lines[l.sourceIndex].quantity)}:l.rateMinor},stream);
    const amount=cents(Math.abs(movement.valueDiffMinor));actual=add(actual,amount);commercial=add(commercial,l.originalValueMinor);
    stocks.push({...movement,lineIndex:idx});returnLines.push({...l,actualValueMinor:amount});
   }
@@ -790,25 +863,31 @@ export function postReferenceFulfillmentBilling(db,a,command){
  }
  OK(allocations.reduce((n,x)=>n+x.links.length,0)<=1000,'Unsupported billing source link count');
  OK(priceAllocation===undefined||sales&&Array.isArray(priceAllocation)&&priceAllocation.length===lines.length&&priceAllocation.every((p,i)=>p.quantity===Number(lines[i].quantity)),'Invalid allocated sale billing evidence');
- const calc=priceAllocation?allocatedBillingCalculation(priceAllocation,taxRate):calculateReferenceInvoice({lines,wholeUnit:true,taxRateBps:taxRate,discount:'0',included:false});
- OK(calc.netMinor>0&&calc.totalMinor>0,'Zero invoice not supported');
- const payload=JSON.stringify({command:{doc,kind,date,lines,discount:'0',included:false,billingOrder:order,allocations,...(priceAllocation?{priceAllocation}:{})},policy:{taxRate,accounts:a.accounts,items:lines.map(l=>a.items[l.item]),currency:a.currency,counterAccount}});
+ const base={command:{doc,kind,date,lines,discount:'0',included:false,billingOrder:order,allocations,...(priceAllocation?{priceAllocation}:{})},policy:{taxRate,accounts:a.accounts,items:lines.map(l=>a.items[l.item]),currency:a.currency,counterAccount}};
  return db.transaction(()=>{
-  const prior=existing(db,a,doc,payload);if(prior)return prior;
+  const found=db.rows('SELECT payload,result,sealed FROM p_doc WHERE tenant=? AND id=?',a.tenant,doc)[0];
+  if(found){const p=JSON.parse(found.payload);delete p.command.purchaseCosts;OK(found.sealed===1&&JSON.stringify(p)===JSON.stringify(base),'Document ID conflict');return {...JSON.parse(found.result),replayed:true};}
+  const balances=new Map();let exactPurchase=false;
+  if(!sales)for(const alloc of allocations)for(const link of alloc.links){const balance=purchaseSourceBalance(db,a,order,link.doc,alloc.lineIndex);balances.set(link.doc+'|'+alloc.lineIndex,balance);exactPurchase||=balance.exact;}
+  const purchaseCosts=exactPurchase?allocations.map(alloc=>({lineIndex:alloc.lineIndex,links:alloc.links.map(link=>{const b=balances.get(link.doc+'|'+alloc.lineIndex);return {...link,netMinor:allocateReceiptCost(b.quantity,b.value,link.quantity)};})})):null;
+  const calc=purchaseCosts?purchaseCostCalculation(purchaseCosts,taxRate):priceAllocation?allocatedBillingCalculation(priceAllocation,taxRate):calculateReferenceInvoice({lines,wholeUnit:true,taxRateBps:taxRate,discount:'0',included:false});
+  OK(calc.netMinor>0&&calc.totalMinor>0,'Zero invoice not supported');
+  const payload=JSON.stringify({...base,command:{...base.command,...(purchaseCosts?{purchaseCosts}:{})}});
   for(const [idx,alloc] of allocations.entries()){
    const l=lines[idx],unit=calc.lines[idx].unitMinor;
    for(const link of alloc.links){
     const sr=db.rows('SELECT kind,date,payload FROM p_doc WHERE tenant=? AND id=? AND sealed=1',a.tenant,id(link.doc))[0];
     OK(sr?.kind===sourceKind&&date>=sr.date,'Invalid or future fulfillment reference');
     const src=JSON.parse(sr.payload),row=src.command.lines.find(x=>x.lineIndex===alloc.lineIndex);
-    OK(src.command.order===order&&row&&row.item===l.item&&row.warehouse===l.warehouse&&(!sales&&row.rateMinor===unit&&src.policy.counterAccount===counterAccount||sales),'Original fulfillment values differ');
+    OK(src.command.order===order&&row&&row.item===l.item&&row.warehouse===l.warehouse&&(!sales&&(purchaseCosts||row.rateMinor===unit)&&src.policy.counterAccount===counterAccount||sales),'Original fulfillment values differ');
     const usage=physicalSourceUsage(db,a,order,link.doc,alloc.lineIndex,sales);
     OK(usage.billed+usage.returned+link.quantity<=Number(row.quantity),'Billing exceeds source fulfillment quantity');
    }
   }
+
   const gl=sales?[line(party,calc.totalMinor,0),line(counterAccount,0,calc.netMinor)]:[line(counterAccount,calc.netMinor,0),line(party,0,calc.totalMinor)];
   if(calc.taxMinor)gl.push(sales?line(vat,0,calc.taxMinor):line(vat,calc.taxMinor,0));
-  return persist(db,a,doc,kind,date,payload,{id:doc,kind,date,billingOrder:order,...(priceAllocation?{allocatedConsideration:true}:{}),calculation:calc,gl,ple:{invoice:doc,account:party,amountMinor:calc.totalMinor},stock:null});
+  return persist(db,a,doc,kind,date,payload,{id:doc,kind,date,billingOrder:order,...(priceAllocation?{allocatedConsideration:true}:{}),...(purchaseCosts?{purchaseConsideration:true,purchaseCosts}:{}),calculation:calc,gl,ple:{invoice:doc,account:party,amountMinor:calc.totalMinor},stock:null});
  });
 }
 // Financial cancellation only, with explicit reason. The original physical
@@ -836,7 +915,8 @@ export function postReferenceFulfillmentCredit(db,a,command){
    let creditedQuantity=0,creditedNetMinor=0;for(const p of prior){const pos=p.payload.lines.findIndex(l=>l.originalLineIndex===r.originalLineIndex);if(pos>=0){creditedQuantity+=Number(p.payload.lines[pos].quantity);creditedNetMinor-=p.result.calculation.lines[pos].netMinor;}}
    return remainingConsideration({ordered:Number(old.lines[r.originalLineIndex].quantity),originalNetMinor:previous.calculation.lines[r.originalLineIndex].netMinor,billedQuantity:creditedQuantity,billedNetMinor:creditedNetMinor,quantity:Number(r.quantity)});
   }):null;
-  const calc=allocated?allocatedBillingCalculation(allocated,a.taxRateBps,{credit:true}):calculateReferenceReturn({lines:requested.map(r=>({quantity:r.quantity,unitPrice:old.lines[r.originalLineIndex].unitPrice})),wholeUnit:true,taxRateBps:a.taxRateBps,discount:'0',included:false});
+  const purchaseCosts=old.purchaseCosts?purchaseCreditCosts(old.purchaseCosts,prior.flatMap(r=>r.payload.purchaseCosts??[]),allocations):null;
+  const calc=purchaseCosts?purchaseCostCalculation(purchaseCosts,a.taxRateBps,{credit:true}):allocated?allocatedBillingCalculation(allocated,a.taxRateBps,{credit:true}):calculateReferenceReturn({lines:requested.map(r=>({quantity:r.quantity,unitPrice:old.lines[r.originalLineIndex].unitPrice})),wholeUnit:true,taxRateBps:a.taxRateBps,discount:'0',included:false});
   const n=prior.reduce((sum,r)=>add(sum,-r.result.calculation.netMinor),0),t=prior.reduce((sum,r)=>add(sum,-r.result.calculation.taxMinor),0);
   OK(calc.netMinor>0&&calc.totalMinor>0&&add(n,calc.netMinor)<=previous.calculation.netMinor&&add(t,calc.taxMinor)<=previous.calculation.taxMinor,'Return exceeds original financial value');
   const fully=old.lines.every((l,i)=>Number(l.quantity)===prior.flatMap(r=>r.payload.creditAllocations).filter(x=>x.originalLineIndex===i).reduce((s,x)=>s+Number(x.quantity),0)+allocations.filter(x=>x.originalLineIndex===i).reduce((s,x)=>s+Number(x.quantity),0));
@@ -844,8 +924,8 @@ export function postReferenceFulfillmentCredit(db,a,command){
   const gl=sales?[line(counter,calc.netMinor,0),line(party,0,calc.totalMinor)]:[line(counter,0,calc.netMinor),line(party,calc.totalMinor,0)];
   if(calc.taxMinor)gl.push(sales?line(vat,calc.taxMinor,0):line(vat,0,calc.taxMinor));
   const signed={subtotalMinor:-calc.subtotalMinor,discountMinor:0,netMinor:-calc.netMinor,taxMinor:0-calc.taxMinor,totalMinor:-calc.totalMinor,lines:calc.lines.map(l=>({amountMinor:0-l.amountMinor,netMinor:0-l.netMinor,netRateMinor:l.netRateMinor,unitMinor:l.unitMinor}))};
-  const payload=JSON.stringify({doc,date,original,lines:requested,reason,kind,policy,creditMode:'financial-cancel',creditOrder:old.billingOrder,creditAllocations:allocations,...(allocated?{priceAllocation:allocated}:{})});
-  const result={id:doc,kind,nativeType:source.kind,date,original,creditMode:'financial-cancel',creditOrder:old.billingOrder,creditAllocations:allocations,...(allocated?{allocatedConsideration:true}:{}),reason,returnLink:{original,absoluteTotalMinor:calc.totalMinor,lines:requested.map(r=>({originalLineIndex:r.originalLineIndex,quantityMicros:quantityMicros(r.quantity,true)}))},calculation:signed,gl,ple:{invoice:doc,account:party,amountMinor:-calc.totalMinor},stock:null};
+  const payload=JSON.stringify({doc,date,original,lines:requested,reason,kind,policy,creditMode:'financial-cancel',creditOrder:old.billingOrder,creditAllocations:allocations,...(allocated?{priceAllocation:allocated}:{}),...(purchaseCosts?{purchaseCosts}:{})});
+  const result={id:doc,kind,nativeType:source.kind,date,original,creditMode:'financial-cancel',creditOrder:old.billingOrder,creditAllocations:allocations,...(allocated?{allocatedConsideration:true}:{}),...(purchaseCosts?{purchaseConsideration:true,purchaseCosts}:{}),reason,returnLink:{original,absoluteTotalMinor:calc.totalMinor,lines:requested.map(r=>({originalLineIndex:r.originalLineIndex,quantityMicros:quantityMicros(r.quantity,true)}))},calculation:signed,gl,ple:{invoice:doc,account:party,amountMinor:-calc.totalMinor},stock:null};
   return persist(db,a,doc,kind,date,payload,result);
  });
 }
@@ -897,7 +977,6 @@ function postInvoiceLines(db,a,command){
  const taxRate=a.taxRateBps;OK(Number.isInteger(taxRate),"Tax policy unavailable");
  const calc=calculateReferenceInvoice({lines:items.map(r=>({quantity:r.quantity,unitPrice:r.unitPrice,wholeUnit:r.policy.wholeUnit})),wholeUnit:false,taxRateBps:taxRate,discount,included});
  OK(calc.netMinor>0&&calc.totalMinor>0,"Zero invoice not supported");
- OK(kind==="Sales Invoice"||!items.some(r=>r.policy.stock)||(!included&&calc.discountMinor===0),"Discounted or tax-inclusive stock purchase requires native contract");
  const payload=JSON.stringify({command:{doc,kind,date,lines:items.map(({item,quantity,unitPrice,warehouse})=>warehouse===undefined?{item,quantity,unitPrice}:{item,quantity,unitPrice,warehouse}),discount,included},policy:{taxRate,accounts:a.accounts,items:items.map(r=>r.policy),currency:a.currency}});
  return db.transaction(()=>{
   const prior=existing(db,a,doc,payload);if(prior)return prior;
@@ -1136,12 +1215,36 @@ function quantityMicros(q,wholeUnit){
 function stockReturn(db,a,row,originalStock,date,sales,stream){
  OK(row.policy.valuationMethod==="FIFO"&&originalStock&&originalStock.item===row.item&&originalStock.warehouse===row.warehouse&&originalStock.fifo,"FIFO return requires authoritative original stock");
  const oq=Math.abs(originalStock.quantity),cost=Math.abs(originalStock.valueDiffMinor);
- OK(Number.isSafeInteger(oq)&&oq>0&&cost>0&&cost%oq===0,"Fractional or zero original valuation needs native contract");
- const rate=cents(cost/oq),q=Number(row.quantity);
+ OK(Number.isSafeInteger(oq)&&oq>0&&cost>=oq,"Zero original valuation needs native contract");
+ const q=Number(row.quantity),rate=cost%oq===0?cents(cost/oq):{numerator:cost,denominator:oq},offset=(row.alreadyReturnedMicros??0)/1000000;
+ const returnCost=cumulativeMinor(cost,oq,offset+q)-cumulativeMinor(cost,oq,offset);
  // Native sales return uses original row outgoing average. Purchase return
  // prefers the original receipt rate, withdrawing other FIFO layers only
  // when the preferred layers are exhausted.
- return computeStock(db,a,{item:row.item,warehouse:row.warehouse,quantity:row.quantity,itemPolicy:row.policy,netMinor:sales?cents(q*rate):row.netMinor,date,sales:!sales,purchaseReturnRateMinor:sales?undefined:rate},stream);
+ return computeStock(db,a,{item:row.item,warehouse:row.warehouse,quantity:row.quantity,itemPolicy:row.policy,netMinor:sales?returnCost:row.netMinor,date,sales:!sales,purchaseReturnRateMinor:sales?undefined:rate},stream);
+}
+// Exact consideration for new priced procurement receipts. Return commands
+// refer to original quantities; the server derives the remaining original
+// net value (including discount or tax-inclusive conversion) without
+// subtracting the entire discount again on each partial return.
+function pricedPurchaseReturnCalculation(db,a,original,previous,rows){
+ const priorByLine=new Map();let priorTax=0;
+ for(const d of db.rows("SELECT d.result FROM p_return r JOIN p_doc d ON d.tenant=r.tenant AND d.id=r.id WHERE r.tenant=? AND r.original=? AND d.sealed=1",a.tenant,original)){
+  const source=JSON.parse(d.result);priorTax+=Math.abs(source.calculation.taxMinor);
+  for(const [i,l] of source.returnLink.lines.entries())priorByLine.set(l.originalLineIndex,add(priorByLine.get(l.originalLineIndex)??0,Math.abs(source.calculation.lines[i].netMinor)));
+ }
+ const round=(n,d)=>Number((2n*n+d)/(2n*d));
+ const amounts=rows.map(r=>{
+  const originalNet=previous.calculation.lines[r.originalLineIndex].netMinor,remainingNet=originalNet-(priorByLine.get(r.originalLineIndex)??0),remainingQty=r.originalQuantity-r.alreadyReturnedMicros;
+  OK(remainingNet>=0&&remainingQty>=r.quantityMicros,'Invalid original return consideration');
+  return round(BigInt(remainingNet)*BigInt(r.quantityMicros),BigInt(remainingQty));
+ });
+ const money=n=>String(Math.floor(n/100))+'.'+String(n%100).padStart(2,'0');
+ const result=calculateReferenceReturn({lines:amounts.map(v=>({quantity:'1',unitPrice:money(v)})),wholeUnit:true,taxRateBps:a.taxRateBps,discount:'0',included:false});
+ result.lines=result.lines.map((l,i)=>({...l,netRateMinor:round(BigInt(l.netMinor)*1000000n,BigInt(rows[i].quantityMicros)),unitMinor:round(BigInt(l.netMinor)*1000000n,BigInt(rows[i].quantityMicros))}));
+ OK(priorTax+result.taxMinor<=previous.calculation.taxMinor,'Return tax exceeds original tax; reconcile supplier rounding');
+ if(rows.length===previous.calculation.lines.length&&rows.every(r=>r.alreadyReturnedMicros+r.quantityMicros===r.originalQuantity))OK(priorTax+result.taxMinor===previous.calculation.taxMinor,'Full return requires explicit supplier tax rounding reconciliation');
+ return result;
 }
 function postReferenceReturnLines(db,a,command){
  const {id:doc,date,original,lines}=command;
@@ -1170,17 +1273,17 @@ function postReferenceReturnLines(db,a,command){
   // Native evidence covers mixed sales notes and multi-row stock purchase
   // notes (including expense from fallback valuation). Mixed stock and
   // service purchase notes still require a dedicated posted native fixture.
-  if(!sales)OK(!(rows.some(r=>r.policy.stock)&&rows.some(r=>!r.policy.stock)),"Mixed stock/service purchase return requires native contract");
   const payload=JSON.stringify({doc,date,original,lines:requested,kind,policy:request.policy});
   const prior=existing(db,a,doc,payload);if(prior)return prior;
   const totals=db.rows("SELECT COALESCE(SUM(total),0) AS total, COUNT(*) AS n FROM p_return WHERE tenant=? AND original=?",a.tenant,original)[0];
   OK(!db.rows("SELECT 1 FROM p_return WHERE tenant=? AND original=? AND qty IS NOT NULL LIMIT 1",a.tenant,original).length,"Legacy return header incompatible with line-based original");
-  OK(previous.calculation.discountMinor===0||totals.n===0,"Repeated discounted return requires native contract");
+  const pricedPurchase=!sales&&policy.items.some(i=>i.stock)&&(old.included||previous.calculation.discountMinor>0);
+  OK(pricedPurchase||previous.calculation.discountMinor===0||totals.n===0,"Repeated discounted return requires native contract");
   for(const r of rows){
    const n=db.rows("SELECT COALESCE(SUM(l.qty_micros),0) AS qty FROM p_return_line l JOIN p_return h ON h.tenant=l.tenant AND h.id=l.id WHERE h.tenant=? AND h.original=? AND l.line_idx=?",a.tenant,original,r.originalLineIndex)[0].qty;
-   OK(Number.isSafeInteger(n)&&n+r.quantityMicros<=r.originalQuantity,"Return exceeds original line quantity");
+   OK(Number.isSafeInteger(n)&&n+r.quantityMicros<=r.originalQuantity,"Return exceeds original line quantity");r.alreadyReturnedMicros=n;
   }
-  const calc=calculateReferenceReturn({lines:rows.map(r=>({quantity:r.quantity,unitPrice:r.unitPrice,wholeUnit:r.policy.wholeUnit})),wholeUnit:false,taxRateBps:a.taxRateBps,discount:old.discount,included:old.included});
+  const calc=pricedPurchase?pricedPurchaseReturnCalculation(db,a,original,previous,rows):calculateReferenceReturn({lines:rows.map(r=>({quantity:r.quantity,unitPrice:r.unitPrice,wholeUnit:r.policy.wholeUnit})),wholeUnit:false,taxRateBps:a.taxRateBps,discount:old.discount,included:old.included});
   OK(calc.netMinor>0&&calc.totalMinor>0&&add(totals.total,calc.totalMinor)<=previous.calculation.totalMinor,"Return exceeds original value");
   const party=account(a,sales?"receivable":"payable"),vat=account(a,sales?"outputTax":"inputTax");
   const gl=[],stocks=[],stream=new Map();let stockValue=0,stockCommercial=0;

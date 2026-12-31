@@ -36,6 +36,16 @@ test('second stock row/queue failure, snapshot tampering and late insufficient s
   assert.throws(()=>db.run("UPDATE p_fifo SET queue='[]' WHERE tenant=? AND id=?",multilineAuth.tenant,sale.id),/Immutable/);
  }finally{db.close();}
 });
-test('stock purchase discount, tax-inclusive purchase and unknown valuation remain gated',()=>{
- const db=nodeStore();try{initializePosting(db);const cmd=nativeMultilineCommand(fixture.cases[2]);for(const change of [{discount:'1'},{included:true}])assert.throws(()=>postReferenceInvoice(db,multilineAuth,{...cmd,...change}),/requires native contract/);assert.deepEqual(tally(db),{p_doc:0,p_gl:0,p_ple:0,p_stock:0,p_fifo:0});}finally{db.close();}
+test('stock purchase discount and inclusive pricing post exact per-line net valuation; unknown valuation remains gated',()=>{
+ const db=nodeStore();try{initializePosting(db);const cmd=nativeMultilineCommand(fixture.cases[2]);
+ for(const [i,change] of [{discount:'1'},{included:true}].entries()){
+  const a={...multilineAuth,tenant:'priced-'+i};const r=postReferenceInvoice(db,a,{...cmd,...change});const net=r.stocks.reduce((n,x)=>n+x.valueDiffMinor,0);
+  assert.equal(net,r.stocks.reduce((n,x)=>n+r.calculation.lines[x.lineIndex].netMinor,0));
+  assert.equal(r.gl.find(g=>g.account===a.accounts.inventory).debit,net);
+  assert.equal(r.gl.reduce((n,g)=>n+g.debit-g.credit,0),0);
+  assert.equal(r.ple.amountMinor,r.calculation.totalMinor);
+ }
+ const unknown={...multilineAuth,tenant:'unknown',items:{...multilineAuth.items,'STOCK-A':{...multilineAuth.items['STOCK-A'],valuationMethod:'Moving Average'}}};
+ assert.throws(()=>postReferenceInvoice(db,unknown,cmd),/native FIFO contract/);assert.equal(db.rows("SELECT COUNT(*) n FROM p_doc WHERE tenant='unknown'")[0].n,0);
+ }finally{db.close();}
 });
