@@ -1,22 +1,29 @@
-// Whole-unit, positive single-currency FIFO valuation. Rates are exact minor
+// Whole-unit, non-negative single-currency FIFO valuation. Rates are exact minor
 // units. Mixed rates are preserved as ordered immutable layers; display average
 // is derived as a rational, never used for stock issue costing.
 const ensure=(v,msg)=>{if(!v)throw new Error(msg);};
 const bound=n=>{ensure(Number.isSafeInteger(n)&&n>=0&&n<=1e12,"FIFO bounds");return n;};
-export function stepFifo(previous,{quantity,receiptRateMinor}){
- ensure(Array.isArray(previous)&&Number.isSafeInteger(quantity)&&quantity!==0,"Invalid FIFO movement");
- const layers=previous.map(l=>{ensure(Array.isArray(l)&&l.length===2&&bound(l[0])>0&&bound(l[1])>0,"Invalid FIFO layer");return [...l];});
+export function stepFifo(previous,{quantity,receiptRateMinor,purchaseReturnRateMinor}){
+ ensure(Array.isArray(previous)&&Number.isSafeInteger(quantity)&&quantity!==0&&Math.abs(quantity)<=1e12,"Invalid FIFO movement");
+ ensure(purchaseReturnRateMinor===undefined||quantity<0,"Purchase return rate is only valid for withdrawals");
+ ensure(quantity>0||receiptRateMinor===undefined,"Receipt rate is only valid for receipts");
+ if(purchaseReturnRateMinor!==undefined)bound(purchaseReturnRateMinor);
+ const layers=previous.map(l=>{ensure(Array.isArray(l)&&l.length===2&&bound(l[0])>0&&bound(l[1])>=0,"Invalid FIFO layer");return [...l];});
  let valueDiff=0;
  if(quantity>0){
-  const cost=bound(receiptRateMinor);ensure(cost>0,"Invalid receipt rate");valueDiff=bound(quantity*cost);
+  const cost=bound(receiptRateMinor);valueDiff=bound(quantity*cost);
   if(layers.length&&layers.at(-1)[1]===cost)layers.at(-1)[0]=bound(layers.at(-1)[0]+quantity);
   else layers.push([quantity,cost]);
  }else{
   let need=-quantity;
   while(need>0){
    ensure(layers.length,"Insufficient FIFO inventory");
-   const l=layers[0],take=Math.min(need,l[0]);valueDiff-=bound(take*l[1]);need-=take;l[0]-=take;
-   if(l[0]===0)layers.shift();
+   // The native FIFOValuation purchase-return path consumes matching-rate
+   // layers first and falls back to FIFO when the rate is exhausted.
+   const match=purchaseReturnRateMinor===undefined?-1:layers.findIndex(l=>l[1]===purchaseReturnRateMinor);
+   const index=match<0?0:match;
+   const l=layers[index],take=Math.min(need,l[0]);valueDiff-=bound(take*l[1]);need-=take;l[0]-=take;
+   if(l[0]===0)layers.splice(index,1);
   }
  }
  const balanceQty=layers.reduce((n,l)=>bound(n+l[0]),0),balanceValueMinor=layers.reduce((n,l)=>bound(n+bound(l[0]*l[1])),0);

@@ -134,6 +134,9 @@ export function postReferenceInvoice(db,a,command){
       OK(state&&state.balance_qty===prev.balance_qty&&state.balance_value===prev.balance_value,"Missing authoritative FIFO queue");
       layers=JSON.parse(state.queue);
     }
+    // The quantity-only kernel supports zero-cost/return layers, but fiscal
+    // invoice posting remains restricted to the native posted golden cases.
+    OK(layers.every(l=>l[1]>0)&&(sales||calc.netMinor>0),"Zero-cost fiscal posting requires native contract");
     OK(sales||calc.netMinor%q===0,"Fractional receipt valuation needs native contract");
     const fifo=stepFifo(layers,{quantity:sales?-q:q,receiptRateMinor:sales?undefined:calc.netMinor/q});
     // Native zero-balance valuation retention/report format needs its own fixture.
