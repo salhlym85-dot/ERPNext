@@ -2,7 +2,7 @@ import {verifyArchivePayload} from './web/archive-crypto.mjs';
 import {DurableObject} from 'cloudflare:workers';
 import {durableStore} from '../src/do-store.mjs';
 import {registerWorkspace,signInWorkspace,authenticateWorkspace,signOutWorkspace,createWorkspaceMember,listWorkspaceMembers,deactivateWorkspaceMember} from './directory.mjs';
-import {initializeWorkspace,workspaceState,saveCompany,saveWarehouse,saveParty,saveItem,issueInvoice,issueReceipt,issueSupplierPayment,issueReturn,issueTrade,invoiceTrade,createWorkspaceAccount,postWorkspaceJournal,issueStockEntry,workspacePrint,workspaceExport,restoreWorkspace} from './workspace.mjs';
+import {initializeWorkspace,workspaceState,saveCompany,saveWarehouse,saveParty,saveItem,issueInvoice,issueReceipt,issueSupplierPayment,issueReturn,issueTrade,invoiceTrade,createWorkspaceAccount,postWorkspaceJournal,issueStockEntry,issueStockCount,workspacePrint,workspaceExport,restoreWorkspace} from './workspace.mjs';
 // Preserve already deployed preview classes without using their expiring
 // demo storage for actual workspace documents.
 export {DemoGate,DemoSession} from '../preview/worker.mjs';
@@ -64,6 +64,7 @@ export class OperationalWorkspace extends DurableObject{
    if(path==='/account')return js({ok:true,result:createWorkspaceAccount(db,actor,input)});
    if(path==='/journal')return js({ok:true,result:postWorkspaceJournal(db,actor,input)});
    if(path==='/stock-entry')return js({ok:true,result:issueStockEntry(db,actor,input)});
+   if(path==='/stock-count')return js({ok:true,result:issueStockCount(db,actor,input)});
    if(path==='/trade')return js({ok:true,result:issueTrade(db,actor,input)});
    if(path==='/trade-invoice')return js({ok:true,result:invoiceTrade(db,actor,input)});
    if(path==='/print'){
@@ -115,7 +116,7 @@ export default {async fetch(r,env){
   if(path==='/api/restore'&&method==='POST'){if(actor.role!=='owner')return err('Permission denied',403);return internal(workspace,'/restore',{actor,input:await body(r,RESTORE_MAX)});}
   if(path==='/api/export'&&method==='GET')return internal(workspace,'/export',{actor});
   if(path.startsWith('/api/print/')&&method==='GET')return internal(workspace,'/print',{actor,input:{id:decodeURIComponent(path.slice('/api/print/'.length))}});
-  if(method==='POST'&&['/api/company','/api/warehouse','/api/party','/api/item','/api/invoice','/api/receipt','/api/supplier-payment','/api/return','/api/trade','/api/trade-invoice','/api/account','/api/journal','/api/stock-entry'].includes(path))return internal(workspace,path.slice(4),{actor,input:await body(r)});
+  if(method==='POST'&&['/api/company','/api/warehouse','/api/party','/api/item','/api/invoice','/api/receipt','/api/supplier-payment','/api/return','/api/trade','/api/trade-invoice','/api/account','/api/journal','/api/stock-entry','/api/stock-count'].includes(path))return internal(workspace,path.slice(4),{actor,input:await body(r)});
   return notFound();
  }catch(e){return fail(e);}
 }};

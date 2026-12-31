@@ -161,3 +161,22 @@ evidence. Archive v7 replays both legs chronologically and remains compatible
 with earlier archives. No incomplete new screens are activated. Warehouse-
 specific GL accounts, fractional-cost valuation, inventory count/revaluation,
 reservations and separate delivery/receipt workflows are not yet complete.
+
+### Stock count engine
+Counts are immutable observed-quantity documents, tied to the item and
+warehouse's actual stock sequence and expected balance at posting. A stale
+sequence is rejected even if the numerical quantity later returns to the
+same value. Positive differences require an explicitly specified integral
+minor-unit receipt valuation; negative differences use the exact existing
+FIFO. A count with both differences commits the corresponding receipt and
+issue documents in a single transaction (neither survives if either fails).
+No stock movement or GL is fabricated for a zero difference. Counts cannot
+revalue existing layers without a quantity movement, and backdated counts
+are rejected. The count references the adjustment documents and captures
+before/after sequences, quantities and values. Archive v8 replays source
+postings in order and reconstructs each original count from historical
+stock evidence plus the exact linked adjustment requests; older v3-v7
+archives remain supported. This is a bounded physical count adjustment
+engine, not yet native Stock Reconciliation's independent valuation reset
+or full inventory close. No new screen is activated until the engine-first
+stage is complete.

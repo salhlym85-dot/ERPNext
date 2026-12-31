@@ -96,7 +96,7 @@ try{
  assert.equal(po.result.id,'PO-2026-000001');const beforePO=await state(fourth);
  await data('trade-invoice',{requestId:'po-invoice',order:po.result.id,date},fourth);
  const tradeState=await state(fourth);assert.equal(tradeState.stocks[0].qty,beforePO.stocks[0].qty+1);assert.equal(tradeState.commercial.length,3);assert.equal(tradeState.commercial.find(d=>d.id===o.result.id).linkedInvoice,inv.result.id);
- const tradeArchive=await (await req('/api/export','GET',undefined,fourth)).json();assert.equal(tradeArchive.payload.schemaVersion,7);
+ const tradeArchive=await (await req('/api/export','GET',undefined,fourth)).json();assert.equal(tradeArchive.payload.schemaVersion,8);
  const reg5=await post('register',{login:'owner5'},'');const fifth=reg5.headers.get('set-cookie').split(';')[0];const restoreTrade=await data('restore',tradeArchive,fifth);
  assert.equal(restoreTrade.result.restored,8);const recoveredTrade=await state(fifth);assert.notEqual(recoveredTrade.commercial[0].party.tenant,tradeState.commercial[0].party.tenant);const withoutTenant=x=>x.map(d=>({...d,party:{...d.party,tenant:'mapped'}}));assert.deepEqual(withoutTenant(recoveredTrade.commercial),withoutTenant(tradeState.commercial));assert.deepEqual((await state(fifth)).ledger,tradeState.ledger);
  // Unified general journals and financial source documents in an isolated workspace.
@@ -124,7 +124,7 @@ try{
  assert.deepEqual(ledgerByAccount.get('1102 - الصندوق'),{account:'1102 - الصندوق',debit:116500,credit:25000});
  assert.deepEqual(ledgerByAccount.get('1105 - البنك'),{account:'1105 - البنك',debit:20000,credit:0});
  assert.equal(unified.journals.length,4);assert.equal(unified.ledger.reduce((n,r)=>n+r.debit-r.credit,0),0);
- const journalArchive=await (await req('/api/export','GET',undefined,sixth)).json();assert.equal(journalArchive.payload.schemaVersion,7);
+ const journalArchive=await (await req('/api/export','GET',undefined,sixth)).json();assert.equal(journalArchive.payload.schemaVersion,8);
  const reg7=await post('register',{login:'owner7'},'');const seventh=reg7.headers.get('set-cookie').split(';')[0];
  const corrupt=structuredClone(journalArchive);corrupt.payload.data.g_line[0].debit+=1;corrupt.sha256=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(corrupt.payload)))),x=>x.toString(16).padStart(2,'0')).join('');
  assert.equal((await req('/api/restore','POST',corrupt,seventh)).status,409);assert.equal((await state(seventh)).company,null);
@@ -170,7 +170,7 @@ try{
  const branchNote=(await data('return',{requestId:'branch-return',original:branchInvoice.id,date,lines:[{originalLineIndex:0,quantity:'1'}]},eighth)).result;
  assert.equal(branchNote.stocks[0].valueDiffMinor,5125);assert.equal(branchNote.stocks[0].warehouse,'BRANCH');
  const transferState=await state(eighth);assert.equal(transferState.stocks.find(x=>x.item==='TT'&&x.warehouse==='BRANCH').qty,7);assert.equal(transferState.stocks.find(x=>x.item==='TT'&&x.warehouse==='BRANCH').value,35875);
- const transferArchive=await (await req('/api/export','GET',undefined,eighth)).json();assert.equal(transferArchive.payload.schemaVersion,7);
+ const transferArchive=await (await req('/api/export','GET',undefined,eighth)).json();assert.equal(transferArchive.payload.schemaVersion,8);
  assert.equal(transferArchive.payload.data.p_gl.filter(x=>x.id===tr[0].result.id).length,0);assert.equal(transferArchive.payload.data.p_ple.filter(x=>x.id===tr[0].result.id).length,0);
  const reg9=await post('register',{login:'owner9'},'');const ninth=reg9.headers.get('set-cookie').split(';')[0];
  const wrongTransfer=structuredClone(transferArchive);wrongTransfer.payload.data.p_stock.find(x=>x.id===tr[0].result.id&&x.quantity>0).value_diff+=1;
@@ -178,6 +178,29 @@ try{
  assert.equal((await req('/api/restore','POST',wrongTransfer,ninth)).status,409);assert.equal((await state(ninth)).company,null);
  assert.equal((await data('restore',transferArchive,ninth)).result.restored,9);
  assert.deepEqual((await state(ninth)).ledger,transferState.ledger);assert.deepEqual((await state(ninth)).stocks,transferState.stocks);
+ // Count receipt and issue are one atomic count, with stale-sequence guard.
+ const countedBefore=await state(ninth);
+ const ctLine=(item,warehouse,countedQuantity,receiptRateMinor)=>{const prior=countedBefore.stocks.find(x=>x.item===item&&x.warehouse===warehouse);return {item,warehouse,expectedSeq:prior.seq,expectedQuantity:prior.qty,countedQuantity,receiptRateMinor};};
+ const count={requestId:'count-one',date,differenceAccount:'5300',memo:'Physical count',lines:[ctLine('TT','MAIN',5,7000),ctLine('TT','BRANCH',6,null),ctLine('ST','MAIN',1,null)]};
+ const stale={...count,requestId:'stale',lines:[{...count.lines[0],expectedSeq:count.lines[0].expectedSeq-1}]};
+ assert.equal((await req('/api/stock-count','POST',stale,ninth)).status,409);assert.deepEqual(await state(ninth),countedBefore);
+ assert.equal((await req('/api/stock-count','POST',count,vc)).status,403);
+ const counts=await Promise.all(Array.from({length:12},()=>data('stock-count',count,ninth)));assert.equal(counts.filter(x=>!x.result.replayed).length,1);
+ const postedCount=counts[0].result;assert.equal(postedCount.id,'SC-2026-000001');assert.equal(postedCount.lines[0].adjustmentValueMinor,7000);assert.equal(postedCount.lines[1].adjustmentValueMinor,-5125);assert.equal(postedCount.lines[2].adjustmentDoc,null);
+ const counted=await state(ninth);assert.equal(counted.stocks.find(x=>x.item==='TT'&&x.warehouse==='MAIN').qty,5);assert.equal(counted.stocks.find(x=>x.item==='TT'&&x.warehouse==='BRANCH').qty,6);
+ assert.equal(counted.ledger.reduce((n,r)=>n+r.debit-r.credit,0),0);
+ const countZero={requestId:'count-zero',date,differenceAccount:'5300',memo:'No difference',lines:[{item:'TT',warehouse:'MAIN',expectedSeq:counted.stocks.find(x=>x.item==='TT'&&x.warehouse==='MAIN').seq,expectedQuantity:5,countedQuantity:5,receiptRateMinor:null}]};
+ const zero=(await data('stock-count',countZero,ninth)).result;assert.equal(zero.id,'SC-2026-000002');assert.equal(zero.receiptDoc,null);assert.equal(zero.issueDoc,null);
+ const countFinal=await state(ninth);assert.deepEqual(countFinal.ledger,counted.ledger);assert.deepEqual(countFinal.stocks,counted.stocks);assert.equal(countFinal.inventoryCounts.length,2);
+ const countArchive=await (await req('/api/export','GET',undefined,ninth)).json();assert.equal(countArchive.payload.schemaVersion,8);
+ const reg10=await post('register',{login:'owner10'},'');const tenth=reg10.headers.get('set-cookie').split(';')[0];
+ const wrongCount=structuredClone(countArchive);const tamperedResult=JSON.parse(wrongCount.payload.data.w_count[0].result);tamperedResult.lines[0].afterValueMinor+=1;wrongCount.payload.data.w_count[0].result=JSON.stringify(tamperedResult);
+ wrongCount.sha256=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(wrongCount.payload)))),x=>x.toString(16).padStart(2,'0')).join('');
+ assert.equal((await req('/api/restore','POST',wrongCount,tenth)).status,409);assert.equal((await state(tenth)).company,null);
+ assert.equal((await data('restore',countArchive,tenth)).result.restored,11);
+ const countRestored=await state(tenth);assert.deepEqual(countRestored.ledger,countFinal.ledger);assert.deepEqual(countRestored.stocks,countFinal.stocks);assert.deepEqual(countRestored.inventoryCounts,countFinal.inventoryCounts);
+ const nextCount=(await data('stock-count',{...countZero,requestId:'third-count'},tenth)).result;assert.equal(nextCount.id,'SC-2026-000003');
+
 
 
 
@@ -186,7 +209,7 @@ try{
  await data('member/deactivate',{login:'salesperson'});assert.equal((await req('/api/state','GET',undefined,m)).status,401);
  await post('logout',{},cookie);assert.equal((await req('/api/state')).status,401);
  const login=await post('login',{login:'owner',key:account.key},'');cookie=login.headers.get('set-cookie').split(';')[0];assert.deepEqual(await state(),st);
- await mf.dispose();mf=start();assert.deepEqual(await state(),st);assert.equal((await state(other)).documents.length,5);assert.deepEqual((await state(fourth)).ledger,tradeState.ledger);assert.deepEqual((await state(sixth)).ledger,unified.ledger);assert.equal((await state(seventh)).journals.length,5);assert.deepEqual((await state(eighth)).stocks,transferState.stocks);assert.deepEqual((await state(ninth)).stocks,transferState.stocks);
+ await mf.dispose();mf=start();assert.deepEqual(await state(),st);assert.equal((await state(other)).documents.length,5);assert.deepEqual((await state(fourth)).ledger,tradeState.ledger);assert.deepEqual((await state(sixth)).ledger,unified.ledger);assert.equal((await state(seventh)).journals.length,5);assert.deepEqual((await state(eighth)).stocks,transferState.stocks);assert.deepEqual((await state(ninth)).stocks,countFinal.stocks);assert.equal((await state(tenth)).inventoryCounts.length,3);
  if(process.env.NEXT_BROWSER_PROOF==='1'){const url=String(await mf.ready).replace('0.0.0.0','127.0.0.1');const r=await promisify(execFile)('python3',[join(here,'workspace-browser.py'),url],{cwd:repo,maxBuffer:1024*1024,timeout:90000});console.log(r.stdout);}
- console.log('PASS: persistent workspace signup, invoice, return, supplier payment, voucher print, commercial order conversion, unified chart/general journal/transfer/reversal, stock receipt/issue/transfer FIFO, immutable historical names, encrypted archive restore replay, tamper rejection/empty-only/role/tenant isolation, re-export/recovery, post-recovery sequence, logout and restart');
+ console.log('PASS: persistent workspace signup, invoice, return, supplier payment, voucher print, commercial order conversion, unified chart/general journal/transfer/reversal, stock receipt/issue/transfer/count FIFO, immutable historical names, encrypted archive restore replay, tamper rejection/empty-only/role/tenant isolation, re-export/recovery, post-recovery sequence, logout and restart');
 }finally{await mf?.dispose();rmSync(root,{recursive:true,force:true});}
