@@ -1,0 +1,84 @@
+[
+  {
+    "type": "Purchase Invoice",
+    "id": "ACC-PINV-2026-00004",
+    "quantity": 5,
+    "rate": 60,
+    "net": 300.0,
+    "tax": 45.0,
+    "total": 345.0,
+    "gl": [
+      {
+        "account": "NEXT Fixture Input VAT - NVT",
+        "debit": 45.0,
+        "credit": 0.0
+      },
+      {
+        "account": "Stock In Hand - NVT",
+        "debit": 300.0,
+        "credit": 0.0
+      },
+      {
+        "account": "Creditors - NVT",
+        "debit": 0.0,
+        "credit": 345.0
+      }
+    ],
+    "stock": [
+      {
+        "actual_qty": 5.0,
+        "qty_after_transaction": 12.0,
+        "valuation_rate": 54.166666667,
+        "stock_value": 650.0,
+        "stock_value_difference": 300.0,
+        "stock_queue": "[[7.0, 50.0], [5.0, 60.0]]"
+      }
+    ]
+  },
+  {
+    "type": "Sales Invoice",
+    "id": "ACC-SINV-2026-00005",
+    "quantity": 8,
+    "rate": 100,
+    "net": 800.0,
+    "tax": 120.0,
+    "total": 920.0,
+    "gl": [
+      {
+        "account": "Cost of Goods Sold - NVT",
+        "debit": 410.0,
+        "credit": 0.0
+      },
+      {
+        "account": "Stock In Hand - NVT",
+        "debit": 0.0,
+        "credit": 410.0
+      },
+      {
+        "account": "Sales - NVT",
+        "debit": 0.0,
+        "credit": 800.0
+      },
+      {
+        "account": "NEXT Fixture Output VAT - NVT",
+        "debit": 0.0,
+        "credit": 120.0
+      },
+      {
+        "account": "Debtors - NVT",
+        "debit": 920.0,
+        "credit": 0.0
+      }
+    ],
+    "stock": [
+      {
+        "actual_qty": -8.0,
+        "qty_after_transaction": 4.0,
+        "valuation_rate": 60.0,
+        "stock_value": 240.0,
+        "stock_value_difference": -410.0,
+        "stock_queue": "[[4.0, 60.0]]"
+      }
+    ]
+  }
+]

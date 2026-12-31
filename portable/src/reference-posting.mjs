@@ -1,3 +1,4 @@
+import {stepFifo} from "./fifo-valuation.mjs";
 import {calculateReferenceInvoice} from './exact-invoice-calculation.mjs';
 // Bounded transactional Phase 4 differential proof, synthetic only. A trusted
 // authority supplies tenant, permission, account map, approved tax policy,
@@ -16,10 +17,11 @@ const schemas=[
  "CREATE TABLE IF NOT EXISTS p_stock(tenant TEXT NOT NULL,id TEXT NOT NULL,item TEXT NOT NULL,warehouse TEXT NOT NULL,seq INTEGER NOT NULL,date TEXT NOT NULL,quantity INTEGER NOT NULL CHECK(quantity<>0),balance_qty INTEGER NOT NULL CHECK(balance_qty>=0),value_diff INTEGER NOT NULL,balance_value INTEGER NOT NULL CHECK(balance_value>=0),rate INTEGER NOT NULL CHECK(rate>0),PRIMARY KEY(tenant,id,item,warehouse),UNIQUE(tenant,item,warehouse,seq),FOREIGN KEY(tenant,id) REFERENCES p_doc(tenant,id)) STRICT",
  "CREATE TABLE IF NOT EXISTS p_return(tenant TEXT NOT NULL,id TEXT NOT NULL,original TEXT NOT NULL,qty INTEGER NOT NULL CHECK(qty>0),total INTEGER NOT NULL CHECK(total>0),PRIMARY KEY(tenant,id),FOREIGN KEY(tenant,id) REFERENCES p_doc(tenant,id),FOREIGN KEY(tenant,original) REFERENCES p_doc(tenant,id)) STRICT",
  "CREATE INDEX IF NOT EXISTS p_return_original ON p_return(tenant,original)",
+ "CREATE TABLE IF NOT EXISTS p_fifo(tenant TEXT NOT NULL,id TEXT NOT NULL,item TEXT NOT NULL,warehouse TEXT NOT NULL,queue TEXT NOT NULL,balance_qty INTEGER NOT NULL CHECK(balance_qty>=0),balance_value INTEGER NOT NULL CHECK(balance_value>=0),PRIMARY KEY(tenant,id,item,warehouse),FOREIGN KEY(tenant,id) REFERENCES p_doc(tenant,id)) STRICT",
  "CREATE TRIGGER IF NOT EXISTS p_doc_insert BEFORE INSERT ON p_doc WHEN NEW.sealed<>0 OR EXISTS(SELECT 1 FROM p_doc WHERE tenant=NEW.tenant AND id=NEW.id) BEGIN SELECT RAISE(ABORT,'Document exists or sealed'); END",
- "CREATE TRIGGER IF NOT EXISTS p_doc_seal BEFORE UPDATE ON p_doc WHEN OLD.sealed<>0 OR NEW.sealed<>1 OR NEW.tenant<>OLD.tenant OR NEW.id<>OLD.id OR NEW.kind<>OLD.kind OR NEW.date<>OLD.date OR NEW.payload<>OLD.payload OR NEW.result<>OLD.result OR (SELECT COUNT(*) FROM p_gl WHERE tenant=OLD.tenant AND id=OLD.id)<2 OR (SELECT COALESCE(SUM(debit-credit),0) FROM p_gl WHERE tenant=OLD.tenant AND id=OLD.id)<>0 OR (SELECT COUNT(*) FROM p_ple WHERE tenant=OLD.tenant AND id=OLD.id)<>1 OR (SELECT COUNT(*) FROM p_stock WHERE tenant=OLD.tenant AND id=OLD.id)<>CASE WHEN json_type(OLD.result,'$.stock')='object' THEN 1 ELSE 0 END OR (SELECT COUNT(*) FROM p_return WHERE tenant=OLD.tenant AND id=OLD.id)<>CASE WHEN OLD.kind IN ('Sales Return','Purchase Return') THEN 1 ELSE 0 END BEGIN SELECT RAISE(ABORT,'Invalid journal seal'); END",
+ "CREATE TRIGGER IF NOT EXISTS p_doc_seal BEFORE UPDATE ON p_doc WHEN OLD.sealed<>0 OR NEW.sealed<>1 OR NEW.tenant<>OLD.tenant OR NEW.id<>OLD.id OR NEW.kind<>OLD.kind OR NEW.date<>OLD.date OR NEW.payload<>OLD.payload OR NEW.result<>OLD.result OR (SELECT COUNT(*) FROM p_gl WHERE tenant=OLD.tenant AND id=OLD.id)<2 OR (SELECT COALESCE(SUM(debit-credit),0) FROM p_gl WHERE tenant=OLD.tenant AND id=OLD.id)<>0 OR (SELECT COUNT(*) FROM p_ple WHERE tenant=OLD.tenant AND id=OLD.id)<>1 OR (SELECT COUNT(*) FROM p_stock WHERE tenant=OLD.tenant AND id=OLD.id)<>CASE WHEN json_type(OLD.result,'$.stock')='object' THEN 1 ELSE 0 END OR (SELECT COUNT(*) FROM p_return WHERE tenant=OLD.tenant AND id=OLD.id)<>CASE WHEN OLD.kind IN ('Sales Return','Purchase Return') THEN 1 ELSE 0 END OR (SELECT COUNT(*) FROM p_fifo WHERE tenant=OLD.tenant AND id=OLD.id)<>CASE WHEN json_type(OLD.result,'$.stock.fifo')='object' THEN 1 ELSE 0 END BEGIN SELECT RAISE(ABORT,'Invalid journal seal'); END",
  "CREATE TRIGGER IF NOT EXISTS p_doc_del BEFORE DELETE ON p_doc BEGIN SELECT RAISE(ABORT,'Immutable document'); END",
- ...["p_gl","p_ple","p_stock","p_return"].flatMap(t=>[
+ ...["p_gl","p_ple","p_stock","p_return","p_fifo"].flatMap(t=>[
   "CREATE TRIGGER IF NOT EXISTS "+t+"_insert BEFORE INSERT ON "+t+" WHEN COALESCE((SELECT sealed FROM p_doc WHERE tenant=NEW.tenant AND id=NEW.id),-1)<>0 BEGIN SELECT RAISE(ABORT,'Frozen document'); END",
   "CREATE TRIGGER IF NOT EXISTS "+t+"_update BEFORE UPDATE ON "+t+" BEGIN SELECT RAISE(ABORT,'Immutable ledger'); END",
   "CREATE TRIGGER IF NOT EXISTS "+t+"_delete BEFORE DELETE ON "+t+" BEGIN SELECT RAISE(ABORT,'Immutable ledger'); END"
@@ -34,7 +36,7 @@ function authority(a,cap,date){
 function currency(a){OK(a.currency==="SAR","Unsupported currency");}
 function account(a,name){const s=a.accounts[name];OK(typeof s==="string"&&s.length>0&&s.length<=256,"Missing authorized account");return s;}
 function stockState(db,a,item,warehouse){
- return db.rows("SELECT seq,date,balance_qty,balance_value,rate FROM p_stock WHERE tenant=? AND item=? AND warehouse=? ORDER BY seq DESC LIMIT 1",a.tenant,item,warehouse)[0];
+ return db.rows("SELECT id,seq,date,balance_qty,balance_value,rate FROM p_stock WHERE tenant=? AND item=? AND warehouse=? ORDER BY seq DESC LIMIT 1",a.tenant,item,warehouse)[0];
 }
 function existing(db,a,doc,payload){
  const row=db.rows("SELECT payload,result,sealed FROM p_doc WHERE tenant=? AND id=?",a.tenant,doc)[0];
@@ -52,6 +54,7 @@ function persist(db,a,doc,kind,date,payload,result){
   const s=result.stock;
   db.run("INSERT INTO p_stock VALUES(?,?,?,?,?,?,?,?,?,?,?)",a.tenant,doc,s.item,s.warehouse,s.seq,date,s.quantity,s.balanceQty,s.valueDiffMinor,s.balanceValueMinor,s.rateMinor);
  }
+ if(result.stock?.fifo)db.run("INSERT INTO p_fifo VALUES(?,?,?,?,?,?,?)",a.tenant,doc,result.stock.item,result.stock.warehouse,JSON.stringify(result.stock.fifo.layers),result.stock.balanceQty,result.stock.balanceValueMinor);
  if(result.returnLink)db.run("INSERT INTO p_return VALUES(?,?,?,?,?)",a.tenant,doc,result.returnLink.original,result.returnLink.quantity,result.returnLink.absoluteTotalMinor);
  db.run("UPDATE p_doc SET sealed=1 WHERE tenant=? AND id=?",a.tenant,doc);
  return {...result,replayed:false};
@@ -78,6 +81,20 @@ export function postReferenceInvoice(db,a,command){
    const q=Number(quantity),warehouse=id(itemPolicy.warehouse);
    const prev=stockState(db,a,item,warehouse);
    OK(!prev||date>=prev.date,"Backdated valuation not supported");
+   if(itemPolicy.valuationMethod==="FIFO"){
+    let layers=[];
+    if(prev){
+      const state=db.rows("SELECT queue,balance_qty,balance_value FROM p_fifo WHERE tenant=? AND id=? AND item=? AND warehouse=?",a.tenant,prev.id,item,warehouse)[0];
+      OK(state&&state.balance_qty===prev.balance_qty&&state.balance_value===prev.balance_value,"Missing authoritative FIFO queue");
+      layers=JSON.parse(state.queue);
+    }
+    OK(sales||calc.netMinor%q===0,"Fractional receipt valuation needs native contract");
+    const fifo=stepFifo(layers,{quantity:sales?-q:q,receiptRateMinor:sales?undefined:calc.netMinor/q});
+    // Native zero-balance valuation retention/report format needs its own fixture.
+    OK(fifo.balanceQty>0,"Zero closing FIFO valuation requires native contract");
+    if(sales)gl.push(line(account(a,"expense"),-fifo.valueDiffMinor,0),line(account(a,"inventory"),0,-fifo.valueDiffMinor));
+    stock={item,warehouse,seq:(prev?.seq||0)+1,quantity:sales?-q:q,balanceQty:fifo.balanceQty,rateMinor:fifo.displayRateMinor,balanceValueMinor:fifo.balanceValueMinor,valueDiffMinor:fifo.valueDiffMinor,fifo};
+   }else{
    const oldQty=prev?.balance_qty||0,oldValue=prev?.balance_value||0;
    let rate,valueDiff,balanceQty,balanceValue;
    if(sales){
@@ -92,6 +109,7 @@ export function postReferenceInvoice(db,a,command){
    }
    OK(Number.isSafeInteger(balanceQty)&&balanceQty>=0&&balanceValue===cents(balanceQty*rate),"Inventory valuation mismatch");
    stock={item,warehouse,seq:(prev?.seq||0)+1,quantity:sales?-q:q,balanceQty,rateMinor:rate,balanceValueMinor:balanceValue,valueDiffMinor:valueDiff};
+   }
   }
   if(sales){
    gl.push(line(party,calc.totalMinor,0),line(account(a,"revenue"),0,calc.netMinor));
@@ -152,6 +170,7 @@ export function postReferenceReturn(db,a,command){
   const party=account(a,sales?"receivable":"payable"),vat=account(a,sales?"outputTax":"inputTax");
   let stock=null;const gl=[];
   if(ip.stock){
+    OK(ip.valuationMethod!=="FIFO","FIFO return valuation requires native return contract");
     const warehouse=id(ip.warehouse),prev=stockState(db,a,old.item,warehouse);
     OK(previous.stock&&prev&&prev.rate===previous.stock.rateMinor&&date>=prev.date,"Return valuation requires native contract");
     const rate=prev.rate,diff=cents(q*rate),balanceQty=prev.balance_qty+(sales?q:-q),balanceValue=prev.balance_value+(sales?diff:-diff);

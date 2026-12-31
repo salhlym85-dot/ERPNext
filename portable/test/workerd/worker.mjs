@@ -1,3 +1,4 @@
+import nativeFifo from "../native-fifo-reference.json";
 import nativeReturns from "../native-return-reference.json";
 import nativeCalculations from "../native-calculation-draft-reference.json";
 import {calculateReferenceInvoice} from "../../src/exact-invoice-calculation.mjs";
@@ -60,6 +61,22 @@ export class ReferenceProof extends DurableObject {
   constructor(ctx,env){super(ctx,env);this.db=durableStore(ctx.storage);this.db.transaction(()=>{initialize(this.db);initializeCatalog(this.db);initializePosting(this.db);});}
   async fetch(request){
     const path=new URL(request.url).pathname;
+    if(path==="/fifo-proof"){
+      const auth={...postingAuth,tenant:"synthetic-fifo-v1",items:{STOCK:{wholeUnit:true,stock:true,warehouse:"Stores",valuationMethod:"FIFO"}}};
+      const common={date:"2026-12-31",item:"STOCK",discount:"0"};
+      postReferenceInvoice(this.db,auth,{...common,id:"original-buy",kind:"Purchase Invoice",quantity:"10",unitPrice:"50"});
+      postReferenceInvoice(this.db,auth,{...common,id:"original-sale",kind:"Sales Invoice",quantity:"3",unitPrice:"100"});
+      const sorted=rows=>[...rows].sort((a,b)=>a.account.localeCompare(b.account));
+      for(const r of nativeFifo){
+        const a=postReferenceInvoice(this.db,auth,{...common,id:r.id,kind:r.type,quantity:String(r.quantity),unitPrice:String(r.rate)});
+        const s=r.stock[0],queue=JSON.parse(s.stock_queue).map(([q,rate])=>[q,Math.round(rate*100)]);
+        check(same(a.stock.fifo.layers,queue)&&a.stock.balanceQty===s.qty_after_transaction&&a.stock.balanceValueMinor===Math.round(s.stock_value*100)&&a.stock.valueDiffMinor===Math.round(s.stock_value_difference*100),"FIFO parity failure");
+        check(same(sorted(a.gl),sorted(r.gl.map(l=>({account:l.account,debit:Math.round(l.debit*100),credit:Math.round(l.credit*100)})))),"FIFO GL parity failed");
+      }
+      const n=this.db.rows("SELECT COUNT(*) AS n FROM p_fifo WHERE tenant=?",auth.tenant)[0].n;
+      check(n===4,"FIFO duplicate queue");
+      return Response.json({state:"PASS",mixedCases:2,stockSnapshots:n,costOfEightMinor:41000,closingQty:4,closingValueMinor:24000});
+    }
     if(path==="/returns-proof"){
       const auth={...postingAuth,tenant:"synthetic-returns-v1",capabilities:[...postingAuth.capabilities,"return:post"]};
       for(const c of postingCases.filter(r=>["ACC-SINV-2026-00003","ACC-PINV-2026-00003","ACC-SINV-2026-00004"].includes(r.id)))postReferenceInvoice(this.db,auth,c);
@@ -169,6 +186,7 @@ export default {async fetch(request,env){
   const url=new URL(request.url);
   // Deliberately local-only test harness. Never publish this test worker.
   if(url.hostname!=="127.0.0.1" || env.LOCAL_PROOF!=="local-synthetic-only")return new Response("Not found",{status:404});
+  if(url.pathname==="/fifo-proof")return env.REFERENCE.getByName("fixed-synthetic-fifo-v1").fetch(request);
   if(url.pathname==="/returns-proof")return env.REFERENCE.getByName("fixed-synthetic-returns-v1").fetch(request);
   if(url.pathname==="/posting-proof"||url.pathname==="/posting-replay")return env.REFERENCE.getByName("fixed-synthetic-posting").fetch(request);
   if(url.pathname==="/calculation-proof"){

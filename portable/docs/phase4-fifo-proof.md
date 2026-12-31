@@ -1,0 +1,7 @@
+# Phase 4 bounded FIFO differential proof — 2026-12-31
+
+Isolated native ERPNext synthetic restored site: default FIFO, opening 7 units at SAR 50 (SAR 350), receipt 5 at SAR 60 (SAR 300 net, 45 VAT, 345 total); 12 units valued SAR 650. Issue 8 at SAR 100 (800 net, 120 VAT, 920 total); COGS SAR 410 (7 x 50 + 1 x 60), closing 4 valued SAR 240. Native queue and GL retained in native-fifo-reference.json; native transactions rolled back.
+
+Portable exact integer layers and rational display valuation, immutable queue snapshots, transactional posting and duplicate protection. Final Node suite: 125 passed, 0 failed/skipped. Local Wrangler/workerd 4.177.0 SQLite Durable Object /fifo-proof twice: both PASS, 2 mixed cases, 4 snapshots, COGS 41000 minor, closing qty 4/value 24000 minor; /posting-proof PASS (5 invoices, 1 receipt, 6 journals, 19 GL, 2 stock, rollback true); /returns-proof PASS (3 notes, 24 GL, 4 stock, excess denied). Local-only synthetic; no hosted deployment or hosted free-tier CPU proof.
+
+Limits: mixed-cost FIFO returns, zero closing stock, fractional receipt valuation, valuation-policy transitions, production database migrations and authentication are not verified. Unsupported flows must not be used in production. No full parity or production readiness claim. Original Frappe/ERPNext engine untouched. No remote push/deployment. Work stops after this bounded change; review only until explicit new authorization.
