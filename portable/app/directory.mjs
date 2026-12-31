@@ -1,4 +1,4 @@
-import {workspaceEntitlement,HARD_MEMBER_LIMIT} from './entitlement-engine.mjs';
+import {workspaceEntitlement,HARD_MEMBER_LIMIT,initializeEntitlements} from './entitlement-engine.mjs';
 // Persistent tenant directory. Generated 256-bit login keys (not user-chosen
 // passwords) are hashed, never stored or logged. Each session is independent.
 const ok=(v,msg)=>{if(!v)throw Error(msg);};
@@ -44,6 +44,8 @@ async function createWorkspace(db,input,now,signIn){
  const result=db.transaction(()=>{
   if(!reserve(db,'register',now,20))return {failure:'Registration limit reached'};
   if(db.rows('SELECT 1 FROM directory_user WHERE login=?',login).length)return {failure:'Account name unavailable'};
+  db.run('CREATE TABLE IF NOT EXISTS directory_admission(tenant TEXT PRIMARY KEY, requires_subscription INTEGER NOT NULL CHECK(requires_subscription IN(0,1))) STRICT');
+  db.run('INSERT INTO directory_admission VALUES(?,?)',tenant,signIn?0:1);
   db.run('INSERT INTO directory_user VALUES(?,?,?,?,1,?)',login,tenant,'owner',keyHash,now);
   if(!signIn)return {login,tenant,role:'owner',key};
   sessionRecord(db,login,hash,now);
@@ -51,8 +53,9 @@ async function createWorkspace(db,input,now,signIn){
  });
  ok(!result.failure,result.failure);return result;
 }
-export async function signInWorkspace(db,input,now=Date.now()){
- init(db);ok(input&&Object.keys(input).every(k=>['login','key'].includes(k))&&validLogin(input.login)&&validKey(input.key),'Invalid account or access key');
+function approved(db,tenant,now,inTransaction=false){const r=db.rows('SELECT requires_subscription FROM directory_admission WHERE tenant=?',tenant)[0];if(!r)return false;if(!r.requires_subscription)return true;const e=workspaceEntitlement(inTransaction?{...db,transaction:op=>op()}:db,tenant,new Date(now).toISOString());return e.managed&&e.canWrite;}
+export async function signInWorkspace(db,input,now=Date.now(),enforceAdmission=false){
+ init(db);if(enforceAdmission)initializeEntitlements(db);ok(input&&Object.keys(input).every(k=>['login','key'].includes(k))&&validLogin(input.login)&&validKey(input.key),'Invalid account or access key');
  const login=input.login,keyHash=await digest(input.key),session=token(),hash=await digest(session);
  const result=db.transaction(()=>{
   if(!reserve(db,'login-global',now,120)||!reserve(db,'login-'+login,now,12))return null;
@@ -60,18 +63,18 @@ export async function signInWorkspace(db,input,now=Date.now()){
   const expected=r?.key_hash??'0'.repeat(64);
   let delta=0;for(let i=0;i<64;i++)delta|=expected.charCodeAt(i)^keyHash.charCodeAt(i);
   // Commit attempt counters even on failure; do not throw inside transaction.
-  if(delta!==0||!r?.active)return null;
+  if(delta!==0||!r?.active||enforceAdmission&&!approved(db,r.tenant,now,true))return null;
   sessionRecord(db,login,hash,now);
   return {...rowUser(r),session,expires:now+SESSION_TTL};
  });
  ok(result,'Invalid account or access key, or too many attempts');
  return result;
 }
-export async function authenticateWorkspace(db,session,now=Date.now()){
+export async function authenticateWorkspace(db,session,now=Date.now(),enforceAdmission=false){
  init(db);if(!validToken(session))return null;
  const hash=await digest(session);
  const row=db.rows('SELECT u.login,u.tenant,u.role FROM directory_session s JOIN directory_user u ON u.login=s.login WHERE s.token_hash=? AND s.expires>? AND u.active=1',hash,now)[0];
- return rowUser(row);
+ return row&&(!enforceAdmission||approved(db,row.tenant,now))?rowUser(row):null;
 }
 export async function signOutWorkspace(db,session){
  init(db);if(validToken(session))db.run('DELETE FROM directory_session WHERE token_hash=?',await digest(session));return {ok:true};
@@ -115,4 +118,25 @@ export function verifyMessageRecipient(db,a,v){
 export function listMessageRecipients(db,a){
  init(db);ok(a&&validLogin(a.login),'Permission denied');
  return db.rows('SELECT login,role FROM directory_user WHERE tenant=? AND active=1 AND login<>? ORDER BY login',a.tenant,a.login);
+}
+
+// One-time, explicitly authorized removal of preview accounts, not business
+// ledgers. The marker survives deployment/restarts. Old versions cannot insert
+// a new owner without a prior admission row in the same transaction.
+export function resetPreviewAccountsOnce(db,now=Date.now()){
+ init(db);return db.transaction(()=>{
+  db.run('CREATE TABLE IF NOT EXISTS directory_admission(tenant TEXT PRIMARY KEY, requires_subscription INTEGER NOT NULL CHECK(requires_subscription IN(0,1))) STRICT');
+  db.run('CREATE TABLE IF NOT EXISTS directory_security_migration(id TEXT PRIMARY KEY, accounts INTEGER NOT NULL,sessions INTEGER NOT NULL,created INTEGER NOT NULL) STRICT');
+  if(db.rows("SELECT 1 FROM directory_security_migration WHERE id='private-platform-20270101'").length)return db.rows("SELECT accounts,sessions,created FROM directory_security_migration WHERE id='private-platform-20270101'")[0];
+  const accounts=db.rows('SELECT COUNT(*) n FROM directory_user')[0].n,sessions=db.rows('SELECT COUNT(*) n FROM directory_session')[0].n;
+  db.run('DELETE FROM directory_session');
+  if(db.rows("SELECT 1 FROM sqlite_master WHERE type='table' AND name='directory_role_assignment'").length){
+   db.run('DROP TRIGGER IF EXISTS directory_role_assignment_delete');db.run('DELETE FROM directory_role_assignment');
+   db.run("CREATE TRIGGER directory_role_assignment_delete BEFORE DELETE ON directory_role_assignment BEGIN SELECT RAISE(ABORT,'Immutable role policy history'); END");
+  }
+  db.run('DELETE FROM directory_user');db.run('DELETE FROM directory_admission');
+  db.run("CREATE TRIGGER IF NOT EXISTS directory_owner_admitted BEFORE INSERT ON directory_user WHEN NEW.role='owner' AND NOT EXISTS(SELECT 1 FROM directory_admission WHERE tenant=NEW.tenant) BEGIN SELECT RAISE(ABORT,'Owner provisioning required'); END");
+  db.run("INSERT INTO directory_security_migration VALUES('private-platform-20270101',?,?,?)",accounts,sessions,now);
+  return {accounts,sessions,created:now};
+ });
 }

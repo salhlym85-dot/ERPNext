@@ -21,10 +21,10 @@ const schema=[
 ];
 export function initializeEntitlements(db){db.transaction(()=>{for(const q of schema)db.run(q);});}
 export function isPlatformAdmin(a,config){
- return !!(a&&a.role==='owner'&&tenant(config?.tenant)&&key(config?.login)&&a.tenant===config.tenant&&a.login===config.login);
+ return !!(a?.role==='developer'&&a.login==='platform-developer'&&config?.developer===true||a&&a.role==='owner'&&tenant(config?.tenant)&&key(config?.login)&&a.tenant===config.tenant&&a.login===config.login);
 }
 function admin(db,a,config){
- ok(isPlatformAdmin(a,config)&&db.rows("SELECT 1 FROM directory_user WHERE login=? AND tenant=? AND role='owner' AND active=1",a.login,a.tenant).length,'Permission denied');
+ ok(isPlatformAdmin(a,config)&&(a.role==='developer'||db.rows("SELECT 1 FROM directory_user WHERE login=? AND tenant=? AND role='owner' AND active=1",a.login,a.tenant).length),'Permission denied');
 }
 function latestPlan(db,code){return db.rows('SELECT * FROM platform_plan WHERE code=? ORDER BY revision DESC LIMIT 1',code)[0];}
 function latestSubscription(db,tenant){return db.rows('SELECT * FROM platform_subscription WHERE tenant=? ORDER BY revision DESC LIMIT 1',tenant)[0];}

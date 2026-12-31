@@ -123,7 +123,7 @@ try{
  await data('pos-close',{requestId:'east-close',shift:eastShift.id,countedCashMinor:11400,reason:'Count difference'},e);
  const posAlerts=await data('notifications',nq,e);assert.equal(posAlerts.entries.filter(n=>n.sourceType==='POSClose').length,1);
  // Still valid across restart, and branch permissions intersect plan modules.
- await mf.dispose();mf=start({NEXT_PLATFORM_ADMIN_LOGIN:admin.login,NEXT_PLATFORM_ADMIN_TENANT:admin.tenant});
+ await mf.dispose();mf=start({NEXT_DEVELOPER_KEY:'a'.repeat(64)});const dl=await req('developer/login',{key:'a'.repeat(64)});assert.equal(dl.status,200,await dl.clone().text());const developerCookie=dl.headers.get('set-cookie').split(';')[0];
  assert.deepEqual((await es()).warehouses.map(x=>x.code),['EAST-W']);
  assert.equal((await data('pos-read',{},e)).shifts.length,1);
  await data('roles/profile',{...profile,requestId:'dual-branch',expectedRevision:1,branchCodes:['EAST','WEST']},a.cookie);
@@ -154,8 +154,8 @@ try{
  await data('roles/assign',{requestId:'restored-assign',login:restoredMember.login,expectedRevision:0,profile:profile.code,profileRevision:1},recovery.cookie);
  const recoveredState=await data('state',undefined,rs,'GET');assert.ok(recoveredState.documents.some(d=>d.id===convertedService.id));assert.ok(!recoveredState.documents.some(d=>d.id===westInvoice.id));
  const today=new Date(Date.now()+3*3600000).toISOString().slice(0,10);
- await data('platform/plan',{requestId:'pos-plan',code:'POS',expectedRevision:0,nameAr:'نقاط البيع',nameEn:'POS',modules:['pos'],maxUsers:10,maxBranches:3,annualPriceMinor:0,enabled:true},admin.cookie);
- await data('platform/subscription',{requestId:'pos-sub',tenant:a.tenant,expectedRevision:0,plan:'POS',planRevision:1,starts:today,ends:today,status:'Active',reason:'Isolated scope test'},admin.cookie);
+ await data('platform/plan',{requestId:'pos-plan',code:'POS',expectedRevision:0,nameAr:'نقاط البيع',nameEn:'POS',modules:['pos'],maxUsers:10,maxBranches:3,annualPriceMinor:0,enabled:true},developerCookie);
+ await data('platform/subscription',{requestId:'pos-sub',tenant:a.tenant,expectedRevision:0,plan:'POS',planRevision:1,starts:today,ends:today,status:'Active',reason:'Isolated scope test'},developerCookie);
  assert.equal((await req('invoice',sale('plan-blocked','EAST-W'),e)).status,403);
  assert.equal((await data('pos-read',{},e)).terminals.length,1);
  assert.equal((await es()).documents.length,0);

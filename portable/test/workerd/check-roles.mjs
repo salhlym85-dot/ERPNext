@@ -100,11 +100,11 @@ try{
  assert.equal((await req('print/'+sold.id,undefined,b.cookie,'GET')).status,404);
  const catalog=await data('roles/catalog',{},a.cookie);assert.equal(catalog.members.length,4);assert.ok(!JSON.stringify(catalog).includes('key_hash'));
  // Role+plan intersection at the same trusted boundary, never internal GL.
- await mf.dispose();mf=start({NEXT_PLATFORM_ADMIN_LOGIN:admin.login,NEXT_PLATFORM_ADMIN_TENANT:admin.tenant});
+ await mf.dispose();mf=start({NEXT_DEVELOPER_KEY:'a'.repeat(64)});const dl=await req('developer/login',{key:'a'.repeat(64)});assert.equal(dl.status,200,await dl.clone().text());const developerCookie=dl.headers.get('set-cookie').split(';')[0];
  assert.equal((await data('entitlement',undefined,m,'GET')).roleProfile.profileRevision,2);
  const today=new Date(Date.now()+3*3600000).toISOString().slice(0,10);
- await data('platform/plan',{requestId:'plan',code:'POS',expectedRevision:0,nameAr:'نقاط البيع',nameEn:'POS',modules:['pos'],maxUsers:5,annualPriceMinor:0,enabled:true},admin.cookie);
- await data('platform/subscription',{requestId:'sub',tenant:a.tenant,expectedRevision:0,plan:'POS',planRevision:1,starts:today,ends:today,status:'Active',reason:'Isolated policy test'},admin.cookie);
+ await data('platform/plan',{requestId:'plan',code:'POS',expectedRevision:0,nameAr:'نقاط البيع',nameEn:'POS',modules:['pos'],maxUsers:5,annualPriceMinor:0,enabled:true},developerCookie);
+ await data('platform/subscription',{requestId:'sub',tenant:a.tenant,expectedRevision:0,plan:'POS',planRevision:1,starts:today,ends:today,status:'Active',reason:'Isolated policy test'},developerCookie);
  assert.equal((await state()).documents.length,0);assert.equal((await req('print/'+sold.id,undefined,m,'GET')).status,403);
  await data('member/deactivate',{login:mk.login},a.cookie);assert.equal((await req('state',undefined,m,'GET')).status,401);
  console.log('PASS: role/profile concurrency, same tenant and base role/isolation, cost-redacted actual sale/FIFO/receipt/order/stock issue, discount rejection, direct print/note/module gates, pinned role revisions, plan intersection, restart and deactivation');
