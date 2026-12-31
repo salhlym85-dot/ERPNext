@@ -1,3 +1,5 @@
+import nativePrintData from "../native-print-data.json";
+import {renderReferencePrintPreview} from "../../src/reference-print-preview.mjs";
 import nativePeople from "../native-hrms-reference.json";
 import {openReferencePeopleRead} from "../../src/native-people-read.mjs";
 import nativeFinancial from "../native-financial-reference.json";
@@ -105,6 +107,13 @@ export default {async fetch(request,env){
   const url=new URL(request.url);
   // Deliberately local-only test harness. Never publish this test worker.
   if(url.hostname!=="127.0.0.1" || env.LOCAL_PROOF!=="local-synthetic-only")return new Response("Not found",{status:404});
+  if(url.pathname.startsWith("/preview-proof/")){
+    const id=decodeURIComponent(url.pathname.slice("/preview-proof/".length));
+    const d=nativePrintData.find(row=>row.id===id);
+    if(!d)return new Response("Not found",{status:404});
+    const body=renderReferencePrintPreview(d,{tenant:"reference-synthetic",capabilities:["print:preview"]});
+    return new Response(body,{headers:{"Content-Type":"text/html; charset=utf-8","Cache-Control":"no-store","Content-Security-Policy":"default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'"}});
+  }
   if(url.pathname==="/people-proof"){
     const {expected,...source}=nativePeople;
     const auth={tenant:source.tenant,employeeIds:[source.employee.id],projectIds:[source.project.id],capabilities:["payroll:read","attendance:read","expenses:read","timesheet:read","project:read"]};

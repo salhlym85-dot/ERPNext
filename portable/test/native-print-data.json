@@ -1,0 +1,202 @@
+[
+  {
+    "tenant": "reference-synthetic",
+    "company": "NEXT Visual Test Company",
+    "type": "Sales Invoice",
+    "id": "ACC-SINV-2026-00001",
+    "party": "NEXT Visual Test Customer",
+    "date": "2026-12-31",
+    "currency": "SAR",
+    "subtotalMinor": 100000,
+    "discountMinor": 0,
+    "netMinor": 100000,
+    "taxMinor": 0,
+    "totalMinor": 100000,
+    "lines": [
+      {
+        "code": "NEXT-VISUAL-SERVICE",
+        "name": "NEXT Visual Test Service",
+        "qty": "2.0",
+        "uom": "Nos",
+        "unitMinor": 50000,
+        "amountMinor": 100000,
+        "netMinor": 100000
+      }
+    ]
+  },
+  {
+    "tenant": "reference-synthetic",
+    "company": "NEXT Visual Test Company",
+    "type": "Sales Invoice",
+    "id": "ACC-SINV-2026-00002",
+    "party": "NEXT Visual Test Customer",
+    "date": "2026-12-31",
+    "currency": "SAR",
+    "subtotalMinor": 8500000,
+    "discountMinor": 0,
+    "netMinor": 8500000,
+    "taxMinor": 1275000,
+    "totalMinor": 9775000,
+    "lines": [
+      {
+        "code": "NEXT-VISUAL-SERVICE",
+        "name": "NEXT Visual Test Service",
+        "qty": "1.0",
+        "uom": "Nos",
+        "unitMinor": 8500000,
+        "amountMinor": 8500000,
+        "netMinor": 8500000
+      }
+    ]
+  },
+  {
+    "tenant": "reference-synthetic",
+    "company": "NEXT Visual Test Company",
+    "type": "Sales Invoice",
+    "id": "ACC-SINV-2026-00003",
+    "party": "NEXT Visual Test Customer",
+    "date": "2026-12-31",
+    "currency": "SAR",
+    "subtotalMinor": 100000,
+    "discountMinor": 10000,
+    "netMinor": 90000,
+    "taxMinor": 13500,
+    "totalMinor": 103500,
+    "lines": [
+      {
+        "code": "NEXT-VISUAL-SERVICE",
+        "name": "NEXT Visual Test Service",
+        "qty": "2.0",
+        "uom": "Nos",
+        "unitMinor": 50000,
+        "amountMinor": 100000,
+        "netMinor": 90000
+      }
+    ]
+  },
+  {
+    "tenant": "reference-synthetic",
+    "company": "NEXT Visual Test Company",
+    "type": "Sales Invoice",
+    "id": "ACC-SINV-2026-00004",
+    "party": "NEXT Visual Test Customer",
+    "date": "2026-12-31",
+    "currency": "SAR",
+    "subtotalMinor": 30000,
+    "discountMinor": 0,
+    "netMinor": 30000,
+    "taxMinor": 4500,
+    "totalMinor": 34500,
+    "lines": [
+      {
+        "code": "NEXT-PORTABLE-STOCK-TEST",
+        "name": "NEXT Portable Synthetic Stock Test",
+        "qty": "3.0",
+        "uom": "Nos",
+        "unitMinor": 10000,
+        "amountMinor": 30000,
+        "netMinor": 30000
+      }
+    ]
+  },
+  {
+    "tenant": "reference-synthetic",
+    "company": "NEXT Visual Test Company",
+    "type": "Purchase Invoice",
+    "id": "ACC-PINV-2026-00001",
+    "party": "NEXT Visual Test Supplier",
+    "date": "2026-12-31",
+    "currency": "SAR",
+    "subtotalMinor": 20000,
+    "discountMinor": 0,
+    "netMinor": 20000,
+    "taxMinor": 0,
+    "totalMinor": 20000,
+    "lines": [
+      {
+        "code": "NEXT-VISUAL-SERVICE",
+        "name": "NEXT Visual Test Service",
+        "qty": "1.0",
+        "uom": "Nos",
+        "unitMinor": 20000,
+        "amountMinor": 20000,
+        "netMinor": 20000
+      }
+    ]
+  },
+  {
+    "tenant": "reference-synthetic",
+    "company": "NEXT Visual Test Company",
+    "type": "Purchase Invoice",
+    "id": "ACC-PINV-2026-00002",
+    "party": "NEXT Visual Test Supplier",
+    "date": "2026-12-31",
+    "currency": "SAR",
+    "subtotalMinor": 100000,
+    "discountMinor": 0,
+    "netMinor": 100000,
+    "taxMinor": 15000,
+    "totalMinor": 115000,
+    "lines": [
+      {
+        "code": "NEXT-VISUAL-SERVICE",
+        "name": "NEXT Visual Test Service",
+        "qty": "1.0",
+        "uom": "Nos",
+        "unitMinor": 100000,
+        "amountMinor": 100000,
+        "netMinor": 100000
+      }
+    ]
+  },
+  {
+    "tenant": "reference-synthetic",
+    "company": "NEXT Visual Test Company",
+    "type": "Purchase Invoice",
+    "id": "ACC-PINV-2026-00003",
+    "party": "NEXT Visual Test Supplier",
+    "date": "2026-12-31",
+    "currency": "SAR",
+    "subtotalMinor": 50000,
+    "discountMinor": 0,
+    "netMinor": 50000,
+    "taxMinor": 7500,
+    "totalMinor": 57500,
+    "lines": [
+      {
+        "code": "NEXT-PORTABLE-STOCK-TEST",
+        "name": "NEXT Portable Synthetic Stock Test",
+        "qty": "10.0",
+        "uom": "Nos",
+        "unitMinor": 5000,
+        "amountMinor": 50000,
+        "netMinor": 50000
+      }
+    ]
+  },
+  {
+    "tenant": "reference-synthetic",
+    "company": "NEXT Visual Test Company",
+    "type": "Quotation",
+    "id": "SAL-QTN-2026-00001",
+    "party": "NEXT Visual Test Customer",
+    "date": "2026-12-31",
+    "currency": "SAR",
+    "subtotalMinor": 100000,
+    "discountMinor": 0,
+    "netMinor": 100000,
+    "taxMinor": 0,
+    "totalMinor": 100000,
+    "lines": [
+      {
+        "code": "NEXT-VISUAL-SERVICE",
+        "name": "NEXT Visual Test Service",
+        "qty": "2.0",
+        "uom": "Nos",
+        "unitMinor": 50000,
+        "amountMinor": 100000,
+        "netMinor": 100000
+      }
+    ]
+  }
+]

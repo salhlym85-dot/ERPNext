@@ -1,0 +1,83 @@
+[
+  {
+    "id": "ACC-SINV-2026-00001",
+    "pages": 1,
+    "lines": 1,
+    "totalMinor": 100000,
+    "sha256": "3ebe0ba225a3b16f54d6c24288b5257043eb6dbbaaedc74142b062f04616971e",
+    "repeatIdentityAndTestWarning": true,
+    "status": "PASS"
+  },
+  {
+    "id": "ACC-SINV-2026-00002",
+    "pages": 1,
+    "lines": 1,
+    "totalMinor": 9775000,
+    "sha256": "79eea9ad2d20a8b176418ce3b22e5a83687e3b7ade88ebd57cb983ce069b300a",
+    "repeatIdentityAndTestWarning": true,
+    "status": "PASS"
+  },
+  {
+    "id": "ACC-SINV-2026-00003",
+    "pages": 1,
+    "lines": 1,
+    "totalMinor": 103500,
+    "sha256": "cffe5ea78a754fcb1775c502acb0be2192af3677639e6e74ec8c12ffa9dd6af7",
+    "repeatIdentityAndTestWarning": true,
+    "status": "PASS"
+  },
+  {
+    "id": "ACC-SINV-2026-00004",
+    "pages": 1,
+    "lines": 1,
+    "totalMinor": 34500,
+    "sha256": "cadab25da782eb2dfd89abfb07f0f50cf10047c249b2290c538d4f82b1623a6d",
+    "repeatIdentityAndTestWarning": true,
+    "status": "PASS"
+  },
+  {
+    "id": "ACC-PINV-2026-00001",
+    "pages": 1,
+    "lines": 1,
+    "totalMinor": 20000,
+    "sha256": "2b2c2c50c21be28884580284cdd682ad7adaeb283f605a30bb4ea2a7a90385aa",
+    "repeatIdentityAndTestWarning": true,
+    "status": "PASS"
+  },
+  {
+    "id": "ACC-PINV-2026-00002",
+    "pages": 1,
+    "lines": 1,
+    "totalMinor": 115000,
+    "sha256": "a5ffec8c8fa28d983bd78a568a76bf7abe3d9395da91530c3c47dbcaeb9ad864",
+    "repeatIdentityAndTestWarning": true,
+    "status": "PASS"
+  },
+  {
+    "id": "ACC-PINV-2026-00003",
+    "pages": 1,
+    "lines": 1,
+    "totalMinor": 57500,
+    "sha256": "88c13851f599e0261e59f0c2011fc36b20fb301e6447533659ce3de0ab80b504",
+    "repeatIdentityAndTestWarning": true,
+    "status": "PASS"
+  },
+  {
+    "id": "SAL-QTN-2026-00001",
+    "pages": 1,
+    "lines": 1,
+    "totalMinor": 100000,
+    "sha256": "2d64f2210dbb743631169fde4de937cf2172f73ed95b2971cb99b0292aefe2fb",
+    "repeatIdentityAndTestWarning": true,
+    "status": "PASS"
+  },
+  {
+    "id": "NEXT-SYNTHETIC-STRESS-80",
+    "pages": 4,
+    "lines": 80,
+    "totalMinor": 800000,
+    "sha256": "29808746865ed742641a21e992b75a7a997a74a2c24cff6ba1b6dcfd798db20c",
+    "repeatIdentityAndTestWarning": true,
+    "status": "PASS"
+  }
+]
