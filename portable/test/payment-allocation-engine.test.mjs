@@ -83,7 +83,7 @@ test('workspace allocations use protected actual bank account and same party, cr
   assert.equal(state.documents.find(d=>d.id===note.id).outstanding,0);assert.equal(state.documents.find(d=>d.id===s1.id).outstanding,16000);assert.equal(state.documents.find(d=>d.id===s2.id).outstanding,10000);
   const pi1=issueInvoice(db,owner,inv('p1','Purchase Invoice','S',2)),pi2=issueInvoice(db,owner,inv('p2','Purchase Invoice','S',1));
   const pp=issueAllocatedPayment(db,owner,{requestId:'supplier-batch',date,direction:'Pay',party:'S',account:'1102',amountMinor:20000,allocations:[r(pi1.id,15000),r(pi2.id,5000)]});assert.equal(pp.id,'PV-2026-000001');
-  const archive=workspaceExport(db,owner);assert.equal(archive.schemaVersion,15);
+  const archive=workspaceExport(db,owner);assert.equal(archive.schemaVersion,16);
   const tamper=structuredClone(archive);tamper.data.p_ple.find(r=>r.id===allocation.id&&r.invoice===note.id).amount++;
   assert.throws(()=>restoreWorkspace(db,recovery,tamper),/Invalid archive financial parity/);assert.equal(workspaceState(db,recovery).company,null);
   assert.equal(restoreWorkspace(db,recovery,archive).restored,workspaceState(db,owner).documents.length);
@@ -131,9 +131,50 @@ test('workspace customer and supplier credit refunds: authorization, historical 
   const html=workspacePrint(db,owner,refund.id);assert.match(html,/Customer Refund Voucher/);assert.match(html,/Credit note reference/);assert.ok(html.includes(cn.id)&&html.includes('SAR 90.00'));
   const vr=issueCreditRefund(db,owner,{requestId:'vendor-refund',date,direction:'Receive',party:'S',account:'1102',amountMinor:11500,allocations:[{credit:dn.id,amountMinor:11500}]});
   assert.match(workspacePrint(db,owner,vr.id),/Supplier Refund Receipt/);
-  const before=workspaceState(db,owner),archive=workspaceExport(db,owner);assert.equal(archive.schemaVersion,15);assert.equal(before.documents.find(d=>d.id===cn.id).outstanding,-2500);assert.equal(before.documents.find(d=>d.id===dn.id).outstanding,0);
+  const before=workspaceState(db,owner),archive=workspaceExport(db,owner);assert.equal(archive.schemaVersion,16);assert.equal(before.documents.find(d=>d.id===cn.id).outstanding,-2500);assert.equal(before.documents.find(d=>d.id===dn.id).outstanding,0);
   const tampered=structuredClone(archive);tampered.data.p_ple.find(r=>r.id===refund.id).amount++;
   assert.throws(()=>restoreWorkspace(db,recovery,tampered),/Invalid archive financial parity/);assert.equal(workspaceState(db,recovery).company,null);
   assert.equal(restoreWorkspace(db,recovery,archive).restored,before.documents.length);assert.deepEqual(workspaceState(db,recovery).ledger,before.ledger);assert.equal(workspacePrint(db,recovery,refund.id),html);
+ }finally{db.close();}
+});
+
+import {postReferenceAdvance,referenceAdvanceBalance} from '../src/reference-posting.mjs';
+test('accounting-only customer/supplier advances, exact partial allocation and refund, no double GL or stock',()=>{
+ const db=nodeStore(),auth={...a,capabilities:[...a.capabilities,'advance:post','credit:refund'],partyOf:d=>d.startsWith('PI')||d.startsWith('ADV-S')?'Supplier':'Customer'};
+ try{initializePosting(db);
+  const adv={id:'ADV-C',date,direction:'Receive',party:'Customer',amountMinor:20000};
+  const r=postReferenceAdvance(db,auth,adv);assert.equal(r.kind,'Customer Advance');assert.deepEqual(r.gl,[{account:'Bank',debit:20000,credit:0},{account:'AR',debit:0,credit:20000}]);assert.equal(referenceAdvanceBalance(db,auth,adv.id),-20000);assert.equal(postReferenceAdvance(db,auth,adv).replayed,true);
+  invoice(db,'SI-1','Sales Invoice',2);
+  const glBefore=db.rows('SELECT * FROM p_gl ORDER BY rowid');
+  postReferenceCreditAllocation(db,auth,{id:'apply-adv',date,direction:'Receive',party:'Customer',credit:adv.id,allocations:[{invoice:'SI-1',amountMinor:10000}]});
+  assert.deepEqual(db.rows('SELECT * FROM p_gl ORDER BY rowid'),glBefore);assert.equal(referenceAdvanceBalance(db,auth,adv.id),-10000);assert.equal(invoiceOutstanding(db,auth,'SI-1'),13000);
+  postReferenceCreditRefund(db,auth,{id:'refund-adv',date,direction:'Pay',party:'Customer',amountMinor:10000,allocations:[{credit:adv.id,amountMinor:10000}]});
+  assert.equal(referenceAdvanceBalance(db,auth,adv.id),0);
+  assert.throws(()=>postReferenceCreditAllocation(db,auth,{id:'over',date,direction:'Receive',party:'Customer',credit:adv.id,allocations:[{invoice:'SI-1',amountMinor:1}]}),/Invalid credit/);
+  const s=postReferenceAdvance(db,auth,{id:'ADV-S',date,direction:'Pay',party:'Supplier',amountMinor:12000});assert.deepEqual(s.gl,[{account:'AP',debit:12000,credit:0},{account:'Bank',debit:0,credit:12000}]);
+  invoice(db,'PI-1','Purchase Invoice',2);postReferenceCreditAllocation(db,auth,{id:'apply-s',date,direction:'Pay',party:'Supplier',credit:s.id,allocations:[{invoice:'PI-1',amountMinor:5000}]});
+  postReferenceCreditRefund(db,auth,{id:'refund-s',date,direction:'Receive',party:'Supplier',amountMinor:7000,allocations:[{credit:s.id,amountMinor:7000}]});assert.equal(referenceAdvanceBalance(db,auth,s.id),0);assert.equal(invoiceOutstanding(db,auth,'PI-1'),18000);
+  assert.equal(db.rows('SELECT COUNT(*) n FROM p_stock')[0].n,0);
+ }finally{db.close();}
+});
+
+import {issueAdvance} from '../app/workspace.mjs';
+test('workspace advance receipt, invoice allocation, supplier advance and refund, exact archive replay',()=>{
+ const db=nodeStore();try{workspace(db);
+  const advCmd={requestId:'adv',date,direction:'Receive',party:'C',account:'1106',amountMinor:20000};
+  assert.throws(()=>issueAdvance(db,{...owner,role:'sales'},advCmd),/Permission denied/);
+  const adv=issueAdvance(db,owner,advCmd);assert.equal(adv.id,'ADV-2026-000001');assert.equal(issueAdvance(db,owner,advCmd).replayed,true);
+  assert.match(workspacePrint(db,owner,adv.id),/Customer Advance Receipt/);
+  assert.match(workspacePrint(db,owner,adv.id),/ACCOUNTING ONLY/);
+  const si=issueInvoice(db,owner,inv('si','Sales Invoice','C',2));
+  const c=issueCreditAllocation(db,owner,{requestId:'apply',date,direction:'Receive',party:'C',credit:adv.id,allocations:[r(si.id,15000)]});
+  assert.match(workspacePrint(db,owner,c.id),/Advance Allocation Statement/);
+  const refund=issueCreditRefund(db,owner,{requestId:'ret',date,direction:'Pay',party:'C',account:'1106',amountMinor:5000,allocations:[{credit:adv.id,amountMinor:5000}]});
+  assert.match(workspacePrint(db,owner,refund.id),/Credit or advance reference/);
+  const s=issueAdvance(db,owner,{requestId:'sadv',date,direction:'Pay',party:'S',account:'1102',amountMinor:20000});
+  assert.match(workspacePrint(db,owner,s.id),/Supplier Advance Payment/);
+  const before=workspaceState(db,owner),archive=workspaceExport(db,owner);
+  assert.equal(before.documents.find(x=>x.id===adv.id).outstanding,0);assert.equal(before.documents.find(x=>x.id===s.id).outstanding,-20000);assert.equal(archive.schemaVersion,16);
+  assert.equal(restoreWorkspace(db,recovery,archive).restored,before.documents.length);assert.deepEqual(workspaceState(db,recovery).ledger,before.ledger);assert.equal(workspacePrint(db,recovery,c.id),workspacePrint(db,owner,c.id));
  }finally{db.close();}
 });

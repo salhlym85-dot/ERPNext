@@ -85,3 +85,7 @@ test('v13 archive predating bank engine remains readable with empty bank history
 test('v14 archive predating credit refunds remains readable',()=>{
  const db=nodeStore();try{const archive=setup(db,2);archive.schemaVersion=14;const before=workspaceState(db,a);assert.equal(restoreWorkspace(db,b,archive).restored,5);assert.deepEqual(workspaceState(db,b).ledger,before.ledger);}finally{db.close();}
 });
+
+test('v15 archive predating advances stays compatible without invented records',()=>{
+ const db=nodeStore();try{const archive=setup(db,2);archive.schemaVersion=15;const before=workspaceState(db,a);assert.equal(restoreWorkspace(db,b,archive).restored,5);assert.deepEqual(workspaceState(db,b).ledger,before.ledger);}finally{db.close();}
+});
