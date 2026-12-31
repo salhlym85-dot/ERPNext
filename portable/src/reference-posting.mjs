@@ -470,8 +470,8 @@ const priceNoteSeal=`CREATE TRIGGER p_price_note_seal BEFORE UPDATE ON p_doc WHE
  OR NOT EXISTS(SELECT 1 FROM p_gl g WHERE g.tenant=OLD.tenant AND g.id=OLD.id AND g.account=json_extract(OLD.payload,CASE WHEN OLD.kind LIKE 'Sales %' THEN '$.policy.accounts.revenue' ELSE '$.policy.accounts.expense' END) AND (CASE WHEN OLD.kind LIKE 'Sales %' THEN g.credit-g.debit ELSE g.debit-g.credit END)=json_extract(OLD.result,'$.calculation.netMinor'))
  OR (json_extract(OLD.result,'$.calculation.taxMinor')<>0 AND NOT EXISTS(SELECT 1 FROM p_gl g WHERE g.tenant=OLD.tenant AND g.id=OLD.id AND g.account=json_extract(OLD.payload,CASE WHEN OLD.kind LIKE 'Sales %' THEN '$.policy.accounts.outputTax' ELSE '$.policy.accounts.inputTax' END) AND (CASE WHEN OLD.kind LIKE 'Sales %' THEN g.credit-g.debit ELSE g.debit-g.credit END)=json_extract(OLD.result,'$.calculation.taxMinor')))
  ) BEGIN SELECT RAISE(ABORT,'Invalid price adjustment seal'); END`;
-const allocatedBillingSeal=`CREATE TRIGGER p_allocated_billing_seal BEFORE UPDATE ON p_doc WHEN json_type(OLD.payload,'$.command.priceAllocation') IS NOT NULL AND (
- OLD.kind<>'Sales Invoice' OR json_extract(OLD.result,'$.allocatedConsideration') IS NOT 1
+const allocatedBillingSeal=`CREATE TRIGGER p_allocated_billing_seal BEFORE UPDATE ON p_doc WHEN (json_type(OLD.payload,'$.command.priceAllocation') IS NOT NULL OR (json_extract(OLD.result,'$.allocatedConsideration') IS 1 AND json_type(OLD.payload,'$.command.billingOrder') IS NOT NULL)) AND (
+ json_type(OLD.payload,'$.command.priceAllocation') IS NOT 'array' OR OLD.kind<>'Sales Invoice' OR json_extract(OLD.result,'$.allocatedConsideration') IS NOT 1
  OR json_array_length(OLD.payload,'$.command.priceAllocation') IS NOT json_array_length(OLD.result,'$.calculation.lines')
  OR EXISTS(SELECT 1 FROM json_each(OLD.payload,'$.command.priceAllocation') p WHERE
   json_type(p.value,'$.netMinor') IS NOT 'integer' OR json_extract(p.value,'$.netMinor')<0

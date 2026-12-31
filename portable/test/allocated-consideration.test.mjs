@@ -67,3 +67,12 @@ test('tax-inclusive order partial billing separates actual VAT and posted net, n
  assert.equal(workspaceExport(db,a).schemaVersion,39);
  }finally{db.close();}
 });
+test('altering the persisted allocation witness causes atomic rejection and preserves sequence and ledgers',()=>{
+ const db=fixture();try{
+ const o=order(db,3,'100','0.01',false);move(db,o.id,'deliver','Deliver',1);const before=workspaceState(db,a);
+ const wrapper={...db,run(sql,...args){if(sql.startsWith('INSERT INTO w_fulfillment VALUES')){const w=JSON.parse(args[5]);if(w.priceAllocation){w.priceAllocation[0].originalNetMinor++;args[5]=JSON.stringify(w);}}return db.run(sql,...args);}};
+ assert.throws(()=>issueFulfillment(wrapper,a,{requestId:'bad-bill',order:o.id,date,event:'Bill',lines:[{lineIndex:0,quantity:1}]}),/allocated order consideration witness/);
+ assert.deepEqual(workspaceState(db,a),before);
+ assert.equal(move(db,o.id,'good-bill','Bill',1).id,'SI-2026-000001');
+ }finally{db.close();}
+});
