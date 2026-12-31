@@ -131,8 +131,11 @@ function Assert-NextDockerOwnership {
             $attached=@(docker ps -aq --filter "$($set.Kind)=$name")
             if ($LASTEXITCODE -ne 0) { throw "Cannot inspect resource consumers: $name" }
             foreach ($id in $attached) {
-                $owner=docker inspect --format '{{index .Config.Labels "com.docker.compose.project"}}' $id
-                if ($LASTEXITCODE -ne 0 -or $owner -cne $Project) { throw "Shared resource: $name" }
+                # JSON avoids nested-quote loss in Windows PowerShell 5.1 native arguments.
+                $labelsRaw=@(docker inspect --format '{{json .Config.Labels}}' $id)
+                if ($LASTEXITCODE -ne 0) { throw "Cannot inspect resource consumer: $name" }
+                $labels=($labelsRaw -join [Environment]::NewLine) | ConvertFrom-Json
+                if ($labels.'com.docker.compose.project' -cne $Project) { throw "Shared resource: $name" }
             }
         }
     }

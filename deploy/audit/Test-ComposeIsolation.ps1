@@ -116,7 +116,7 @@ function docker {
             return
         }
         '^ps -aq --filter (volume|network)=' { 'container123'; return }
-        '^inspect --format' { if($script:dockerCase -eq 'shared') {'erpnext'} else {'sumou-preview'}; return }
+        '^inspect --format' { if($script:dockerCase -eq 'shared') {'{"com.docker.compose.project":"erpnext"}'} else {'{"com.docker.compose.project":"sumou-preview"}'}; return }
         default { $global:LASTEXITCODE=1; throw "Unexpected mock Docker command" }
     }
 }
