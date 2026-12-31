@@ -1,3 +1,4 @@
+import {preparedFiscalPeriods,runFiscalPreparation,scheduleFiscalPreparation} from './fiscal-preparation.mjs';
 import {archiveCapacity} from './archive-capacity.mjs';
 import {grantProof,enforceBranchScope,projectBranchState,projectBranchPOS,projectBranchCarts} from './branch-scope.mjs';
 import {projectDocumentMutation} from './entitlement-projection.mjs';
@@ -61,6 +62,8 @@ export class WorkspaceDirectory extends DurableObject{
  }
 }
 export class OperationalWorkspace extends DurableObject{
+ async alarm(){const db=durableStore(this.ctx.storage);initializeWorkspace(db);const tenants=db.rows('SELECT tenant FROM w_company');if(tenants.length!==1)return;const tenant=tenants[0].tenant;runFiscalPreparation(db,tenant);await scheduleFiscalPreparation(db,this.ctx.storage,tenant);}
+ async prepareSchedule(db,tenant,force=false){if(this.fiscalScheduled&&!force)return true;try{await scheduleFiscalPreparation(db,this.ctx.storage,tenant);this.fiscalScheduled=true;return true;}catch{/* retry at the next owner request; never mislabel a committed business write as failed */this.fiscalScheduled=false;return false;}}
  async fetch(request){
   const db=durableStore(this.ctx.storage),path=new URL(request.url).pathname;
   try{
@@ -75,14 +78,14 @@ export class OperationalWorkspace extends DurableObject{
    enforceBranchScope(db,actor,policyPath,input);
    enforceWorkspaceEntitlement(db,actor,policyPath,input);
    const result=r=>js({ok:true,result:projectDocumentMutation(actor,path.slice(1),r,hasModule)});
-   if(path==='/state')return js({...projectEntitledState(db,actor,projectBranchState(db,actor,workspaceState(db,actor))),platformAdmin:actor.platformAdmin===true});
-   if(path==='/fiscal-periods')return js(readWorkspaceFiscalPeriods(db,actor));
+   if(path==='/state'){const state=projectEntitledState(db,actor,projectBranchState(db,actor,workspaceState(db,actor)));if(actor.role==='owner'&&state.company)await this.prepareSchedule(db,actor.tenant);return js({...state,platformAdmin:actor.platformAdmin===true});}
+   if(path==='/fiscal-periods'){const state=readWorkspaceFiscalPeriods(db,actor);const scheduleReady=await this.prepareSchedule(db,actor.tenant);return js({...state,preparationSchedule:scheduleReady?'ready':'unavailable',preparations:preparedFiscalPeriods(db,actor)});}
    if(path==='/fiscal-close-preview')return js(previewWorkspaceFiscalClose(db,actor,input));
    if(path==='/fiscal-balance')return js(readWorkspaceFiscalBalance(db,actor,input));
-   if(path==='/fiscal-close')return js({ok:true,result:closeWorkspaceFiscalPeriod(db,actor,input)});
-   if(path==='/fiscal-activate')return js({ok:true,result:activateWorkspaceFiscalPeriod(db,actor,input)});
+   if(path==='/fiscal-close'){const result=closeWorkspaceFiscalPeriod(db,actor,input);await this.prepareSchedule(db,actor.tenant,true);return js({ok:true,result});}
+   if(path==='/fiscal-activate'){const result=activateWorkspaceFiscalPeriod(db,actor,input);await this.prepareSchedule(db,actor.tenant,true);return js({ok:true,result});}
    if(path==='/capacity')return js(archiveCapacity(db,actor));
-   if(path==='/company')return js({ok:true,company:saveCompany(db,actor,input)});
+   if(path==='/company'){const company=saveCompany(db,actor,input);await this.prepareSchedule(db,actor.tenant,true);return js({ok:true,company});}
    if(path==='/warehouse')return js({ok:true,result:saveWarehouse(db,actor,input)});
    if(path==='/branch-create')return js({ok:true,result:createWorkspaceBranch(db,actor,input)});
    if(path==='/branch-revise')return js({ok:true,result:reviseWorkspaceBranch(db,actor,input)});
@@ -190,12 +193,12 @@ export class OperationalWorkspace extends DurableObject{
    }
    if(path==='/restore-stage-begin')return js(beginRestoreStage(db,actor,input));
    if(path==='/restore-stage-chunk')return js(putRestoreChunk(db,actor,input));
-   if(path==='/restore-stage-commit')return js(await commitRestoreStage(db,actor,input,restoreWorkspace));
+   if(path==='/restore-stage-commit'){const result=await commitRestoreStage(db,actor,input,restoreWorkspace);await this.prepareSchedule(db,actor.tenant,true);return js(result);}
    if(path==='/restore-stage-abort')return js(abortRestoreStage(db,actor,input));
    if(path==='/restore'){
     if(actor.role!=='owner')return err('Permission denied',403);
     const verified=await verifyArchivePayload(JSON.stringify(input));
-    return js({ok:true,result:restoreWorkspace(db,actor,verified.payload)});
+    const result=restoreWorkspace(db,actor,verified.payload);await this.prepareSchedule(db,actor.tenant,true);return js({ok:true,result});
    }
    if(path==='/export'){
     const data=workspaceExport(db,actor),payload=JSON.stringify(data),hash=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(payload)),sha256=Array.from(new Uint8Array(hash),v=>v.toString(16).padStart(2,'0')).join('');
