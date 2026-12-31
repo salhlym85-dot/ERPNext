@@ -1,0 +1,110 @@
+import assert from 'node:assert/strict';
+import {join,dirname} from 'node:path';
+import {fileURLToPath} from 'node:url';
+import {mkdtempSync,rmSync,readFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {execFileSync} from 'node:child_process';
+import {Miniflare,convertV4MiniflareOptions} from 'miniflare';
+import {build} from 'esbuild';
+const here=dirname(fileURLToPath(import.meta.url)),repo=join(here,'../../..'),app=join(repo,'portable/app'),root=mkdtempSync(join(tmpdir(),'next-roles-'));let mf;
+try{
+ execFileSync(process.execPath,[join(app,'build.mjs')],{cwd:repo});
+ const script=join(root,'worker.mjs');await build({entryPoints:[join(app,'worker.mjs')],bundle:true,format:'esm',platform:'browser',external:['cloudflare:workers'],outfile:script});
+ function start(extra={}){return new Miniflare({...convertV4MiniflareOptions({name:'next-roles-test',modules:true,script:readFileSync(script,'utf8'),compatibilityDate:'2026-12-31',durableObjects:{DEMO:{className:'DemoSession',useSQLite:true},GATE:{className:'DemoGate',useSQLite:true},DIRECTORY:{className:'WorkspaceDirectory',useSQLite:true},WORKSPACE:{className:'OperationalWorkspace',useSQLite:true}},bindings:{NEXT_APP_MODE:'workspace-development-v1',...extra},assets:{directory:join(app,'dist'),binding:'ASSETS',run_worker_first:true,routerConfig:{has_user_worker:true},assetConfig:{html_handling:'none'}},cf:false}),resourcePersistencePath:join(root,'data')});}
+ mf=start();
+ const req=async(path,payload,cookie='',method='POST')=>mf.dispatchFetch('https://next-role.local/api/'+path,{method,redirect:'manual',headers:{...(cookie?{Cookie:cookie}:{}),...(method==='POST'?{Origin:'https://next-role.local','Content-Type':'application/json'}:{})},...(payload===undefined?{}:{body:JSON.stringify(payload)})});
+ const data=async(path,p,c,m='POST')=>{const r=await req(path,p,c,m);assert.equal(r.status,200,await r.clone().text());return r.json();};
+ const account=async(login)=>{const r=await req('register',{login});assert.equal(r.status,200);return {...await r.json(),cookie:r.headers.get('set-cookie').split(';')[0]};};
+ const sign=async(login,key)=>{const r=await req('login',{login,key});assert.equal(r.status,200,await r.clone().text());return r.headers.get('set-cookie').split(';')[0];};
+ const a=await account('roleowner'),b=await account('otherowner'),admin=await account('platformowner'),date='2026-12-31';
+ const mk=await data('member/create',{login:'restrictedaccountant',role:'accountant'},a.cookie),m=await sign(mk.login,mk.key);
+ const vk=await data('member/create',{login:'restrictedviewer',role:'viewer'},a.cookie),viewer=await sign(vk.login,vk.key);
+ const bk=await data('member/create',{login:'foreignemployee',role:'accountant'},b.cookie);
+ await data('company',{name:'Store',legalName:'Store',vat:'',city:'',openFrom:'2026-01-01',openTo:'2026-12-31',taxRateBps:1500},a.cookie);
+ await data('party',{code:'WALK',kind:'Customer',name:'Walk in',vat:'',city:''},a.cookie);
+ await data('party',{code:'SUP',kind:'Supplier',name:'Supplier',vat:'',city:''},a.cookie);
+ await data('item',{code:'A',name:'Goods',stock:true,wholeUnit:true,warehouse:'MAIN'},a.cookie);
+ const purchase=(await data('invoice',{requestId:'buy',kind:'Purchase Invoice',date,party:'SUP',lines:[{item:'A',warehouse:'MAIN',quantity:'10',unitPrice:'43.21'}],discount:'0',included:false},a.cookie)).result;
+ const openStock=(await data('stock-entry',{requestId:'stock',date,purpose:'Material Receipt',differenceAccount:'5101',memo:'More stock',lines:[{item:'A',warehouse:'MAIN',quantity:'2',rateMinor:4321}]},a.cookie)).result;
+ const purchaseNote=(await data('note-create',{requestId:'purchase-note',visibility:'Team',referenceType:'Document',referenceId:purchase.id,title:'Supplier only',body:'Supplier discussion'},a.cookie)).result;
+ const prefs=await data('settings-read',{},a.cookie);await data('settings-save',{requestId:'alerts',scope:'company',expectedRevision:0,value:{...prefs.company.value,alerts:{...prefs.company.value.alerts,stockLow:true,stockThreshold:20}}},a.cookie);
+ const p={requestId:'profile',code:'SALES-CASH',expectedRevision:0,nameAr:'مبيعات دون تكلفة',nameEn:'Sales no cost',baseRole:'accountant',viewModules:['sales','inventory','pos'],operations:['state','invoice','trade','trade-invoice','return','receipt','reservation','fulfillment','print','notes','notifications','notification-mark','stock-entry','pos-read','pos-open','pos-sale','pos-carts'],discounts:false,costs:false,profits:false,enabled:true};
+ assert.equal((await req('roles/profile',p,m)).status,403);
+ assert.equal((await req('roles/catalog',{},m)).status,403);
+ const profileRace=await Promise.all(Array.from({length:12},()=>data('roles/profile',p,a.cookie)));assert.equal(profileRace.filter(r=>!r.result.replayed).length,1);
+ const assignment={requestId:'assign',login:mk.login,expectedRevision:0,profile:p.code,profileRevision:1};
+ assert.equal((await req('roles/assign',{...assignment,login:bk.login},a.cookie)).status,403);
+ assert.equal((await req('roles/assign',{...assignment,login:vk.login},a.cookie)).status,409);
+ const assignRace=await Promise.all(Array.from({length:12},()=>data('roles/assign',assignment,a.cookie)));assert.equal(assignRace.filter(r=>!r.result.replayed).length,1);
+ const role=await data('entitlement',undefined,m,'GET');assert.equal(role.roleProfile.costs,false);assert.equal(role.roleProfile.profileRevision,1);
+ const state=()=>data('state',undefined,m,'GET');
+ let s=await state();assert.equal(s.ledger.length,0);assert.equal(s.journals.length,0);assert.equal(s.chart.length,0);assert.equal(s.documents.some(d=>d.id===purchase.id),false);
+ const sd=s.documents.find(d=>d.id===openStock.id);assert.equal(sd.calculation,null);assert.equal(sd.lines[0].unitPrice,undefined);assert.equal(sd.stockValueMinor,null);
+ assert.equal(s.stocks[0].value,null);assert.equal(s.stocks[0].rate,null);
+ assert.equal((await data('notes',{includeArchived:false},m)).some(n=>n.id===purchaseNote.id),false);
+ assert.equal((await req('print/'+purchase.id,undefined,m,'GET')).status,403);
+ assert.equal((await req('export',undefined,m,'GET')).status,403);
+ assert.equal((await req('message-recipients',undefined,m,'GET')).status,403);
+ const sale={requestId:'sale',kind:'Sales Invoice',date,party:'WALK',lines:[{item:'A',warehouse:'MAIN',quantity:'1',unitPrice:'100'}],discount:'0',included:false};
+ assert.equal((await req('invoice',{...sale,requestId:'discount-tamper',discount:'1'},m)).status,403);
+ assert.equal((await req('invoice',{...sale,kind:'Purchase Invoice',party:'SUP',requestId:'buy-tamper'},m)).status,403);
+ const sold=(await data('invoice',sale,m)).result;
+ assert.equal(sold.calculation.totalMinor,11500);assert.equal(sold.gl,undefined);assert.equal(sold.stocks[0].rateMinor,undefined);assert.equal(sold.stocks[0].balanceValueMinor,undefined);assert.equal(sold.stocks[0].fifo,undefined);
+ const replay=(await data('invoice',sale,m)).result;assert.equal(replay.id,sold.id);assert.equal(replay.gl,undefined);assert.equal(replay.stocks[0].fifo,undefined);
+ const ownerState=await data('state',undefined,a.cookie,'GET'),actual=ownerState.documents.find(x=>x.id===sold.id);assert.ok(actual.gl.some(l=>l.debit===4321));assert.equal(ownerState.stocks[0].qty,11);
+ assert.equal((await req('print/'+sold.id,undefined,m,'GET')).status,200);
+ const saleNote=(await data('note-create',{requestId:'sales-note',visibility:'Team',referenceType:'Document',referenceId:sold.id,title:'Follow-up',body:'Customer delivery'},a.cookie)).result;assert.ok((await data('notes',{includeArchived:false},m)).some(n=>n.id===saleNote.id));
+ const notice=await data('notifications',{includeMuted:false,includeDismissed:false},m);assert.ok(notice.entries.some(x=>x.sourceType==='StockLow'));
+ const issue={requestId:'stock-issue',date,purpose:'Material Issue',differenceAccount:'5101',memo:'Consumption',lines:[{item:'A',warehouse:'MAIN',quantity:'1'}]};
+ const issued=(await data('stock-entry',issue,m)).result;assert.equal(issued.gl,undefined);assert.equal(issued.valueMinor,undefined);assert.equal(issued.stocks[0].quantity,-1);
+ assert.equal((await req('stock-entry',{...issue,requestId:'cost-receipt',purpose:'Material Receipt',lines:[{item:'A',warehouse:'MAIN',quantity:'1',rateMinor:9999}]},m)).status,403);
+ const recv=(await data('receipt',{requestId:'receipt',date,invoice:sold.id,amountMinor:11500},m)).result;assert.equal(recv.ple.amountMinor,-11500);assert.equal(recv.ple.account,undefined);assert.equal(recv.gl,undefined);
+ const order=(await data('trade',{requestId:'order',kind:'Sales Order',date,party:'WALK',lines:sale.lines,discount:'0',included:false,original:null},m)).result;
+ const invoice=(await data('trade-invoice',{requestId:'order-invoice',order:order.id,date},m)).result;assert.equal(invoice.calculation.totalMinor,11500);assert.equal(invoice.stocks[0].fifo,undefined);
+ // Ordinary cashier base role cannot leak posting cost either, and an
+ // explicitly permitted discount remains functional under a pinned role.
+ const sk=await data('member/create',{login:'salescashier',role:'sales'},a.cookie),cashier=await sign(sk.login,sk.key);
+ const legacySale=(await data('invoice',{...sale,requestId:'legacy-safe-sale'},cashier)).result;assert.equal(legacySale.gl,undefined);assert.equal(legacySale.stocks[0].fifo,undefined);
+ const sp={...p,requestId:'sales-profile',code:'CASHIER',baseRole:'sales',viewModules:['sales','pos'],discounts:true,operations:['state','invoice','pos-open','pos-sale','pos-read','print']};
+ await data('roles/profile',sp,a.cookie);await data('roles/assign',{requestId:'cashier-assign',login:sk.login,expectedRevision:0,profile:'CASHIER',profileRevision:1},a.cookie);
+ const discounted=(await data('invoice',{...sale,requestId:'approved-discount',discount:'1.00'},cashier)).result;assert.equal(discounted.calculation.totalMinor,11385);assert.equal(discounted.gl,undefined);
+ const terminal=(await data('pos-terminal',{requestId:'cashier-terminal',number:'T1',name:'Till',warehouse:'MAIN',customer:'WALK',taxInclusive:true,operators:[sk.login],methods:[{method:'CASH',kind:'Cash',account:'1102'}]},a.cookie)).result;
+ await data('pos-price',{requestId:'cashier-price',terminal:terminal.id,item:'A',date,priceMinor:11500},a.cookie);
+ const shift=(await data('pos-open',{requestId:'cashier-open',terminal:terminal.id,date,openingCashMinor:0},cashier)).result;
+ const ps={requestId:'cashier-sale',shift:shift.id,customer:null,lines:[{item:'A',quantity:'1'}],payments:[{method:'CASH',amountMinor:11500,tenderedMinor:11500}]};
+ const posRace=await Promise.all(Array.from({length:12},()=>data('pos-sale',ps,cashier)));assert.equal(posRace.filter(x=>!x.result.replayed).length,1);
+ const pos=posRace[0].result;assert.equal(JSON.parse(pos.result).totalMinor,11500);assert.equal(JSON.parse(pos.result).payments[0].account,undefined);
+ assert.equal((await data('pos-read',{},cashier)).sales.length,1);
+ assert.equal((await req('print/'+pos.id,undefined,cashier,'GET')).status,200);
+ // A cost-only role may see actual inventory valuation, but not profit reports.
+ const costMember=await data('member/create',{login:'costanalyst',role:'accountant'},a.cookie),costCookie=await sign(costMember.login,costMember.key);
+ const cp={...p,requestId:'cost-role',code:'COST',viewModules:['inventory','projects','accounting'],operations:['state','project-report'],discounts:false,costs:true,profits:false};
+ await data('roles/profile',cp,a.cookie);await data('roles/assign',{requestId:'cost-assign',login:costMember.login,expectedRevision:0,profile:'COST',profileRevision:1},a.cookie);
+ let cs=await data('state',undefined,costCookie,'GET');assert.ok(cs.stocks[0].value>0);assert.equal(cs.ledger.length,0);
+ const report={from:'2026-01-01',to:date};assert.equal((await req('project-report',report,costCookie)).status,403);
+ await data('roles/profile',{...cp,requestId:'profit-revision',expectedRevision:1,profits:true},a.cookie);
+ await data('roles/assign',{requestId:'profit-grant',login:costMember.login,expectedRevision:1,profile:'COST',profileRevision:2},a.cookie);
+ assert.ok((await data('project-report',report,costCookie)).projects);
+ assert.ok((await data('state',undefined,costCookie,'GET')).ledger.length>0);
+ // Independent base role still wins: a viewer profile cannot grant posting.
+ const vp={...p,requestId:'viewer-profile',code:'VIEW',baseRole:'viewer',viewModules:['sales'],operations:['state','invoice']};await data('roles/profile',vp,a.cookie);await data('roles/assign',{requestId:'viewer-assign',login:vk.login,expectedRevision:0,profile:'VIEW',profileRevision:1},a.cookie);
+ assert.equal((await req('invoice',{...sale,requestId:'viewer-sale'},viewer)).status,403);
+ // Profile revisions are pinned; the current session sees the new assignment
+ // without a logout or a client-supplied policy. A new grant is never implicit.
+ const editRace=await Promise.all(Array.from({length:12},(_,i)=>req('roles/profile',{...p,requestId:'edit-'+i,expectedRevision:1,viewModules:['sales'],operations:['state','print','notes']},a.cookie)));assert.equal(editRace.filter(r=>r.status===200).length,1);assert.equal(editRace.filter(r=>r.status===409).length,11);
+ assert.equal((await data('entitlement',undefined,m,'GET')).roleProfile.profileRevision,1);
+ await data('roles/assign',{...assignment,requestId:'restrict',expectedRevision:1,profileRevision:2},a.cookie);
+ assert.equal((await req('invoice',{...sale,requestId:'after-restrict'},m)).status,403);
+ assert.equal((await state()).stocks.length,0);assert.equal((await state()).capabilities.includes('sales'),false);
+ assert.equal((await req('print/'+sold.id,undefined,b.cookie,'GET')).status,404);
+ const catalog=await data('roles/catalog',{},a.cookie);assert.equal(catalog.members.length,4);assert.ok(!JSON.stringify(catalog).includes('key_hash'));
+ // Role+plan intersection at the same trusted boundary, never internal GL.
+ await mf.dispose();mf=start({NEXT_PLATFORM_ADMIN_LOGIN:admin.login,NEXT_PLATFORM_ADMIN_TENANT:admin.tenant});
+ assert.equal((await data('entitlement',undefined,m,'GET')).roleProfile.profileRevision,2);
+ const today=new Date(Date.now()+3*3600000).toISOString().slice(0,10);
+ await data('platform/plan',{requestId:'plan',code:'POS',expectedRevision:0,nameAr:'نقاط البيع',nameEn:'POS',modules:['pos'],maxUsers:5,annualPriceMinor:0,enabled:true},admin.cookie);
+ await data('platform/subscription',{requestId:'sub',tenant:a.tenant,expectedRevision:0,plan:'POS',planRevision:1,starts:today,ends:today,status:'Active',reason:'Isolated policy test'},admin.cookie);
+ assert.equal((await state()).documents.length,0);assert.equal((await req('print/'+sold.id,undefined,m,'GET')).status,403);
+ await data('member/deactivate',{login:mk.login},a.cookie);assert.equal((await req('state',undefined,m,'GET')).status,401);
+ console.log('PASS: role/profile concurrency, same tenant and base role/isolation, cost-redacted actual sale/FIFO/receipt/order/stock issue, discount rejection, direct print/note/module gates, pinned role revisions, plan intersection, restart and deactivation');
+}finally{await mf?.dispose();rmSync(root,{recursive:true,force:true});}

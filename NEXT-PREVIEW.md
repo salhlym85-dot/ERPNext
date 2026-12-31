@@ -358,3 +358,37 @@ integration follow separately; no incomplete screen is activated.
   billing and owner UI remain separate implementation phases. User counts
   remain subject to the existing hard preview cap of 30 stored accounts
   per tenant, including deactivated accounts.
+
+### Tenant-defined role policies
+- Tenant owners may define bilingual, revisioned role profiles and explicitly
+  assign a pinned revision to an active member of the same tenant and the
+  same existing base role. No profile grants the owner role or elevates a
+  viewer to an accountant. Assignment can explicitly clear the custom
+  restriction. Profile revisions do not silently change members' assignments.
+  The trusted directory resolves the latest assignment on each authenticated
+  request; operations already admitted before a policy update may complete.
+- Role view scopes, specific API operation grants and plan entitlements
+  intersect at the server boundary, while the internal posting engine still
+  runs every required accounting/stock/payment side effect. Discount
+  permission governs explicit new invoice/order discount input; conversion
+  of an already authorized order uses its original immutable commercial
+  terms. POS price administration remains a separate operation permission.
+- Cost-free profiles currently support sales, POS, and quantity-only inventory
+  views. They can issue a sale, linked order invoice, receipt, payment and
+  allowed stock issue/transfer without exposing valuation/FIFO/GL accounts
+  from the posting response. Cost-bearing receipts/counts and other modules
+  require cost access. Known document mutation responses use field allow-lists;
+  ordinary nonfinancial base members no longer receive hidden accounting
+  legs or stock valuation on posting. Cost permission also never elevates
+  the base role. Sales prices, authorized collections, and ordinary user-entered
+  note/message text are not secret cost fields.
+- Dedicated project profitability reports and aggregate accounting state are
+  gated by profit access. This does not prevent arithmetic inference by a
+  user who legitimately has both revenue and cost facts. No claim is made that
+  arbitrary user-entered text can be filtered for confidential figures.
+- Role/policy history belongs to the tenant directory, not an individual
+  encrypted business archive. The current directory restart preserves it;
+  independent directory recovery and branch-specific grants are future
+  implementation work. Existing members are unchanged unless explicitly
+  assigned a role profile. The role administration UI is deferred until the
+  engine-first development sequence reaches its screen.

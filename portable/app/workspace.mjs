@@ -844,7 +844,7 @@ export function refreshWorkspaceNotifications(db,a){
  });
 }
 export function readWorkspaceNotifications(db,a,v){noticeAuthority(a);validateNotificationQuery(v);refreshWorkspaceNotifications(db,a);return notificationInbox(db,noticeAuthority(a),v);}
-export function markWorkspaceNotification(db,a,v){ok(!String(v?.requestId??'').startsWith('msg-notice:'),'Reserved message notification request');const auth=noticeAuthority(a);if(a.entitlement?.managed){const row=db.rows('SELECT category FROM z_notice WHERE tenant=? AND recipient=? AND id=?',a.tenant,a.login,v?.notice??'')[0];ok(row&&auth.allowedNoticeCategories.includes(row.category),'Permission denied');}return db.transaction(()=>{const r=markNotification(nested(db),auth,v);if(!r.replayed)audit(db,a,'notice.mark',r.id);return r;});}
+export function markWorkspaceNotification(db,a,v){ok(!String(v?.requestId??'').startsWith('msg-notice:'),'Reserved message notification request');const auth=noticeAuthority(a);if(a.entitlement?.managed||a.roleProfile){const row=db.rows('SELECT category FROM z_notice WHERE tenant=? AND recipient=? AND id=?',a.tenant,a.login,v?.notice??'')[0];ok(row&&auth.allowedNoticeCategories.includes(row.category),'Permission denied');}return db.transaction(()=>{const r=markNotification(nested(db),auth,v);if(!r.replayed)audit(db,a,'notice.mark',r.id);return r;});}
 function workspaceLedger(db,a){
  return db.rows("SELECT account,SUM(debit) debit,SUM(credit) credit FROM (SELECT account,debit,credit FROM p_gl WHERE tenant=? UNION ALL SELECT x.code||' - '||x.name account,l.debit,l.credit FROM g_line l JOIN g_account x ON x.tenant=l.tenant AND x.code=l.account JOIN g_journal j ON j.tenant=l.tenant AND j.id=l.id WHERE l.tenant=? AND j.sealed=1) GROUP BY account ORDER BY account",a.tenant,a.tenant);
 }
@@ -1537,7 +1537,7 @@ export function restoreWorkspace(db,a,archive){
   for(const e of collabEvents){
    const t={'settings.save':'z_setting','message.send':'z_message','message.mark':'z_message_state','note.create':'z_note','note.revise':'z_note_rev','notice.mark':'z_notice_state','notice.emit':'z_notice','alert.observe':'z_alert'}[e.action],row=data[t].find(r=>r.id===e.entity),historicalActor=row?.actor??row?.sender??row?.author;
    ok(row&&historicalActor===e.actor&&validTime(row.created),'Invalid collaboration archive event');
-   const v=JSON.parse(row.input),aHistorical={...a,entitlement:undefined,login:historicalActor};let r;
+   const v=JSON.parse(row.input),aHistorical={...a,entitlement:undefined,roleProfile:undefined,login:historicalActor};let r;
    if(t==='z_setting')r=saveSettings(nested(db),settingsAuthority(aHistorical),v,row.created);
    if(t==='z_message')r=sendInternalMessage(nested(db),collaborationAuthority(aHistorical),v,{login:v.recipient,tenant:a.tenant,active:true},row.created);
    if(t==='z_message_state')r=markInternalMessage(nested(db),collaborationAuthority(aHistorical),v,row.created);

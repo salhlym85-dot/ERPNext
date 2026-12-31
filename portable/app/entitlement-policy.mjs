@@ -1,3 +1,4 @@
+import {DOCUMENT_MUTATIONS,projectCostlessStockDocument,projectCommercialFulfillment} from './entitlement-projection.mjs';
 // API access policy only. Never use this module inside the accounting,
 // inventory, payment or document engines: their required side effects
 // remain active when a customer has not purchased the corresponding screen.
@@ -21,7 +22,7 @@ const fixed=new Map(Object.entries(scopes).flatMap(([module,routes])=>routes.map
 const common=new Set(['state','company','settings-read','settings-save','settings-history','message-send','message-mark','messages','note-create','note-revise','notes','notifications','notification-mark','restore','export']);
 const reads=new Set(['state','settings-read','settings-history','messages','notes','notifications','export','print','expenses','bank-state','hr-read','attendance-read','payroll-preview','payroll-read','claim-read','assets','project-report','task-read','time-read','rental-read','manufacturing-read','pos-read','pos-carts']);
 const product=['sales','purchasing','pos','inventory','rental','manufacturing'];
-const allowed=(a,m)=>!a.entitlement?.managed||a.entitlement.modules.includes(m);
+const allowed=(a,m)=>(!a.entitlement?.managed||a.entitlement.modules.includes(m))&&(!a.roleProfile||a.roleProfile.viewModules.includes(m)&&(a.roleProfile.costs||['sales','pos','inventory'].includes(m)));
 export function hasModule(a,m){return allowed(a,m);}
 function documentKindModule(row){
  if(!row)return null;
@@ -52,12 +53,24 @@ export function moduleForDocument(db,a,id){
  return tradeModule(db,a,id)??docModule(db,a,id);
 }
 export function permittedDocument(db,a,id){
- if(!a.entitlement?.managed)return true;
+ if(!a.entitlement?.managed&&!a.roleProfile)return true;
  const m=moduleForDocument(db,a,id);return !!m&&allowed(a,m);
 }
 export function enforceWorkspaceEntitlement(db,a,path,v){
- if(!a.entitlement?.managed)return;
- require(a.entitlement.canWrite||reads.has(path));
+ if(!a.entitlement?.managed&&!a.roleProfile)return;
+ if(a.entitlement?.managed)require(a.entitlement.canWrite||reads.has(path));
+ if(a.roleProfile){
+  require(a.roleProfile.operations.includes(path));
+  if(!a.roleProfile.discounts&&(path==='invoice'||path==='trade'))require(typeof v?.discount==='string'&&/^0+(?:\.0+)?$/.test(v.discount));
+  // Cost-free roles can operate sales/POS and stock quantities. Inventory
+  // receipts/count valuations require cost access; the selected sales and
+  // stock posting responses are projected by an explicit allow-list.
+  if(!a.roleProfile.costs){
+   require(['state','settings-read','settings-history','settings-save','messages','message-send','message-mark','message-recipients','notes','note-create','note-revise','notifications','notification-mark','print','party','item','warehouse','reservation',...DOCUMENT_MUTATIONS,...scopes.pos].includes(path));
+   if(path==='stock-entry')require(['Material Issue','Material Transfer'].includes(v?.purpose));
+  }
+  if(!a.roleProfile.profits)require(path!=='project-report');
+ }
  if(common.has(path))return;
  if(fixed.has(path)){require(allowed(a,fixed.get(path)));return;}
  if(path==='print'){require(permittedDocument(db,a,v?.id));return;}
@@ -72,17 +85,23 @@ export function enforceWorkspaceEntitlement(db,a,path,v){
  require(module&&allowed(a,module));
 }
 export function projectEntitledState(db,a,state){
- if(!a.entitlement?.managed)return state;
- const m=x=>allowed(a,x),catalog=product.some(m),accounting=m('accounting'),sales=m('sales'),purchasing=m('purchasing'),stock=m('inventory');
- const visible=state.documents.filter(d=>{const module=documentKindModule({kind:d.kind,party_kind:d.party?.kind});return module&&m(module);}).map(d=>accounting?d:{...d,gl:[],stocks:[],paymentAllocations:[],stockValueMinor:null});
+ if(!a.entitlement?.managed&&!a.roleProfile)return state;
+ const m=x=>allowed(a,x),catalog=product.some(m),costs=a.roleProfile?.costs!==false,accounting=m('accounting')&&costs&&a.roleProfile?.profits!==false,sales=m('sales'),purchasing=m('purchasing'),stock=m('inventory');
+ const operation=(...paths)=>!a.roleProfile||paths.some(p=>a.roleProfile.operations.includes(p));
+ const visible=state.documents.filter(d=>{const module=documentKindModule({kind:d.kind,party_kind:d.party?.kind});return module&&m(module);}).map(d=>!costs&&d.kind==='Stock Entry'?projectCostlessStockDocument(d):accounting?d:{...d,gl:[],stocks:[],paymentAllocations:[],stockValueMinor:null});
  const parties=state.parties.filter(p=>p.kind==='Customer'?(sales||m('pos')||m('rental')):(purchasing||stock||m('manufacturing')||m('expenses')));
- return {...state,entitlement:a.entitlement,capabilities:state.capabilities.filter(c=>{
-  if(c==='sales'||c==='receipt')return sales;
-  if(c==='purchasing'||c==='supplierPayment')return purchasing;
-  if(['accounting','chartAdmin','journal'].includes(c))return accounting;
-  if(c==='stockPost')return stock;
-  if(c==='master')return catalog;
-  if(c==='return')return sales||purchasing||m('pos');
+ return {...state,entitlement:a.entitlement,roleProfile:a.roleProfile??null,capabilities:state.capabilities.filter(c=>{
+  if(c==='sales')return sales&&operation('invoice','trade','fulfillment','trade-invoice');
+  if(c==='receipt')return sales&&operation('receipt','allocated-payment','advance');
+  if(c==='purchasing')return purchasing&&operation('invoice','trade','fulfillment','trade-invoice');
+  if(c==='supplierPayment')return purchasing&&operation('supplier-payment','allocated-payment','advance');
+  if(c==='accounting')return accounting;
+  if(c==='chartAdmin')return accounting&&operation('account');
+  if(c==='journal')return accounting&&operation('journal');
+  if(c==='stockPost')return stock&&operation('stock-entry','stock-count');
+  if(c==='master')return catalog&&operation('item','warehouse','party');
+  if(c==='return')return (sales||purchasing||m('pos'))&&operation('return','fulfillment-credit','physical-return','credit-refund','pos-refund','pos-cart-cancel');
   return true;
- }),items:catalog?state.items:[],warehouses:catalog?state.warehouses:[],parties,documents:visible,commercial:state.commercial.filter(d=>d.kind==='Purchase Order'?purchasing:sales),ledger:accounting?state.ledger:[],chart:accounting?state.chart:[],journals:accounting?state.journals:[],accounts:accounting?state.accounts:[],stocks:stock?state.stocks:[],reservations:sales?state.reservations:[],inventoryCounts:stock?state.inventoryCounts:[]};
+ }),items:catalog?state.items:[],warehouses:catalog?state.warehouses:[],parties,documents:visible,commercial:state.commercial.filter(d=>d.kind==='Purchase Order'?purchasing:sales).map(d=>costs?d:{...d,fulfillment:projectCommercialFulfillment(d.fulfillment)}),ledger:accounting?state.ledger:[],chart:accounting?state.chart:[],journals:accounting?state.journals:[],accounts:accounting?state.accounts:[],stocks:stock?state.stocks.map(r=>costs?r:{...r,value:null,rate:null}):[],reservations:sales?state.reservations:[],inventoryCounts:stock&&costs?state.inventoryCounts:[]};
 }
+export const WORKSPACE_ROUTES=Object.freeze([...new Set([...fixed.keys(),...common,'print','item','warehouse','party','invoice','trade','return','fulfillment-credit','physical-return','trade-invoice','fulfillment','allocated-payment','credit-allocation','advance','credit-refund','message-recipients'])].sort());

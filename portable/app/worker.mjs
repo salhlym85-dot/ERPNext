@@ -1,5 +1,7 @@
+import {projectDocumentMutation} from './entitlement-projection.mjs';
+import {saveRoleProfile,assignRoleProfile,effectiveRoleProfile,roleProfileCatalog} from './role-policy-engine.mjs';
 import {workspaceEntitlement,savePlatformPlan,savePlatformSubscription,platformCatalog,isPlatformAdmin} from './entitlement-engine.mjs';
-import {enforceWorkspaceEntitlement,projectEntitledState} from './entitlement-policy.mjs';
+import {enforceWorkspaceEntitlement,projectEntitledState,hasModule} from './entitlement-policy.mjs';
 import {verifyArchivePayload} from './web/archive-crypto.mjs';
 import {DurableObject} from 'cloudflare:workers';
 import {durableStore} from '../src/do-store.mjs';
@@ -37,12 +39,14 @@ export class WorkspaceDirectory extends DurableObject{
    if(path==='/logout')return js(await signOutWorkspace(db,v.session));
    const actor=await authenticateWorkspace(db,v.session);if(!actor)return err('Authentication required',401);
    const config={login:this.env.NEXT_PLATFORM_ADMIN_LOGIN,tenant:this.env.NEXT_PLATFORM_ADMIN_TENANT};
-   if(path==='/validate')return js({ok:true,actor:{...actor,entitlement:workspaceEntitlement(db,actor.tenant),platformAdmin:isPlatformAdmin(actor,config)}});
+   if(path==='/validate')return js({ok:true,actor:{...actor,entitlement:workspaceEntitlement(db,actor.tenant),platformAdmin:isPlatformAdmin(actor,config),roleProfile:effectiveRoleProfile(db,actor)}});
    if(path==='/platform/catalog')return js(platformCatalog(db,actor,config,v.input));
    if(path==='/platform/plan')return js({ok:true,result:savePlatformPlan(db,actor,config,v.input)});
    if(path==='/platform/subscription')return js({ok:true,result:savePlatformSubscription(db,actor,config,v.input)});
    if(path==='/message-recipient')return js({ok:true,recipient:verifyMessageRecipient(db,actor,v.input)});
    if(path==='/message-recipients')return js({ok:true,recipients:listMessageRecipients(db,actor)});
+   if(path==='/roles/catalog')return js(roleProfileCatalog(db,actor,v.input));
+   if(path==='/roles/profile'||path==='/roles/assign'){if(!workspaceEntitlement(db,actor.tenant).canWrite)return err('Permission denied',403);return js({ok:true,result:(path==='/roles/profile'?saveRoleProfile:assignRoleProfile)(db,actor,v.input)});}
    if(path==='/members')return js({ok:true,members:listWorkspaceMembers(db,actor)});
    if(path==='/member/create')return js({ok:true,...await createWorkspaceMember(db,actor,v.input)});
    if(path==='/member/deactivate')return js(deactivateWorkspaceMember(db,actor,v.input));
@@ -61,27 +65,28 @@ export class OperationalWorkspace extends DurableObject{
    if(!actor||typeof actor.tenant!=='string')return err('Permission denied',403);
    initializeWorkspace(db);
    enforceWorkspaceEntitlement(db,actor,path.slice(1),input);
+   const result=r=>js({ok:true,result:projectDocumentMutation(actor,path.slice(1),r,hasModule)});
    if(path==='/state')return js(projectEntitledState(db,actor,workspaceState(db,actor)));
    if(path==='/company')return js({ok:true,company:saveCompany(db,actor,input)});
    if(path==='/warehouse')return js({ok:true,result:saveWarehouse(db,actor,input)});
    if(path==='/party')return js({ok:true,result:saveParty(db,actor,input)});
    if(path==='/item')return js({ok:true,result:saveItem(db,actor,input)});
-   if(path==='/invoice')return js({ok:true,result:issueInvoice(db,actor,input)});
-   if(path==='/receipt')return js({ok:true,result:issueReceipt(db,actor,input)});
-   if(path==='/supplier-payment')return js({ok:true,result:issueSupplierPayment(db,actor,input)});
-   if(path==='/return')return js({ok:true,result:issueReturn(db,actor,input)});
+   if(path==='/invoice')return result(issueInvoice(db,actor,input));
+   if(path==='/receipt')return result(issueReceipt(db,actor,input));
+   if(path==='/supplier-payment')return result(issueSupplierPayment(db,actor,input));
+   if(path==='/return')return result(issueReturn(db,actor,input));
    if(path==='/account')return js({ok:true,result:createWorkspaceAccount(db,actor,input)});
    if(path==='/journal')return js({ok:true,result:postWorkspaceJournal(db,actor,input)});
-   if(path==='/stock-entry')return js({ok:true,result:issueStockEntry(db,actor,input)});
+   if(path==='/stock-entry')return result(issueStockEntry(db,actor,input));
    if(path==='/stock-count')return js({ok:true,result:issueStockCount(db,actor,input)});
    if(path==='/reservation')return js({ok:true,result:issueReservation(db,actor,input)});
-   if(path==='/fulfillment')return js({ok:true,result:issueFulfillment(db,actor,input)});
-   if(path==='/fulfillment-credit')return js({ok:true,result:issueFulfillmentCredit(db,actor,input)});
-   if(path==='/physical-return')return js({ok:true,result:issuePhysicalReturn(db,actor,input)});
-   if(path==='/allocated-payment')return js({ok:true,result:issueAllocatedPayment(db,actor,input)});
-   if(path==='/credit-allocation')return js({ok:true,result:issueCreditAllocation(db,actor,input)});
-   if(path==='/credit-refund')return js({ok:true,result:issueCreditRefund(db,actor,input)});
-   if(path==='/advance')return js({ok:true,result:issueAdvance(db,actor,input)});
+   if(path==='/fulfillment')return result(issueFulfillment(db,actor,input));
+   if(path==='/fulfillment-credit')return result(issueFulfillmentCredit(db,actor,input));
+   if(path==='/physical-return')return result(issuePhysicalReturn(db,actor,input));
+   if(path==='/allocated-payment')return result(issueAllocatedPayment(db,actor,input));
+   if(path==='/credit-allocation')return result(issueCreditAllocation(db,actor,input));
+   if(path==='/credit-refund')return result(issueCreditRefund(db,actor,input));
+   if(path==='/advance')return result(issueAdvance(db,actor,input));
    if(path==='/expense')return js({ok:true,result:issueWorkspaceExpense(db,actor,input)});
    if(path==='/expense-reverse')return js({ok:true,result:reverseWorkspaceExpense(db,actor,input)});
    if(path==='/expenses')return js(readWorkspaceExpenses(db,actor));
@@ -157,8 +162,8 @@ export class OperationalWorkspace extends DurableObject{
    if(path==='/bank-import')return js({ok:true,result:importWorkspaceBank(db,actor,input)});
    if(path==='/bank-allocate')return js({ok:true,result:allocateWorkspaceBank(db,actor,input)});
    if(path==='/bank-release')return js({ok:true,result:releaseWorkspaceBank(db,actor,input)});
-   if(path==='/trade')return js({ok:true,result:issueTrade(db,actor,input)});
-   if(path==='/trade-invoice')return js({ok:true,result:invoiceTrade(db,actor,input)});
+   if(path==='/trade')return result(issueTrade(db,actor,input));
+   if(path==='/trade-invoice')return result(invoiceTrade(db,actor,input));
    if(path==='/print'){
     const html=workspacePrint(db,actor,input.id);
     return html?new Response(html,{headers:{...HEADERS,'Content-Type':'text/html; charset=utf-8','Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'"}}):notFound();
@@ -201,11 +206,12 @@ export default {async fetch(r,env){
   }
   if(!path.startsWith('/api/'))return notFound();
   if(!actor)return err('Authentication required',401);
-  if(path==='/api/entitlement'&&method==='GET')return js({entitlement:actor.entitlement,platformAdmin:actor.platformAdmin});
+  if(path==='/api/entitlement'&&method==='GET')return js({entitlement:actor.entitlement,platformAdmin:actor.platformAdmin,roleProfile:actor.roleProfile});
+  if(['/api/roles/catalog','/api/roles/profile','/api/roles/assign'].includes(path)&&method==='POST')return internal(directory,path.slice(4),{session,input:await body(r)});
   if(['/api/platform/catalog','/api/platform/plan','/api/platform/subscription'].includes(path)&&method==='POST')return internal(directory,path.slice(4),{session,input:await body(r)});
   if(path==='/api/members'&&method==='GET')return internal(directory,'/members',{session});
   if(['/api/member/create','/api/member/deactivate'].includes(path)&&method==='POST')return internal(directory,path.slice(4),{session,input:await body(r)});
-  if(path==='/api/message-recipients'&&method==='GET')return internal(directory,'/message-recipients',{session});
+  if(path==='/api/message-recipients'&&method==='GET'){if(actor.roleProfile&&!actor.roleProfile.operations.includes('message-recipients'))return err('Permission denied',403);return internal(directory,'/message-recipients',{session});}
   const workspace=env.WORKSPACE.getByName(actor.tenant);
   if(path==='/api/message-send'&&method==='POST'){const input=await body(r),verified=await internal(directory,'/message-recipient',{session,input:{recipient:input.recipient}});if(!verified.ok)return verified;const {recipient}=await verified.json();return internal(workspace,'/message-send',{actor,input,verifiedRecipient:recipient});}
   if(path==='/api/expenses'&&method==='GET')return internal(workspace,'/expenses',{actor});
