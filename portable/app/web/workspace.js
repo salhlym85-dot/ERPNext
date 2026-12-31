@@ -1,15 +1,16 @@
 'use strict';
+import {submissionCoordinator,FISCAL_PATHS} from './submission-state.mjs';
 const $=id=>document.getElementById(id),root=$('screen');
 const E=(tag,text,cls)=>{const n=document.createElement(tag);if(text!==undefined&&text!==null)n.textContent=text;if(cls)n.className=cls;return n;};
 const add=(n,...children)=>{for(const c of children)n.append(c instanceof Node?c:document.createTextNode(String(c??'—')));return n;};
 const btn=(t,f,primary=false)=>{const b=E('button',t,'btn'+(primary?' primary':''));b.type='button';b.onclick=f;return b;};
-const field=(name,label,value='',type='text')=>{const w=E('label',label),i=E('input');i.name=name;i.type=type;i.value=value??'';if(type!=='checkbox')i.required=true;else i.checked=!!value;w.append(i);return w;};
+const field=(name,label,value='',type='text')=>{const w=E('label',label),i=E('input');i.name=name;i.type=type;i.value=value??'';if(type!=='checkbox')i.required=true;if(type==='date'&&name==='date'&&state?.company){i.min=state.company.open_from;i.max=state.company.open_to;}if(type==='checkbox') i.checked=!!value;w.append(i);return w;};
 const select=(name,label,options,value)=>{const w=E('label',label),i=E('select');i.name=name;i.required=true;for(const [v,t] of options){const o=E('option',t);o.value=v;i.append(o);}if(value!==undefined)i.value=value;w.append(i);return w;};
 const money=n=>n==null?'—':new Intl.NumberFormat('en-SA',{style:'currency',currency:'SAR'}).format(n/100);
 const labels={home:'الرئيسية',contacts:'العملاء والموردون',sales:'المبيعات',purchases:'المشتريات',inventory:'المخزون',accounting:'المحاسبة',payments:'المدفوعات',settings:'الإعدادات'};
 const kind={'Sales Invoice':'فاتورة مبيعات','Purchase Invoice':'فاتورة مشتريات','Sales Return':'إشعار دائن','Purchase Return':'مرتجع مشتريات','Payment Entry':'سند قبض'};
 const roles={owner:'مالك المنشأة',accountant:'محاسب',sales:'موظف مبيعات',purchasing:'موظف مشتريات',viewer:'عرض فقط'};
-let state,view='home',draft=null,detail=null,message='',busy=false,noticeGeneration=0,loading=false;
+let state,view='home',draft=null,detail=null,message='',busy=false,noticeGeneration=0,loading=false,coordinator=null,completion=null,storageProblem=false,nonFiscalRefresh=false;
 const moduleAccess=m=>(!state.entitlement?.managed||state.entitlement.modules.includes(m))&&(!state.roleProfile||state.roleProfile.viewModules.includes(m)&&(state.roleProfile.costs||['sales','pos','inventory'].includes(m)));
 const operation=p=>!state.roleProfile||state.roleProfile.operations.includes(p);
 const writeAccess=()=>state.entitlement?.canWrite!==false;
@@ -19,20 +20,25 @@ const salesAccess=()=>moduleAccess('sales')&&(financial()||state.user.role==='sa
 const purchaseAccess=()=>moduleAccess('purchasing')&&(financial()||state.user.role==='purchasing');
 const activeModules=()=>Object.keys(labels).filter(v=>v!=='home'&&allow(v));
 const can=c=>state?.capabilities.includes(c)&&state.entitlement?.canWrite!==false;
-const date=()=>{const d=new Date().toLocaleDateString('en-CA',{timeZone:'Asia/Riyadh'});return state?.company?.open_to&&d>state.company.open_to?state.company.open_to:d<state?.company?.open_from?state.company.open_from:d;};
-async function api(path,input){const r=await fetch('/api/'+path,input===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(input)});if(r.status===401){location.assign('/login');throw Error('انتهت الجلسة');}const j=await r.json();if(!r.ok)throw Error(j.error||'تعذر إتمام العملية');return j;}
+const date=()=>new Date().toLocaleDateString('en-CA',{timeZone:'Asia/Riyadh'});
+const outsidePeriod=d=>state?.company&&(d<state.company.open_from||d>state.company.open_to);
+async function api(path,input){const r=await fetch('/api/'+path,input===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(input)});if(r.status===401){location.assign('/login');throw Error('انتهت الجلسة');}const j=await r.json();if(!r.ok){const error=Error(j.error||'تعذر إتمام العملية');error.definitive=[400,403,404,409,422,429].includes(r.status);throw error;}return j;}
 const errs={'Insufficient stock':'الكمية المتاحة في المخزون غير كافية','Permission denied':'لا توجد صلاحية لهذا الإجراء','Invalid VAT number format':'الرقم الضريبي غير مطابق للصيغة المطلوبة'};
-const requests=new Map();
-async function requestIdentity(path,input){
- if(!['invoice','receipt','supplier-payment','return'].includes(path))return null;
- const {requestId,...payload}=input;
- const bytes=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify([state.user.login,path,payload])));
- const key='next.pending.'+Array.from(new Uint8Array(bytes),n=>n.toString(16).padStart(2,'0')).join('');
- let prior=requests.get(key);try{prior=sessionStorage.getItem(key)||prior;}catch{}
- input.requestId=prior||requestId;requests.set(key,input.requestId);try{sessionStorage.setItem(key,input.requestId);}catch{}
- return key;
-}
-async function save(path,input,after){if(busy)return;busy=true;root.querySelectorAll('button[type=submit]').forEach(b=>b.disabled=true);try{const key=await requestIdentity(path,input);await api(path,input);if(key){requests.delete(key);try{sessionStorage.removeItem(key);}catch{}}await load();void refreshUnread();message='تم الحفظ بنجاح';if(after)after();draw();}catch(e){const s=$('status');if(s)s.textContent=errs[e.message]||'تعذر الحفظ: '+e.message;}finally{busy=false;root.querySelectorAll('button[type=submit]').forEach(b=>b.disabled=false);}}
+function lockWrites(value){root.querySelectorAll('button[type=submit]').forEach(b=>b.disabled=value);}
+const pendingWrite=()=>!!coordinator?.pending||nonFiscalRefresh||storageProblem;
+function showPending(){const s=$('status');if(!s)return;lockWrites(true);s.replaceChildren();
+ if(storageProblem){s.append(E('p','تعذر التحقق من سجل العمليات المعلقة. تم إيقاف الترحيل لحماية السجلات.'));return;}
+ const confirmed=nonFiscalRefresh||coordinator?.pending?.phase==='confirmed';s.append(E('p',confirmed?'تم ترحيل العملية بنجاح، لكن تعذر تحديث الشاشة. لا تعِد تسجيلها.':'لم تتأكد نتيجة إرسال العملية. لا تنشئ سندًا بديلًا؛ تحقق من العملية نفسها.'));
+ s.append(btn(confirmed?'استكمال تحديث الشاشة':'التحقق من نفس العملية',recoverPending,true));}
+async function finishMutation(result){if(result.status==='complete'){const after=completion;completion=null;message='تم الحفظ بنجاح';if(after)after();draw();void refreshUnread();return;}
+ if(result.status==='rejected'){completion=null;const s=$('status');if(s)s.textContent=errs[result.error.message]||'تعذر الحفظ: '+result.error.message;return;}
+ showPending();}
+async function recoverPending(){if(busy||storageProblem)return;busy=true;lockWrites(true);try{if(nonFiscalRefresh){try{await load();nonFiscalRefresh=false;await finishMutation({status:'complete'});}catch{showPending();}}else if(coordinator?.pending)await finishMutation(await coordinator.retry());}finally{busy=false;lockWrites(pendingWrite());}}
+async function save(path,input,after){if(busy||pendingWrite())return;if(input.date&&outsidePeriod(input.date)){$('status').textContent='التاريخ خارج الفترة المالية المفتوحة. اختر تاريخًا صالحًا أو افتح فترة جديدة من الإدارة.';return;}busy=true;lockWrites(true);completion=after??null;
+ try{if(FISCAL_PATHS.has(path)){if(!coordinator){storageProblem=true;showPending();return;}await finishMutation(await coordinator.submit(path,input));return;}
+  try{await api(path,input);}catch(e){completion=null;const s=$('status');if(s)s.textContent=errs[e.message]||'تعذر الحفظ: '+e.message;return;}
+  try{await load();await finishMutation({status:'complete'});}catch{nonFiscalRefresh=true;showPending();}
+ }finally{busy=false;lockWrites(pendingWrite());}}
 async function load(){state=await api('state');$('rail-company').textContent=$('top-company').textContent=state.company?.name||'مساحة العمل';$('avatar').textContent=state.user.login.slice(0,1).toUpperCase();}
 function section(title,...children){return add(E('section',null,'card workspace-panel'),E('h3',title),...children);}
 function table(headers,rows){const t=E('table'),head=E('thead'),tr=E('tr');for(const h of headers)tr.append(E('th',h));head.append(tr);t.append(head);const body=E('tbody');if(!rows.length){const cell=E('td','لا توجد سجلات بعد');cell.colSpan=headers.length;body.append(add(E('tr'),cell));}else for(const row of rows)body.append(add(E('tr'),...row.map(c=>add(E('td'),c??'—'))));t.append(body);return add(E('div',null,'workspace-table'),t);}
@@ -52,7 +58,7 @@ async function refreshUnread(){if(!state?.company||!operation('notifications'))r
 function closeNotices(){++noticeGeneration;$('notice-panel').hidden=true;$('notice-button').setAttribute('aria-expanded','false');}
 async function showNotices(before=null){const generation=++noticeGeneration,panel=$('notice-panel');panel.hidden=false;$('notice-button').setAttribute('aria-expanded','true');panel.replaceChildren(E('h3','الإشعارات'),E('p','جارٍ التحميل…'));try{const feed=await api('notifications',{includeMuted:false,includeDismissed:false,limit:10,before});if(generation!==noticeGeneration)return;const count=$('notice-count');count.hidden=!feed.unread;count.textContent=feed.unread>99?'99+':String(feed.unread);panel.replaceChildren(add(E('div',null,'notice-head'),E('h3','الإشعارات'),btn('إغلاق',closeNotices)));if(!feed.entries.length)panel.append(E('p','لا توجد إشعارات جديدة'));for(const n of feed.entries){const row=add(E('article',null,'notice-row'+(n.status==='Unread'?' unread':'')),E('strong',n.titleAr),E('small',new Date(n.created).toLocaleString('ar-SA',{timeZone:'Asia/Riyadh'})));if(n.status==='Unread'&&operation('notification-mark')&&writeAccess())row.append(btn('تحديد كمقروء',async()=>{try{await api('notification-mark',{requestId:'REQ-'+crypto.randomUUID(),notice:n.id,state:'Read'});await showNotices(before);}catch(e){row.append(E('p','تعذر تحديث الإشعار'));}}));panel.append(row);}if(feed.nextBefore)panel.append(btn('الإشعارات الأقدم',()=>showNotices(feed.nextBefore)));if(before)panel.append(btn('الأحدث',()=>showNotices()));}catch(e){if(generation===noticeGeneration)panel.replaceChildren(E('h3','الإشعارات'),E('p','تعذر تحميل الإشعارات'),btn('إعادة المحاولة',()=>showNotices()));}}
 
-function go(v){if(!state||!allow(v)||busy)return;if(draft&&view!==v&&!confirm('مغادرة المستند غير المحفوظ؟'))return;view=v;draft=null;detail=null;message='';closeSearch();closeNotices();draw();window.scrollTo(0,0);}
+function go(v){if(!state||!allow(v)||busy||pendingWrite())return;if(draft&&view!==v&&!confirm('مغادرة المستند غير المحفوظ؟'))return;view=v;draft=null;detail=null;message='';closeSearch();closeNotices();draw();window.scrollTo(0,0);}
 function heading(title,subtitle,action){const h=add(E('div',null,'pagehead'),add(E('div'),E('h1',title),E('p',subtitle)));if(action)h.append(add(E('div',null,'actions'),action));return h;}
 function optional(n){n.querySelector('input').required=false;return n;}
 function companyForm(){const c=state.company||{},year=new Date().getFullYear();return form([field('name','اسم المنشأة',c.name),field('legalName','الاسم القانوني',c.legal_name),optional(field('vat','الرقم الضريبي',c.vat)),optional(field('city','المدينة',c.city)),field('openFrom','بداية الفترة',c.open_from||year+'-01-01','date'),field('openTo','نهاية الفترة',c.open_to||year+'-12-31','date'),select('taxRateBps','المعدل الضريبي العام',[['0','0%'],['1500','15%']],String(c.tax_bps??1500))],v=>save('company',{...v,taxRateBps:Number(v.taxRateBps)},()=>{view='home';}));}
@@ -104,12 +110,12 @@ function backupPanel(recover=false){
  },'تنزيل نسخة مشفرة'));
 }
 function settings(){root.append(heading(labels.settings,'الهوية والبيانات والصلاحيات'));root.append(section('الحساب',E('p',state.user.login+' · '+roles[state.user.role])));if(can('profile'))root.append(section('بيانات المنشأة',companyForm()));if(state.capabilities.includes('backup')&&operation('export'))root.append(backupPanel());if(can('team')){const box=E('div'),members=E('div');async function refreshMembers(){try{const r=await api('members');members.replaceChildren(table(['المستخدم','الصلاحية','الحالة',''],r.members.map(m=>[m.login,roles[m.role],m.active?'نشط':'متوقف',m.active&&m.role!=='owner'?btn('إيقاف',async()=>{if(!confirm('إيقاف وصول '+m.login+'؟'))return;try{await api('member/deactivate',{login:m.login});await refreshMembers();}catch(e){$('status').textContent=e.message;}}):'—'])));}catch(e){members.textContent=e.message;}}root.append(section('المستخدمون',form([field('login','اسم المستخدم'),select('role','الصلاحية',Object.entries(roles).filter(([k])=>k!=='owner'))],async v=>{try{const r=await api('member/create',v);box.replaceChildren(E('p','تم إنشاء المستخدم. احفظ المفتاح الآن.'),E('code',r.key));await refreshMembers();}catch(e){$('status').textContent=e.message;}},'إنشاء مستخدم'),box,members));refreshMembers();}}
-function draw(){if(!allow(view))view='home';root.setAttribute('aria-busy','false');root.replaceChildren();syncNavigation();notifyButton();root.append(E('div',message,'workspace-status'));root.firstChild.id='status';message='';if(!state.company){root.append(heading('إعداد مساحة العمل','ابدأ بإكمال بيانات المنشأة'));if(can('profile')){root.append(section('المنشأة',companyForm()));if(can('backup'))root.append(backupPanel(true));}else root.append(section('بانتظار إعداد المنشأة من المالك'));return;}({home,contacts,inventory,sales:()=>invoiceList(true),purchases:()=>invoiceList(false),accounting,payments,settings}[view]||home)();}
+function draw(){if(!allow(view))view='home';root.setAttribute('aria-busy','false');root.replaceChildren();syncNavigation();notifyButton();root.append(E('div',message,'workspace-status'));root.firstChild.id='status';message='';if(state.company&&outsidePeriod(date()))root.append(E('p','تنبيه: تاريخ اليوم خارج الفترة المالية المفتوحة. لا يتم تغيير التاريخ تلقائيًا.','workspace-status'));if(!state.company){root.append(heading('إعداد مساحة العمل','ابدأ بإكمال بيانات المنشأة'));if(can('profile')){root.append(section('المنشأة',companyForm()));if(can('backup'))root.append(backupPanel(true));}else root.append(section('بانتظار إعداد المنشأة من المالك'));return;}({home,contacts,inventory,sales:()=>invoiceList(true),purchases:()=>invoiceList(false),accounting,payments,settings}[view]||home)();}
 document.addEventListener('click',e=>{const t=e.target.closest('[data-view]');if(t&&!t.disabled)go(t.dataset.view);});
 $('global-search').oninput=renderSearch;$('search-clear').onclick=()=>{closeSearch();$('global-search').focus();};
 $('notice-button').onclick=()=>{$('notice-panel').hidden?showNotices():closeNotices();};
 document.addEventListener('click',e=>{if(!e.target.closest('.search'))closeSearch();if(!e.target.closest('#notice-panel,#notice-button'))closeNotices();});
 document.addEventListener('keydown',e=>{if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='k'){e.preventDefault();$('global-search').focus();}if(e.key==='Escape'){closeSearch();closeNotices();}if(e.key==='Enter'&&e.target===$('global-search')){$('search-results').querySelector('button')?.click();}});
-$('refresh').onclick=async()=>{if(loading||busy)return;loading=true;$('refresh').disabled=true;try{await load();draw();void refreshUnread();}catch(e){$('status').textContent='تعذر التحديث';}finally{loading=false;$('refresh').disabled=false;}};
-$('logout').onclick=async()=>{try{await api('logout',{});location.assign('/login');}catch(e){$('status').textContent=e.message;}};
-load().then(()=>{draw();void refreshUnread();}).catch(e=>root.textContent='تعذر تحميل مساحة العمل: '+e.message);
+$('refresh').onclick=async()=>{if(pendingWrite()){void recoverPending();return;}if(loading||busy)return;loading=true;$('refresh').disabled=true;try{await load();draw();void refreshUnread();}catch(e){$('status').textContent='تعذر التحديث';}finally{loading=false;$('refresh').disabled=false;}};
+$('logout').onclick=async()=>{if(pendingWrite()){showPending();return;}try{await api('logout',{});location.assign('/login');}catch(e){$('status').textContent=e.message;}};
+load().then(()=>{try{coordinator=submissionCoordinator({storage:sessionStorage,login:state.user.login,post:api,refresh:load});}catch{storageProblem=true;}draw();if(pendingWrite())showPending();void refreshUnread();}).catch(e=>root.textContent='تعذر تحميل مساحة العمل: '+e.message);

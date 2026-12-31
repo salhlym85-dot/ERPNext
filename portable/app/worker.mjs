@@ -195,7 +195,7 @@ export default {async fetch(r,env){
  if(env.NEXT_APP_MODE!==MODE)return err('Workspace is not enabled',503);
  const path=new URL(r.url).pathname,method=r.method;
  if(path==='/api/version'&&method==='GET')return asset(env,r,'/version.json');
- if(method==='GET'&&(/^\/assets\/erpnext\/(?:css\/(?:next_login|next_login_transition|sumou_native_desk|next_internal_desk)\.css|js\/(?:next_login|next_login_transition)\.js|images\/next-theme\/[A-Za-z0-9_.-]+\.(?:svg|ttf))$/.test(path)||/^\/(?:workspace\.css|workspace\.js|archive-crypto\.mjs|login\.js|transition\.js|reference\.css|dunes\.svg|NotoSansArabic-(?:Regular|Bold)\.ttf|icon(?:[0-9]|10|11)\.svg)$/.test(path)))return asset(env,r,path,true);
+ if(method==='GET'&&(/^\/assets\/erpnext\/(?:css\/(?:next_login|next_login_transition|sumou_native_desk|next_internal_desk)\.css|js\/(?:next_login|next_login_transition)\.js|images\/next-theme\/[A-Za-z0-9_.-]+\.(?:svg|ttf))$/.test(path)||/^\/(?:workspace\.css|workspace\.js|archive-crypto\.mjs|submission-state\.mjs|login\.js|transition\.js|reference\.css|dunes\.svg|NotoSansArabic-(?:Regular|Bold)\.ttf|icon(?:[0-9]|10|11)\.svg)$/.test(path)))return asset(env,r,path,true);
  const directory=env.DIRECTORY.getByName('workspace-accounts-v1'),session=sid(r);
  try{
   if(method==='POST'&&!originOK(r))return err('Invalid origin',403);

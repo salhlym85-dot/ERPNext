@@ -1,5 +1,5 @@
 """Browser tests against an isolated actual Workers runtime."""
-import os,sys
+import os,sys,datetime
 from playwright.sync_api import sync_playwright,expect
 url=sys.argv[1].rstrip('/')
 with sync_playwright() as pw:
@@ -17,9 +17,10 @@ with sync_playwright() as pw:
  expect(page.get_by_role('heading',name='إعداد مساحة العمل')).to_be_visible()
  def fill(name,value,scope=page):scope.locator('input[name="'+name+'"]').fill(value)
  fill('name','منشأة اختبار');fill('legalName','شركة اختبار');fill('city','الخبر')
- fill('openFrom','2026-01-01');fill('openTo','2026-12-31')
+ year=datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=3))).year
+ fill('openFrom',f'{year-1}-01-01');fill('openTo',f'{year-1}-12-31')
  page.locator('#screen form button[type=submit]').first.click()
- expect(page.get_by_role('heading',name='مساحة العمل',exact=True)).to_be_visible()
+ expect(page.get_by_role('heading',name='مساحة العمل',exact=True)).to_be_visible();expect(page.get_by_text('تاريخ اليوم خارج الفترة المالية المفتوحة',exact=False)).to_be_visible()
  page.screenshot(path='/tmp/next-operational-home.png',full_page=True)
  expect(page.locator('.home-metric')).to_have_count(4);expect(page.locator('.modulegrid [data-view=accounting]')).to_have_count(1)
  # Search goes to the actual permitted module; hidden development links are not clickable.
@@ -42,6 +43,8 @@ with sync_playwright() as pw:
  go('inventory');form=page.locator('#screen form').first
  fill('code','A',form);fill('name','صنف اختبار',form);form.locator('button[type=submit]').click()
  expect(page.get_by_text('صنف اختبار',exact=True)).to_be_visible()
+ go('purchases');page.get_by_role('button',name='فاتورة جديدة').click();actual_date=datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=3))).date().isoformat();assert page.locator('#screen input[name=date]').input_value()==actual_date;assert page.locator('#screen input[name=date]').evaluate('(e)=>e.validity.rangeOverflow');page.get_by_role('button',name='إلغاء',exact=True).click()
+ go('settings');company_form=page.locator('#screen form').first;fill('openFrom',f'{year}-01-01',company_form);fill('openTo',f'{year}-12-31',company_form);company_form.locator('button[type=submit]').click();expect(page.get_by_role('heading',name='مساحة العمل',exact=True)).to_be_visible();expect(page.get_by_text('تاريخ اليوم خارج الفترة المالية المفتوحة',exact=False)).to_have_count(0)
  def invoice(view,party,qty,price):
   go(view);page.get_by_role('button',name='فاتورة جديدة').click()
   f=page.locator('#screen form');f.locator('[name=party]').select_option(party)
@@ -53,8 +56,18 @@ with sync_playwright() as pw:
  expect(page.get_by_text('القيود المرتبطة')).to_be_visible()
  with ctx.expect_page() as pop:page.get_by_role('button',name='معاينة وطباعة').click()
  printed=pop.value;printed.wait_for_load_state();expect(printed.get_by_text('INTERNAL DOCUMENT — NOT A TAX INVOICE',exact=False)).to_be_visible();printed.close()
- go('payments');f=page.locator('#screen form').first;f.locator('[name=invoice]').select_option(invoice_id);fill('amount','50',f);f.get_by_role('button',name='ترحيل سند القبض').click();expect(page.get_by_text('تم الحفظ بنجاح')).to_be_visible()
- f=page.locator('#screen form').last;fill('amount','40',f);f.get_by_role('button',name='ترحيل سند الصرف').click();expect(page.get_by_text('تم الحفظ بنجاح')).to_be_visible()
+ go('payments');f=page.locator('#screen form').first;f.locator('[name=invoice]').select_option(invoice_id);fill('amount','50',f)
+ # Reproduce an actual committed receipt with a deliberately failed view refresh.
+ before=page.evaluate("async id=>(await (await fetch('/api/state')).json()).documents.find(d=>d.id===id).outstanding",invoice_id)
+ page.route('**/api/state',lambda route:route.fulfill(status=503,content_type='application/json',body='{}'))
+ f.get_by_role('button',name='ترحيل سند القبض').click();expect(page.locator('#status')).to_contain_text('تم ترحيل العملية بنجاح');expect(f.get_by_role('button',name='ترحيل سند القبض')).to_be_disabled()
+ page.unroute('**/api/state');actual=page.evaluate("async id=>(await (await fetch('/api/state')).json()).documents.find(d=>d.id===id).outstanding",invoice_id);assert actual==before-5000
+ page.locator('#status').get_by_role('button',name='استكمال تحديث الشاشة').click();expect(page.get_by_text('تم الحفظ بنجاح')).to_be_visible();after=page.evaluate("async id=>(await (await fetch('/api/state')).json()).documents.find(d=>d.id===id).outstanding",invoice_id);assert after==actual
+ f=page.locator('#screen form').last;fill('amount','40',f)
+ def lost(route):
+  actual=route.fetch();assert actual.status==200,actual.status;route.abort()
+ page.route('**/api/supplier-payment',lost);f.get_by_role('button',name='ترحيل سند الصرف').click();expect(page.locator('#status')).to_contain_text('لم تتأكد نتيجة إرسال العملية');page.unroute('**/api/supplier-payment');page.reload();expect(page.locator('#status')).to_contain_text('لم تتأكد نتيجة إرسال العملية');page.locator('#status').get_by_role('button',name='التحقق من نفس العملية').click();expect(page.get_by_text('تم الحفظ بنجاح')).to_be_visible();go('payments')
+ assert page.evaluate("async()=>{const s=await (await fetch('/api/state')).json();return s.documents.filter(d=>d.kind==='Payment Entry'&&d.paymentType==='Pay').length}")==1
  row=page.locator('#screen tbody tr').first;expect(row).to_contain_text('صرف')
  with ctx.expect_page() as pop:row.get_by_role('button',name='معاينة وطباعة').click()
  printed=pop.value;printed.wait_for_load_state();expect(printed.get_by_text('سند صرف / Payment Voucher')).to_be_visible();printed.close()

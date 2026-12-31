@@ -485,3 +485,18 @@ bar reads the actual notification inbox and persists read status. Data counts
 are calculated from the already authorized state rather than demo figures.
 Other modules with verified backend engines are completed screen by screen;
 this does not establish production readiness or official ZATCA compliance.
+
+### Financial posting acknowledgement and calendar safety
+An idempotent invoice, receipt, supplier payment or return is recorded as
+pending in the authenticated user's browser session before transmission. A
+confirmed response is not a failed posting when the view refresh fails; the
+only recovery action in that state is to reload data. An uncertain response
+replays the same request ID and input, even after the tab reloads. New writes
+are blocked while this outcome is pending. An initial definitive rejection
+clears the pending command; a rejection on reconciliation does not prove the
+original submission failed. This protects the current browser session, not
+independently initiated transactions in other browsers. No credentials or
+backup passphrases are stored in the pending command. Date defaults use the
+actual Saudi date, never silently clamp to the former fiscal period. The
+existing period lock remains in place until an independently tested fiscal
+period engine is completed. Do not use financial production data yet.

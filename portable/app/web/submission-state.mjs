@@ -1,0 +1,25 @@
+// One outstanding idempotent fiscal command per browser session and actor.
+// The request is persisted BEFORE sending. A response proving posting is
+// distinct from a refreshed view. A retry always uses the identical bytes.
+// No account credentials, backup phrases or keys enter this store.
+export const FISCAL_PATHS=new Set(['invoice','receipt','supplier-payment','return']);
+export function submissionCoordinator({storage,login,post,refresh}){
+ const storageKey='next.fiscal.pending.v1.'+login;let pending=null,running=false;
+ const read=()=>{try{const s=storage.getItem(storageKey);if(!s)return null;const p=JSON.parse(s);if(!FISCAL_PATHS.has(p.path)||typeof p.input?.requestId!=='string'||!['uncertain','confirmed'].includes(p.phase))throw Error('Invalid pending command');return p;}catch(e){throw Error('تعذر قراءة سجل العملية المعلقة في هذا المتصفح.');}};
+ const write=p=>{storage.setItem(storageKey,JSON.stringify(p));pending=p;};
+ const clear=()=>{storage.removeItem(storageKey);pending=null;};
+ pending=read();
+ async function resolve({initial=false}={}){
+  if(running||!pending)return {status:'busy'};running=true;
+  try{
+   if(pending.phase==='uncertain'){
+    try{const result=await post(pending.path,pending.input);if(result?.ok!==true)throw Error('Unconfirmed response');const p={...pending,phase:'confirmed'};pending=p;try{write(p);}catch{/* persisted uncertain request still safely replays */}}
+    catch(error){if(initial&&error.definitive===true){try{clear();}catch{}return {status:'rejected',error};}return {status:'uncertain',error};}
+   }
+   try{await refresh();}catch(error){return {status:'confirmed-refresh-pending',error};}
+   try{clear();}catch(error){return {status:'confirmed-refresh-pending',error};}
+   return {status:'complete'};
+  }finally{running=false;}
+ }
+ return {get pending(){return pending;},async submit(path,input){if(running||pending)return {status:'blocked'};if(!FISCAL_PATHS.has(path)||typeof input?.requestId!=='string')return {status:'rejected',error:Error('Invalid fiscal command')};try{write({path,input:JSON.parse(JSON.stringify(input)),phase:'uncertain'});}catch(error){return {status:'rejected',error:Error('تعذر حفظ معرف العملية بأمان. لم يتم إرسالها.')}}return resolve({initial:true});},retry:()=>resolve()};
+}
