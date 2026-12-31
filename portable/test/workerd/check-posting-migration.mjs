@@ -42,6 +42,7 @@ try{
  mf=start(2);const after=await Promise.all(routes.map(get));assert.deepEqual(after,before);console.log('UPGRADED V0 -> V1 -> V2',JSON.stringify(after));
  assert.deepEqual(await get('multiline-service-proof'),multi);console.log('MULTILINE',JSON.stringify(multi));
  const migration=await get('migration-proof');assert.deepEqual(migration,{state:'PASS',version:2,legacyDocuments:4,legacySnapshots:4,missingSnapshotRejected:true});console.log('MIGRATION',JSON.stringify(migration));
+ assert.deepEqual(await get('return-calculation-proof'),{state:'PASS',notes:3});console.log('NATIVE SIGNED RETURN CALCULATION PASS');
  const proof=await get('native-multiline-proof');assert.deepEqual(proof,{state:'PASS',documents:7,gl:28,ple:7,stock:15,queues:15});console.log('NATIVE POSTED',JSON.stringify(proof));
  const replay=await Promise.all(Array.from({length:100},()=>get('native-multiline-replay')));assert.ok(replay.every(r=>r.replayed&&r.documents===7&&r.stock===15&&r.gl===28));console.log('100 CONCURRENT REPLAY PASS');
  await mf.dispose();mf=undefined;

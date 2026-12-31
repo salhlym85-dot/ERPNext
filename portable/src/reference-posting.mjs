@@ -1,5 +1,5 @@
 import {stepFifo} from "./fifo-valuation.mjs";
-import {calculateReferenceInvoice} from './exact-invoice-calculation.mjs';
+import {calculateReferenceInvoice,calculateReferenceReturn} from './exact-invoice-calculation.mjs';
 // Bounded transactional Phase 4 differential proof, synthetic only. A trusted
 // authority supplies tenant, permission, account map, approved tax policy,
 // item classification and open fiscal period. No HTTP production route.
@@ -323,7 +323,7 @@ export function postReferenceReturn(db,a,command){
   const totals=db.rows("SELECT COALESCE(SUM(qty),0) AS qty,COALESCE(SUM(total),0) AS total FROM p_return WHERE tenant=? AND original=?",a.tenant,original)[0];
   OK(Number.isSafeInteger(totals.qty)&&totals.qty+q<=Number(old.quantity),"Return exceeds original quantity");
   OK(previous.calculation.discountMinor===0||totals.qty===0,"Repeated discounted return requires native contract");
-  const calc=calculateReferenceInvoice({lines:[{quantity,unitPrice:old.unitPrice}],wholeUnit:ip.wholeUnit,taxRateBps:a.taxRateBps,discount:old.discount,included:old.included});
+  const calc=calculateReferenceReturn({lines:[{quantity,unitPrice:old.unitPrice}],wholeUnit:ip.wholeUnit,taxRateBps:a.taxRateBps,discount:old.discount,included:old.included});
   OK(calc.totalMinor>0&&add(totals.total,calc.totalMinor)<=previous.calculation.totalMinor,"Return exceeds original value");
   const party=account(a,sales?"receivable":"payable"),vat=account(a,sales?"outputTax":"inputTax");
   let stock=null;const gl=[];

@@ -3,7 +3,8 @@ import {nativeMultilineProof,multilineAuth,nativeMultilineCommand} from "../nati
 import nativeFifo from "../native-fifo-reference.json";
 import nativeReturns from "../native-return-reference.json";
 import nativeCalculations from "../native-calculation-draft-reference.json";
-import {calculateReferenceInvoice} from "../../src/exact-invoice-calculation.mjs";
+import {calculateReferenceInvoice,calculateReferenceReturn} from "../../src/exact-invoice-calculation.mjs";
+import nativeReturnMulti from "../native-multiline-return-reference.json";
 import {initializePosting,postReferenceInvoice,postReferenceReceipt,invoiceOutstanding,postReferenceReturn,referenceReturnBalance} from "../../src/reference-posting.mjs";
 const postingAuth={tenant:"synthetic-posting-workerd",capabilities:["invoice:post","payment:post","invoice:read"],currency:"SAR",openFrom:"2026-01-01",openTo:"2026-12-31",taxRateBps:1500,accounts:{receivable:"Debtors - NVT",payable:"Creditors - NVT",cash:"Cash - NVT",revenue:"Sales - NVT",expense:"Cost of Goods Sold - NVT",outputTax:"NEXT Fixture Output VAT - NVT",inputTax:"NEXT Fixture Input VAT - NVT",inventory:"Stock In Hand - NVT"},items:{SERVICE:{wholeUnit:true,stock:false},STOCK:{wholeUnit:true,stock:true,warehouse:"Stores"}}};
 const postingCases=[
@@ -241,6 +242,17 @@ export default {async fetch(request,env){
   if(url.pathname==="/fifo-proof"||url.pathname==="/migration-proof")return env.REFERENCE.getByName("fixed-synthetic-fifo-v1").fetch(request);
   if(url.pathname==="/returns-proof")return env.REFERENCE.getByName("fixed-synthetic-returns-v1").fetch(request);
   if(url.pathname==="/posting-proof"||url.pathname==="/posting-replay")return env.REFERENCE.getByName("fixed-synthetic-posting").fetch(request);
+  if(url.pathname==="/return-calculation-proof"){
+    const minor=v=>Math.round(Math.abs(Number(v))*100);
+    for(const note of nativeReturnMulti.notes){
+      const c=nativeMulti.cases.find(o=>o.id===note.original);check(c,"Missing original reference");
+      const lines=note.adjustments.map(([index,qty])=>({quantity:String(qty),unitPrice:String(c.input.lines[index][2]),wholeUnit:c.input.lines[index][0]!=="SERVICE"}));
+      const r=calculateReferenceReturn({lines,wholeUnit:false,taxRateBps:1500,discount:String(c.input.discount),included:c.input.included});
+      check(same([r.netMinor,r.taxMinor,r.totalMinor,r.discountMinor],[minor(note.net),minor(note.tax),minor(note.total),minor(note.discount)]),"Native return totals mismatch");
+      check(same(r.lines,note.items.map(i=>({amountMinor:minor(i.amount),netMinor:minor(i.net_amount),netRateMinor:minor(i.net_rate),unitMinor:minor(i.rate)}))),"Native return line mismatch");
+    }
+    return Response.json({state:"PASS",notes:nativeReturnMulti.notes.length});
+  }
   if(url.pathname==="/calculation-proof"){
     const minor=v=>Math.round(Number(v)*100);let passed=0;
     for(const r of nativeCalculations){const f=r.input,c={lines:f.lines.map(([quantity,unitPrice])=>({quantity,unitPrice})),wholeUnit:f.uom==="Nos",taxRateBps:1500,discount:String(f.discount),included:f.included};

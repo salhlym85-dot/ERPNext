@@ -1,0 +1,320 @@
+{
+  "source": {
+    "erpnext": "16.63.0",
+    "frappe": "16.65.0",
+    "database": "MariaDB 11.8.9",
+    "synthetic": true
+  },
+  "originals": [
+    "ACC-SINV-2026-00001",
+    "ACC-PINV-2026-00001",
+    "ACC-PINV-2026-00002",
+    "ACC-SINV-2026-00002"
+  ],
+  "notes": [
+    {
+      "label": "purchase-return-rate-fallback",
+      "kind": "Purchase Invoice",
+      "original": "ACC-PINV-2026-00002",
+      "adjustments": [
+        [
+          0,
+          1
+        ]
+      ],
+      "id": "ACC-PINV-2026-00003",
+      "net": -50.0,
+      "tax": -7.5,
+      "total": -57.5,
+      "discount": 0.0,
+      "updateOutstandingForSelf": true,
+      "originalOutstanding": 1339.75,
+      "noteOutstanding": -57.5,
+      "items": [
+        {
+          "originalLineIndex": 0,
+          "item": "STOCK-A",
+          "qty": -1.0,
+          "rate": 50.0,
+          "amount": -50.0,
+          "net_amount": -50.0,
+          "net_rate": 50.0,
+          "incoming_rate": null
+        }
+      ],
+      "gl": [
+        {
+          "account": "NEXT Input VAT - NSR",
+          "debit": 0.0,
+          "credit": 7.5,
+          "originalLineIndex": null
+        },
+        {
+          "account": "Stock In Hand - NSR",
+          "debit": 0.0,
+          "credit": 60.0,
+          "originalLineIndex": null
+        },
+        {
+          "account": "Cost of Goods Sold - NSR",
+          "debit": 10.0,
+          "credit": 0.0,
+          "originalLineIndex": null
+        },
+        {
+          "account": "Creditors - NSR",
+          "debit": 57.5,
+          "credit": 0.0,
+          "originalLineIndex": null
+        }
+      ],
+      "ple": [
+        {
+          "account": "Creditors - NSR",
+          "amount": -57.5,
+          "against_voucher_no": "ACC-PINV-2026-00003",
+          "party_type": "Supplier"
+        }
+      ],
+      "stock": [
+        {
+          "item_code": "STOCK-A",
+          "warehouse": "Stores - NSR",
+          "actual_qty": -1.0,
+          "qty_after_transaction": 3.0,
+          "valuation_rate": 60.0,
+          "stock_value": 180.0,
+          "stock_value_difference": -60.0,
+          "stock_queue": [
+            [
+              3.0,
+              60.0
+            ]
+          ],
+          "originalLineIndex": 0
+        }
+      ]
+    },
+    {
+      "label": "sales-return-multi",
+      "kind": "Sales Invoice",
+      "original": "ACC-SINV-2026-00002",
+      "adjustments": [
+        [
+          1,
+          2
+        ],
+        [
+          3,
+          0.5
+        ]
+      ],
+      "id": "ACC-SINV-2026-00003",
+      "net": -226.68,
+      "tax": -34.0,
+      "total": -260.68,
+      "discount": -10.0,
+      "updateOutstandingForSelf": true,
+      "originalOutstanding": 1280.44,
+      "noteOutstanding": -260.68,
+      "items": [
+        {
+          "originalLineIndex": 1,
+          "item": "STOCK-A",
+          "qty": -2.0,
+          "rate": 110.0,
+          "amount": -220.0,
+          "net_amount": -210.7,
+          "net_rate": 105.35,
+          "incoming_rate": 52.5
+        },
+        {
+          "originalLineIndex": 3,
+          "item": "SERVICE",
+          "qty": -0.5,
+          "rate": 33.37,
+          "amount": -16.68,
+          "net_amount": -15.98,
+          "net_rate": 31.96,
+          "incoming_rate": 0.0
+        }
+      ],
+      "gl": [
+        {
+          "account": "Cost of Goods Sold - NSR",
+          "debit": 0.0,
+          "credit": 105.0,
+          "originalLineIndex": null
+        },
+        {
+          "account": "Stock In Hand - NSR",
+          "debit": 105.0,
+          "credit": 0.0,
+          "originalLineIndex": null
+        },
+        {
+          "account": "Sales - NSR",
+          "debit": 226.68,
+          "credit": 0.0,
+          "originalLineIndex": null
+        },
+        {
+          "account": "NEXT Output VAT - NSR",
+          "debit": 34.0,
+          "credit": 0.0,
+          "originalLineIndex": null
+        },
+        {
+          "account": "Debtors - NSR",
+          "debit": 0.0,
+          "credit": 260.68,
+          "originalLineIndex": null
+        }
+      ],
+      "ple": [
+        {
+          "account": "Debtors - NSR",
+          "amount": -260.68,
+          "against_voucher_no": "ACC-SINV-2026-00003",
+          "party_type": "Customer"
+        }
+      ],
+      "stock": [
+        {
+          "item_code": "STOCK-A",
+          "warehouse": "Stores - NSR",
+          "actual_qty": 2.0,
+          "qty_after_transaction": 5.0,
+          "valuation_rate": 57.0,
+          "stock_value": 285.0,
+          "stock_value_difference": 105.0,
+          "stock_queue": [
+            [
+              3.0,
+              60.0
+            ],
+            [
+              2.0,
+              52.5
+            ]
+          ],
+          "originalLineIndex": 1
+        }
+      ]
+    },
+    {
+      "label": "purchase-return-preferred-rate",
+      "kind": "Purchase Invoice",
+      "original": "ACC-PINV-2026-00002",
+      "adjustments": [
+        [
+          1,
+          1
+        ],
+        [
+          2,
+          1
+        ]
+      ],
+      "id": "ACC-PINV-2026-00004",
+      "net": -85.0,
+      "tax": -12.75,
+      "total": -97.75,
+      "discount": 0.0,
+      "updateOutstandingForSelf": true,
+      "originalOutstanding": 1339.75,
+      "noteOutstanding": -97.75,
+      "items": [
+        {
+          "originalLineIndex": 1,
+          "item": "STOCK-A",
+          "qty": -1.0,
+          "rate": 60.0,
+          "amount": -60.0,
+          "net_amount": -60.0,
+          "net_rate": 60.0,
+          "incoming_rate": null
+        },
+        {
+          "originalLineIndex": 2,
+          "item": "STOCK-B",
+          "qty": -1.0,
+          "rate": 25.0,
+          "amount": -25.0,
+          "net_amount": -25.0,
+          "net_rate": 25.0,
+          "incoming_rate": null
+        }
+      ],
+      "gl": [
+        {
+          "account": "NEXT Input VAT - NSR",
+          "debit": 0.0,
+          "credit": 12.75,
+          "originalLineIndex": null
+        },
+        {
+          "account": "Stock In Hand - NSR",
+          "debit": 0.0,
+          "credit": 85.0,
+          "originalLineIndex": null
+        },
+        {
+          "account": "Creditors - NSR",
+          "debit": 97.75,
+          "credit": 0.0,
+          "originalLineIndex": null
+        }
+      ],
+      "ple": [
+        {
+          "account": "Creditors - NSR",
+          "amount": -97.75,
+          "against_voucher_no": "ACC-PINV-2026-00004",
+          "party_type": "Supplier"
+        }
+      ],
+      "stock": [
+        {
+          "item_code": "STOCK-A",
+          "warehouse": "Stores - NSR",
+          "actual_qty": -1.0,
+          "qty_after_transaction": 4.0,
+          "valuation_rate": 56.25,
+          "stock_value": 225.0,
+          "stock_value_difference": -60.0,
+          "stock_queue": [
+            [
+              2.0,
+              60.0
+            ],
+            [
+              2.0,
+              52.5
+            ]
+          ],
+          "originalLineIndex": 1
+        },
+        {
+          "item_code": "STOCK-B",
+          "warehouse": "Stores - NSR",
+          "actual_qty": -1.0,
+          "qty_after_transaction": 3.0,
+          "valuation_rate": 25.0,
+          "stock_value": 75.0,
+          "stock_value_difference": -25.0,
+          "stock_queue": [
+            [
+              3.0,
+              25.0
+            ]
+          ],
+          "originalLineIndex": 2
+        }
+      ]
+    }
+  ],
+  "overReturnRejected": {
+    "name": "StockOverReturnError"
+  }
+}
