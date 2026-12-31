@@ -1,1 +1,14 @@
-{"name":"next-erp-d1-cycle-checks","private":true,"type":"module","scripts":{"test":"node --test cycle.test.mjs"},"engines":{"node":">=22.16.0"},"devDependencies":{"miniflare":"5.20261217.1"}}
+{
+  "name": "next-erp-d1-cycle-checks",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test cycle.test.mjs stock.integration.test.mjs"
+  },
+  "engines": {
+    "node": ">=22.16.0"
+  },
+  "devDependencies": {
+    "miniflare": "5.20261217.1"
+  }
+}

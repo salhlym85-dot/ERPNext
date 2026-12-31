@@ -1,0 +1,45 @@
+✔ 100 deterministic streams / 2000 movements vs pinned valuation class (12.878215ms)
+✔ reconstructed example: 410 SAR issued, 4 units worth 240 (0.433597ms)
+✔ backdated receipt reprices downstream issue and cancellation restores baseline (0.642329ms)
+✔ purchase return matches later layer, including zero price (0.29653ms)
+✔ exhausted source rate falls back to FIFO (0.240923ms)
+✔ linked partial sale returns and reversal of dependencies (0.903434ms)
+✔ over-return, bad source, duplicate and unknown fields rejected (0.308835ms)
+✔ no negative inventory, unsafe arithmetic or uncertain time order (0.571921ms)
+✔ posting tie resolved by creation time, not import order (0.608094ms)
+▶ local D1 integration
+  ✔ 100 concurrent submissions: one stored event and one projection (4265.91277ms)
+  ✔ same key different payload cannot overwrite receipt (13.857033ms)
+  ✔ separate D1 bindings and warehouses can reuse IDs (110.422226ms)
+  ✔ competing withdrawals: only one can sell last stock (88.438401ms)
+  ✔ injected failure in second statement rolls back event, same ID retry succeeds (82.589977ms)
+  ✔ backdate, cancel, restart, replay and check persisted results (854.081543ms)
+✔ local D1 integration (6155.34653ms)
+✔ partial split payment and linked credit change receivable once (4.655767ms)
+✔ backdated receipt updates both outbound and return valuation, reversal restores both (1.241703ms)
+✔ partial returns clear all rounding residuals (12.021827ms)
+✔ purchase return chooses matching rate or books explicit difference (0.320918ms)
+✔ closed periods and dangling links reject reversals (0.91087ms)
+✔ reject overpayments, duplicate credit, unapproved refunds, unsupported fields and unsafe numbers (0.592838ms)
+✔ sale credit and separate split refund after full payment (0.667694ms)
+✔ supplier reimbursement clears purchase return including original tax (0.333178ms)
+▶ D1 stock and financial history
+  ✔ fail closed on wrong database and invalid user (38.863984ms)
+  ✔ same document IDs in separate companies and limited POS role (272.269001ms)
+  ✔ unauthorized refund blocked, competing refunds cannot pay twice (320.793129ms)
+  ✔ plan downgrade blocks new sale without changing old books (22.042347ms)
+  ✔ audit preserves original entries, reprices both linked documents (262.837906ms)
+  ✔ fault between event and ledger rolls back both (122.414847ms)
+  ✔ concurrent partial settlements cannot exceed outstanding (110.156818ms)
+  ✔ 100 retries produce one split payment, restart preserves full ledger (5921.125286ms)
+✔ D1 stock and financial history (7848.655462ms)
+✔ integrated ledger vs ERPNext class on receipt, issue and purchase-return prefixes (28.041418ms)
+ℹ Compared 915 transitions (synthetic integer scale)
+ℹ tests 34
+ℹ suites 0
+ℹ pass 34
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 8426.223895
