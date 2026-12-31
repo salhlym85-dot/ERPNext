@@ -71,7 +71,7 @@ foreach($line in $changes) {
         if($allowed.Count -ne 1 -and $deleted -notin $deleteFiles) { throw "Unapproved source deletion: $deleted" }
         continue
     }
-    if($line -notmatch '^[AM]\t(erpnext/(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*\.(json|js|css|scss|py|txt|svg|ttf))$') {
+    if($line -notmatch '^[AM]\t(erpnext/(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*\.(json|js|css|scss|py|txt|svg|ttf|po))$') {
         throw "Unsupported source change: $line"
     }
     $path=$Matches[1]
