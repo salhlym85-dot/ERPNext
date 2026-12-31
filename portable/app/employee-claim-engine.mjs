@@ -42,6 +42,7 @@ export function submitEmployeeClaim(db,a,v,created=new Date().toISOString()){
  return db.transaction(()=>{
   const old=existing(db,a,'h_claim',v);if(old)return old;const p=plan(db,a,v);
   ok(!read(db,a,'h_claim','receipt_key',p.receiptKey)&&!read(db,a,'e_expense','receipt_key',p.receiptKey),'Duplicate expense receipt');
+  if(db.rows("SELECT 1 FROM sqlite_master WHERE type='table' AND name='a_asset'").length)ok(!db.rows('SELECT 1 FROM a_asset WHERE tenant=? AND receipt_key=?',a.tenant,p.receiptKey).length,'Duplicate asset or expense receipt');
   const n=db.rows('SELECT COUNT(*) n FROM h_claim WHERE tenant=?',a.tenant)[0].n+1;ok(n<=1000,'Claim capacity reached');const id='EC-'+String(n).padStart(8,'0');
   db.run('INSERT INTO h_claim VALUES(?,?,?,?,?,?,?,?,?)',a.tenant,id,v.employee,v.requestId,p.receiptKey,canonical(v),canonical(p),a.login,created);
   return {...read(db,a,'h_claim','id',id),replayed:false};

@@ -4,6 +4,7 @@
 // ERPNext. Actor/file namespaces and row tenant keys both isolate data.
 import {initializePosting,postReferencePhysicalFulfillment,postReferencePhysicalReturn,postReferenceFulfillmentBilling,postReferenceFulfillmentCredit,postReferenceAllocatedPayment,postReferenceCreditAllocation,postReferenceCreditRefund,postReferenceAdvance,referenceAdvanceBalance,postReferenceInvoice,postReferenceReceipt,postReferenceSupplierPayment,postReferenceStockEntry,postReferenceReturn,invoiceOutstanding,referenceReturnBalance} from '../src/reference-posting.mjs';
 import {initializeAccounting,ensureReceiptClearingAccount,seedAccountingChart,addAccountingAccount,postGeneralJournal,readJournal,CORE_CHART} from './accounting-engine.mjs';
+import {initializeAssets,registerAsset,postAssetDepreciation,disposeAsset,fixedAssets} from './asset-engine.mjs';
 import {initializeClaims,submitEmployeeClaim,decideEmployeeClaim,payEmployeeClaim,voidEmployeeClaim,employeeClaims} from './employee-claim-engine.mjs';
 import {initializePayroll,preparePayrollPreview,postPreparedPayroll,postPayrollRun,postPayrollPayment,voidPayrollRun,payrollState} from './payroll-engine.mjs';
 import {initializeAttendance,recordAttendance,recordAttendanceBatch,attendancePeriod} from './attendance-engine.mjs';
@@ -14,7 +15,7 @@ import {planReservation,assertReservedWithdrawal,planFullReservationConsumption}
 import {planPhysicalFulfillment,planFulfillmentBilling,planDeliveryReservationConsumption} from './fulfillment-engine.mjs';
 import {planStockCount,finishStockCount} from './stock-count-engine.mjs';
 import {calculateReferenceInvoice} from '../src/exact-invoice-calculation.mjs';
-import {renderReferencePrintPreview,renderReferencePaymentVoucher,renderReferenceAllocationVoucher,renderReferenceAdvanceVoucher,renderReferenceExpenseVoucher,renderReferencePayrollSlip,renderReferenceClaimVoucher} from '../src/reference-print-preview.mjs';
+import {renderReferencePrintPreview,renderReferencePaymentVoucher,renderReferenceAllocationVoucher,renderReferenceAdvanceVoucher,renderReferenceExpenseVoucher,renderReferencePayrollSlip,renderReferenceClaimVoucher,renderReferenceAssetVoucher} from '../src/reference-print-preview.mjs';
 const ok=(v,msg)=>{if(!v)throw Error(msg);};
 const code=v=>{ok(typeof v==='string'&&/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,95}$/.test(v),'Invalid code');return v;};
 const text=(v,max=120)=>{ok(typeof v==='string'&&v.trim().length>0&&v.trim().length<=max&&!/[\u0000-\u001f\u007f]/.test(v),'Invalid text');return v.trim();};
@@ -63,7 +64,7 @@ const s=[
   "CREATE TRIGGER IF NOT EXISTS "+t+"_delete BEFORE DELETE ON "+t+" BEGIN SELECT RAISE(ABORT,'Immutable workspace record'); END"])
 ];
 export function initializeWorkspace(db){
- initializePosting(db);initializeAccounting(db);initializeBank(db);initializeExpenses(db);initializeHR(db);initializeAttendance(db);initializePayroll(db);initializeClaims(db);
+ initializePosting(db);initializeAccounting(db);initializeBank(db);initializeExpenses(db);initializeHR(db);initializeAttendance(db);initializePayroll(db);initializeClaims(db);initializeAssets(db);
  db.transaction(()=>{for(const q of s)db.run(q);
   // Add chart only for previously configured workspaces on migration.
   // The static source-document account labels/rows remain unmodified.
@@ -662,6 +663,15 @@ export function decideWorkspaceClaim(db,a,v){return workspaceClaimMutation(db,a,
 export function payWorkspaceClaim(db,a,v){return workspaceClaimMutation(db,a,v,payEmployeeClaim,'claim.payment');}
 export function voidWorkspaceClaim(db,a,v){return workspaceClaimMutation(db,a,v,voidEmployeeClaim,'claim.void');}
 export function readWorkspaceClaims(db,a){return employeeClaims(db,workspaceClaimAuthority(a,company(db,a)));}
+function workspaceAssetAuthority(a,c){need(a,'journal');const auth=accountingAuthority(a,c);return {...auth,capabilities:[...auth.capabilities,'asset:post']};}
+function workspaceAssetMutation(db,a,v,op,action){
+ const auth=workspaceAssetAuthority(a,company(db,a));
+ return db.transaction(()=>{const r=op(nested(db),auth,v);if(!r.replayed){if(r.journal&&(action!=='asset.register'||v.source==='Paid Acquisition'))audit(db,a,'journal.post',r.journal);audit(db,a,action,r.id);}return r;});
+}
+export function registerWorkspaceAsset(db,a,v){return workspaceAssetMutation(db,a,v,registerAsset,'asset.register');}
+export function depreciateWorkspaceAsset(db,a,v){return workspaceAssetMutation(db,a,v,postAssetDepreciation,'asset.depreciate');}
+export function disposeWorkspaceAsset(db,a,v){return workspaceAssetMutation(db,a,v,disposeAsset,'asset.dispose');}
+export function readWorkspaceAssets(db,a){actor(a);ok(financial(a),'Permission denied');return fixedAssets(db,{...a,capabilities:['asset:post']});}
 function workspaceLedger(db,a){
  return db.rows("SELECT account,SUM(debit) debit,SUM(credit) credit FROM (SELECT account,debit,credit FROM p_gl WHERE tenant=? UNION ALL SELECT x.code||' - '||x.name account,l.debit,l.credit FROM g_line l JOIN g_account x ON x.tenant=l.tenant AND x.code=l.account JOIN g_journal j ON j.tenant=l.tenant AND j.id=l.id WHERE l.tenant=? AND j.sealed=1) GROUP BY account ORDER BY account",a.tenant,a.tenant);
 }
@@ -677,6 +687,13 @@ export function workspaceState(db,a){
 }
 export function workspacePrint(db,a,id){
  actor(a);code(id);
+ const assetEvent=db.rows('SELECT * FROM a_asset_event WHERE tenant=? AND id=?',a.tenant,id)[0],asset=db.rows('SELECT * FROM a_asset WHERE tenant=? AND id=?',a.tenant,assetEvent?.asset??id)[0];
+ if(asset){
+  if(!financial(a))return null;
+  const v=JSON.parse(asset.input),p=JSON.parse(asset.result),ev=assetEvent?JSON.parse(assetEvent.result):null,q=assetEvent?JSON.parse(assetEvent.input):null;
+  const kind=!assetEvent?'Acquisition':assetEvent.kind==='Dispose'?'Disposal':'Depreciation';
+  return renderReferenceAssetVoucher({tenant:a.tenant,id,asset:asset.id,number:asset.number,name:v.name,company:p.companyName,currency:'SAR',kind,date:q?.date??v.date,journal:assetEvent?(assetEvent.journal??'No journal — zero depreciation'):asset.journal,costMinor:v.costMinor,residualMinor:v.residualMinor,accumulatedMinor:ev?.accumulatedMinor??v.openingAccumulatedMinor,bookMinor:ev?.bookMinor??p.openingBookMinor,...(kind==='Acquisition'?{source:v.source,receipt:v.reference}:kind==='Depreciation'?{depreciationMinor:ev.depreciationMinor}:{proceedsMinor:ev.proceedsMinor,gainMinor:ev.gainMinor,lossMinor:ev.lossMinor,reason:q.reason})},{tenant:a.tenant,capabilities:['print:preview']});
+ }
  const claimPay=db.rows('SELECT * FROM h_claim_payment WHERE tenant=? AND id=?',a.tenant,id)[0],claimVoid=db.rows('SELECT * FROM h_claim_void WHERE tenant=? AND id=?',a.tenant,id)[0],claim=db.rows('SELECT * FROM h_claim WHERE tenant=? AND id=?',a.tenant,claimPay?.claim??claimVoid?.claim??id)[0];
  if(claim){
   if(a.role!=='owner')return null;
@@ -724,7 +741,7 @@ export function workspacePrint(db,a,id){
 export function workspaceExport(db,a){
  need(a,'backup');
  const tables=RESTORE_TABLES;
- return db.transaction(()=>({format:'NEXT-workspace-export-v1',schemaVersion:21,tenant:a.tenant,exportedAt:isoNow(),data:Object.fromEntries(tables.map(t=>[t,db.rows('SELECT * FROM '+t+' WHERE tenant=?',a.tenant)]))}));
+ return db.transaction(()=>({format:'NEXT-workspace-export-v1',schemaVersion:22,tenant:a.tenant,exportedAt:isoNow(),data:Object.fromEntries(tables.map(t=>[t,db.rows('SELECT * FROM '+t+' WHERE tenant=?',a.tenant)]))}));
 }
 
 // Restore only into a completely empty, independently authenticated owner
@@ -753,7 +770,9 @@ const HR_TABLES=[...V20_HR_TABLES,...CLAIM_TABLES];
 const V18_RESTORE_TABLES=[...V17_RESTORE_TABLES,...V18_HR_TABLES];
 const V19_RESTORE_TABLES=[...V17_RESTORE_TABLES,...V19_HR_TABLES];
 const V20_RESTORE_TABLES=[...V17_RESTORE_TABLES,...V20_HR_TABLES];
-const RESTORE_TABLES=[...V17_RESTORE_TABLES,...HR_TABLES];
+const V21_RESTORE_TABLES=[...V17_RESTORE_TABLES,...HR_TABLES];
+const ASSET_TABLES=['a_asset_control','a_asset_intent','a_asset','a_asset_event'];
+const RESTORE_TABLES=[...V21_RESTORE_TABLES,...ASSET_TABLES];
 const FINANCIAL_TABLES=['p_doc','p_gl','p_ple','p_stock','p_fifo','p_return','p_return_line','w_seq'];
 const same=(a,b)=>canonical(a)===canonical(b);
 const allKeys=(v,keys)=>exact(v,keys)&&Object.keys(v).length===keys.length;
@@ -775,8 +794,8 @@ function insertRow(db,table,row){
 }
 export function restoreWorkspace(db,a,archive){
  need(a,'backup');
- ok(allKeys(archive,['format','schemaVersion','tenant','exportedAt','data'])&&archive.format==='NEXT-workspace-export-v1'&&[3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21].includes(archive.schemaVersion)&&/^WS-[a-f0-9-]{36}$/.test(archive.tenant)&&validTime(archive.exportedAt)&&allKeys(archive.data,archive.schemaVersion===3?BASE_RESTORE_TABLES:archive.schemaVersion===4?V4_RESTORE_TABLES:archive.schemaVersion<=7?V7_RESTORE_TABLES:archive.schemaVersion===8?V8_RESTORE_TABLES:archive.schemaVersion===9?V9_RESTORE_TABLES:archive.schemaVersion===10?V10_RESTORE_TABLES:archive.schemaVersion===11?V11_RESTORE_TABLES:archive.schemaVersion<=13?V13_RESTORE_TABLES:archive.schemaVersion<=16?V16_RESTORE_TABLES:archive.schemaVersion===17?V17_RESTORE_TABLES:archive.schemaVersion===18?V18_RESTORE_TABLES:archive.schemaVersion===19?V19_RESTORE_TABLES:archive.schemaVersion===20?V20_RESTORE_TABLES:RESTORE_TABLES),'Invalid workspace archive');
- const src=archive.tenant,data={...(archive.schemaVersion<21?Object.fromEntries(CLAIM_TABLES.map(t=>[t,[]])):{}),...(archive.schemaVersion<20?Object.fromEntries(PAYROLL_TABLES.map(t=>[t,[]])):{}),...(archive.schemaVersion<19?{h_day:[]}:{}),...(archive.schemaVersion<18?{h_employee:[],h_profile:[],h_compensation:[]}:{}),...(archive.schemaVersion<17?{e_expense:[],e_reversal:[]}:{}),...(archive.schemaVersion<14?{b_statement:[],b_event:[],b_line:[]}:{}),...(archive.schemaVersion<12?{w_fulfillment_return:[]}:{}),...(archive.schemaVersion<11?{w_fulfillment_credit:[]}:{}),...(archive.schemaVersion<10?{w_fulfillment:[]}:{}),...(archive.schemaVersion<9?{w_reservation:[]}:{}),...(archive.schemaVersion<8?{w_count:[]}:{}),...(archive.schemaVersion<5?{g_account:[],g_journal:[],g_line:[],g_sequence:[]}:{}),...(archive.schemaVersion===3?{w_trade:[],w_trade_seq:[],w_trade_link:[]}:{}),...archive.data};
+ ok(allKeys(archive,['format','schemaVersion','tenant','exportedAt','data'])&&archive.format==='NEXT-workspace-export-v1'&&[3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22].includes(archive.schemaVersion)&&/^WS-[a-f0-9-]{36}$/.test(archive.tenant)&&validTime(archive.exportedAt)&&allKeys(archive.data,archive.schemaVersion===3?BASE_RESTORE_TABLES:archive.schemaVersion===4?V4_RESTORE_TABLES:archive.schemaVersion<=7?V7_RESTORE_TABLES:archive.schemaVersion===8?V8_RESTORE_TABLES:archive.schemaVersion===9?V9_RESTORE_TABLES:archive.schemaVersion===10?V10_RESTORE_TABLES:archive.schemaVersion===11?V11_RESTORE_TABLES:archive.schemaVersion<=13?V13_RESTORE_TABLES:archive.schemaVersion<=16?V16_RESTORE_TABLES:archive.schemaVersion===17?V17_RESTORE_TABLES:archive.schemaVersion===18?V18_RESTORE_TABLES:archive.schemaVersion===19?V19_RESTORE_TABLES:archive.schemaVersion===20?V20_RESTORE_TABLES:archive.schemaVersion===21?V21_RESTORE_TABLES:RESTORE_TABLES),'Invalid workspace archive');
+ const src=archive.tenant,data={...(archive.schemaVersion<22?Object.fromEntries(ASSET_TABLES.map(t=>[t,[]])):{}),...(archive.schemaVersion<21?Object.fromEntries(CLAIM_TABLES.map(t=>[t,[]])):{}),...(archive.schemaVersion<20?Object.fromEntries(PAYROLL_TABLES.map(t=>[t,[]])):{}),...(archive.schemaVersion<19?{h_day:[]}:{}),...(archive.schemaVersion<18?{h_employee:[],h_profile:[],h_compensation:[]}:{}),...(archive.schemaVersion<17?{e_expense:[],e_reversal:[]}:{}),...(archive.schemaVersion<14?{b_statement:[],b_event:[],b_line:[]}:{}),...(archive.schemaVersion<12?{w_fulfillment_return:[]}:{}),...(archive.schemaVersion<11?{w_fulfillment_credit:[]}:{}),...(archive.schemaVersion<10?{w_fulfillment:[]}:{}),...(archive.schemaVersion<9?{w_reservation:[]}:{}),...(archive.schemaVersion<8?{w_count:[]}:{}),...(archive.schemaVersion<5?{g_account:[],g_journal:[],g_line:[],g_sequence:[]}:{}),...(archive.schemaVersion===3?{w_trade:[],w_trade_seq:[],w_trade_link:[]}:{}),...archive.data};
  ok(data.w_company.length===1&&data.p_doc.length<=1000,'Invalid archive workspace size');
  for(const t of RESTORE_TABLES){
   const rows=data[t];ok(Array.isArray(rows)&&rows.length<=100000&&rows.every(r=>r&&typeof r==='object'&&!Array.isArray(r)&&r.tenant===src),'Invalid archive tenant or table');
@@ -796,7 +815,7 @@ export function restoreWorkspace(db,a,archive){
    insertRow(db,'w_item',mapped(r));
   }
   const auditRows=data.w_audit.slice().sort((x,y)=>x.seq-y.seq);
-  const actions=['company.create','company.update','warehouse.save','party.save','item.save','invoice.post','receipt.post','supplier.payment','return.post','backup.restore','trade.create','trade.invoice','account.create','journal.post','stock.post','stock.count','reservation.post','reservation.consume','account.clearing','fulfillment.post','fulfillment.bill','fulfillment.credit','fulfillment.return','payment.allocate','credit.allocate','credit.refund','advance.post','bank.import','bank.allocate','bank.release','expense.post','expense.reverse','hr.hire','hr.profile','hr.compensation','hr.attendance','payroll.run','payroll.payment','payroll.void','claim.submit','claim.decision','claim.payment','claim.void'];
+  const actions=['company.create','company.update','warehouse.save','party.save','item.save','invoice.post','receipt.post','supplier.payment','return.post','backup.restore','trade.create','trade.invoice','account.create','journal.post','stock.post','stock.count','reservation.post','reservation.consume','account.clearing','fulfillment.post','fulfillment.bill','fulfillment.credit','fulfillment.return','payment.allocate','credit.allocate','credit.refund','advance.post','bank.import','bank.allocate','bank.release','expense.post','expense.reverse','hr.hire','hr.profile','hr.compensation','hr.attendance','payroll.run','payroll.payment','payroll.void','claim.submit','claim.decision','claim.payment','claim.void','asset.register','asset.depreciate','asset.dispose'];
   ok(auditRows.length>0&&auditRows[0].action==='company.create','Invalid archive audit history');
   for(let i=0;i<auditRows.length;i++){const r=auditRows[i];ok(r.seq===i+1&&actions.includes(r.action)&&typeof r.actor==='string'&&r.actor.length>0&&r.actor.length<=120&&typeof r.entity==='string'&&r.entity.length>0&&r.entity.length<=256&&validTime(r.created),'Invalid archive audit sequence');}
   const events=auditRows.filter(r=>['invoice.post','receipt.post','supplier.payment','return.post','stock.post','fulfillment.post','fulfillment.bill','fulfillment.credit','fulfillment.return','payment.allocate','credit.allocate','credit.refund','advance.post'].includes(r.action));
@@ -1140,6 +1159,26 @@ export function restoreWorkspace(db,a,archive){
    ok(!data.g_journal.some(j=>j.kind==='Reversal'&&claimJournals.has(j.original)&&!data.h_claim_void.some(v=>v.id===j.id)),'Unauthorized archived claim reversal');
   }
   for(const t of HR_TABLES)ok(sameRows(db.rows('SELECT * FROM '+t+' WHERE tenant=?',a.tenant),data[t].map(mapped)),'Invalid HR archive parity '+t);
+  const assetEvents=auditRows.filter(e=>['asset.register','asset.depreciate','asset.dispose'].includes(e.action));
+  ok(assetEvents.length===data.a_asset.length+data.a_asset_event.length&&new Set(assetEvents.map(e=>e.entity)).size===assetEvents.length,'Invalid asset archive history');
+  for(const e of assetEvents){
+   const create=e.action==='asset.register',row=(create?data.a_asset:data.a_asset_event).find(r=>r.id===e.entity);
+   ok(row&&row.actor===e.actor&&validTime(row.created),'Invalid asset archive event');
+   const v=JSON.parse(row.input),posting=row.journal?journalById.get(row.journal):null,opening=create&&v.source==='Existing Opening';
+   ok(row.journal?(posting&&(opening?posting.seq<e.seq:posting.seq===e.seq-1&&posting.actor===e.actor)):e.action==='asset.depreciate','Invalid asset journal chronology');
+   if(create)for(const account of [v.costAccount,v.accumulatedAccount,v.expenseAccount]){
+    const acct=customEvents.find(x=>x.entity===account);ok(!acct||acct.seq<e.seq,'Asset account did not exist');
+    if(account!==v.expenseAccount&&!db.rows('SELECT 1 FROM a_asset_control WHERE tenant=? AND account=?',a.tenant,account).length)
+     ok(!data.g_line.some(l=>l.account===account&&journalById.get(l.id)?.seq<(posting?.seq??e.seq)),'Asset control had unmatched prior journals');
+   }
+   const auth={...workspaceAssetAuthority(a,mapped(c)),login:row.actor};
+   const r=(create?registerAsset:e.action==='asset.depreciate'?postAssetDepreciation:disposeAsset)(nested(db),auth,v,{journal:row.journal,created:row.created,...(create?{companyName:JSON.parse(row.result).companyName}:{})});
+   const {replayed,...produced}=r;ok(!replayed&&same(produced,mapped(row)),'Invalid asset archive event parity');
+  }
+  const assetControls=new Set(data.a_asset_control.map(r=>r.account)),assetJournals=new Set([...data.a_asset,...data.a_asset_event].map(r=>r.journal).filter(Boolean));
+  for(const l of data.g_line.filter(l=>assetControls.has(l.account)))ok(assetJournals.has(l.id),'Unauthorized archived asset control posting');
+  ok(!data.g_journal.some(j=>j.kind==='Reversal'&&assetJournals.has(j.original)),'Unauthorized archived asset reversal');
+  for(const t of ASSET_TABLES)ok(sameRows(db.rows('SELECT * FROM '+t+' WHERE tenant=?',a.tenant),data[t].map(mapped)),'Invalid asset archive parity '+t);
   for(const r of auditRows)insertRow(db,'w_audit',mapped(r));
   audit(db,a,'backup.restore',src);
   return {restored:events.length,items:data.w_item.length,parties:data.w_party.length};
