@@ -11,7 +11,9 @@ export const modules = [
 export function tradeStatus(row){
  if(row.kind==='Quotation')return row.linkedOrder?'تم التحويل':'غير محوّل';
  if(row.linkedInvoice)return 'تمت الفوترة';
- return row.fulfillment?.length?'تنفيذ مرتبط':'بانتظار التنفيذ';
+ if(row.progressStatus)return row.progressStatus==='Complete'?'تمت فوترة المستخلصات':'فوترة مرحلية';
+ if(row.progress?.length)return row.progress.at(-1).result.remaining.every(n=>n===0)?'تمت فوترة المستخلصات':'فوترة مرحلية';
+ return row.fulfillment?.length||row.fulfillmentCount?'تنفيذ مرتبط':'بانتظار التنفيذ';
 }
 function sum(rows,get){
  let value=0;
@@ -34,6 +36,7 @@ export function overview(view,s,money){
     ['رصيد الفواتير المفتوحة ('+due.length+')',amount(due,r=>r.outstanding)]];
  }
  if(tradeTypes[view]){
+  if(s.tradePage){const m=s.tradePage.metrics,q=view==='quotes';return [[q?'عدد العروض':'عدد الأوامر',m.count],['القيمة الإجمالية',money(m.totalMinor)],[q?'تحوّلت إلى أوامر':'مكتملة الفوترة',m.linked],[q?'عروض غير محوّلة':'لم تكتمل الفوترة',m.unlinked]];}
   const rows=s.commercial.filter(d=>d.kind===tradeTypes[view]),q=view==='quotes';
   const linked=rows.filter(r=>q?r.linkedOrder:r.linkedInvoice);
   return [[q?'عدد العروض':'عدد الأوامر',rows.length],['القيمة الإجمالية',amount(rows,total)],

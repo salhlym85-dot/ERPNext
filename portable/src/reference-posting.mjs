@@ -454,6 +454,9 @@ const priceNoteSeal=`CREATE TRIGGER p_price_note_seal BEFORE UPDATE ON p_doc WHE
  OR COALESCE(json_array_length(OLD.result,'$.adjustmentLines'),0) NOT BETWEEN 1 AND 100
  OR json_array_length(${stocksSQL})<>0
  OR NOT EXISTS(SELECT 1 FROM p_doc src WHERE src.tenant=OLD.tenant AND src.id=json_extract(OLD.result,'$.original') AND src.sealed=1 AND src.date<=OLD.date AND src.kind=CASE WHEN OLD.kind LIKE 'Sales %' THEN 'Sales Invoice' ELSE 'Purchase Invoice' END)
+ OR NOT EXISTS(SELECT 1 FROM p_doc src WHERE src.tenant=OLD.tenant AND src.id=json_extract(OLD.result,'$.original') AND src.sealed=1 AND json_extract(src.payload,'$.policy.taxRate') IS json_extract(OLD.payload,'$.policy.taxRate') AND json_extract(src.payload,'$.policy.currency') IS json_extract(OLD.payload,'$.policy.currency') AND json_extract(src.payload,'$.policy.accounts') IS json_extract(OLD.payload,'$.policy.accounts'))
+ OR json_extract(OLD.result,'$.ple.account') IS NOT json_extract(OLD.payload,CASE WHEN OLD.kind LIKE 'Sales %' THEN '$.policy.accounts.receivable' ELSE '$.policy.accounts.payable' END)
+ OR ABS(json_extract(OLD.result,'$.calculation.taxMinor')) IS NOT (ABS(json_extract(OLD.result,'$.calculation.netMinor'))*json_extract(OLD.payload,'$.policy.taxRate')+5000)/10000
  OR json_extract(OLD.result,'$.calculation.netMinor') IS NOT (SELECT COALESCE(SUM(json_extract(l.value,'$.netMinor')),0) FROM json_each(OLD.result,'$.adjustmentLines') l)
  OR EXISTS(SELECT 1 FROM json_each(OLD.result,'$.adjustmentLines') l WHERE json_extract(l.value,'$.originalLineIndex') IS NOT json_extract(OLD.payload,'$.command.lines['||l.key||'].originalLineIndex') OR json_extract(l.value,'$.netMinor') IS NOT (CASE WHEN OLD.kind LIKE '%Credit Note' THEN -1 ELSE 1 END)*json_extract(OLD.payload,'$.command.lines['||l.key||'].netMinor'))
  OR json_extract(OLD.result,'$.calculation.totalMinor') IS NOT json_extract(OLD.result,'$.calculation.netMinor')+json_extract(OLD.result,'$.calculation.taxMinor')
@@ -1045,7 +1048,8 @@ export function postReferencePriceNote(db,a,command){
  return db.transaction(()=>{
   const source=adjustmentSource(db,a,original);
   OK(JSON.stringify(source.policy.accounts)===JSON.stringify(a.accounts),'Original accounts differ');
-  const req={doc,date,original,direction,lines:[...(lines??[])].sort((x,y)=>x.originalLineIndex-y.originalLineIndex),reason};
+  OK(Array.isArray(lines)&&lines.every(l=>l&&Object.keys(l).length===2&&Object.hasOwn(l,'originalLineIndex')&&Object.hasOwn(l,'netMinor')),'Invalid price adjustment lines');
+  const req={doc,date,original,direction,lines:lines.map(l=>({originalLineIndex:l.originalLineIndex,netMinor:l.netMinor})).sort((x,y)=>x.originalLineIndex-y.originalLineIndex),reason};
   const payload=JSON.stringify({command:req,policy:source.policy});
   const replay=existing(db,a,doc,payload);if(replay)return replay;
   const note=planPriceAdjustment({original:source,previous:adjustmentHistory(db,a,original),direction,lines:req.lines,reason,date});

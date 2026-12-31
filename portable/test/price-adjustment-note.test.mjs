@@ -108,3 +108,35 @@ test('actual debit note settlement and credit allocation/refund use the shared p
   assert.throws(()=>postReferenceCreditRefund(db,a,{id:'RF-2',date:cmd.date,direction:'Pay',party:'C',amountMinor:1,allocations:[{credit:'CN-1',amountMinor:1}]}),/credit/);
  }finally{db.close();}
 });
+import {initializeWorkspace,saveCompany,saveParty,saveItem,issueInvoice,issueWorkspacePriceNote,workspaceExport,restoreWorkspace,workspaceState,workspacePrint,workspacePartyStatement,issueReceipt} from '../app/workspace.mjs';
+const wa={tenant:'WS-00000100-0000-4000-8000-000000000000',login:'owner',role:'owner'};
+const wb={...wa,tenant:'WS-00000101-0000-4000-8000-000000000000'};
+function workspaceFixture(){
+ const db=nodeStore();initializeWorkspace(db);
+ saveCompany(db,wa,{name:'Test',legalName:'شركة اختبار',vat:'312345678901233',city:'Khobar',openFrom:'2026-01-01',openTo:'2026-12-31',taxRateBps:1500});
+ saveParty(db,wa,{code:'C',kind:'Customer',name:'Customer',vat:'',city:''});
+ saveParty(db,wa,{code:'S',kind:'Supplier',name:'Supplier',vat:'',city:''});
+ saveItem(db,wa,{code:'SERV',name:'Service',stock:false,wholeUnit:false,warehouse:''});
+ const sale=issueInvoice(db,wa,{requestId:'sale',kind:'Sales Invoice',date:'2026-12-31',party:'C',discount:'0',included:false,lines:[{item:'SERV',quantity:'10',unitPrice:'100'}]});
+ return {db,sale};
+}
+test('workspace price notes restore v36 archive, retain source party snapshot and exact balance, print safely',()=>{
+ const {db,sale}=workspaceFixture();
+ try{
+  const request={requestId:'credit',original:sale.id,date:'2026-12-31',direction:'Credit',lines:[{originalLineIndex:0,netMinor:10000}],reason:'<Price reduction>'};
+  const cn=issueWorkspacePriceNote(db,wa,request);
+  assert.equal(cn.id,'SCN-2026-000001');assert.equal(issueWorkspacePriceNote(db,wa,request).replayed,true);
+  const dn=issueWorkspacePriceNote(db,wa,{...request,requestId:'debit',direction:'Debit'});
+  assert.equal(dn.id,'SDN-2026-000001');assert.equal(dn.calculation.totalMinor,11500);
+  issueReceipt(db,wa,{requestId:'receipt',invoice:dn.id,date:request.date,amountMinor:1000});
+  const s=workspaceState(db,wa);
+  assert.equal(s.documents.find(x=>x.id===dn.id).outstanding,10500);
+  assert.equal(s.documents.find(x=>x.id===cn.id).outstanding,-11500);
+  assert.match(workspacePrint(db,wa,cn.id),/&lt;Price reduction&gt;/);
+  assert.match(workspacePrint(db,wa,dn.id),/NOT A TAX INVOICE/);
+  assert.match(workspacePrint(db,wa,dn.id),/SI-2026-000001/);
+  const archive=workspaceExport(db,wa);assert.equal(archive.schemaVersion,36);
+  assert.equal(restoreWorkspace(db,wb,archive).restored,4);
+  const after=workspaceState(db,wb);assert.deepEqual(after.ledger,s.ledger);assert.deepEqual(after.documents,s.documents.map(x=>({...x,party:{...x.party,tenant:wb.tenant}})));
+ }finally{db.close();}
+});

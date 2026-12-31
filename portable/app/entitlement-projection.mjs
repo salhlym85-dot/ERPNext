@@ -6,8 +6,8 @@ const moneyKeys=['subtotalMinor','discountMinor','netMinor','taxMinor','totalMin
 const lineMoney=['amountMinor','netMinor','netRateMinor','unitMinor'];
 const stockKeys=['item','warehouse','seq','quantity','balanceQty','lineIndex','date'];
 const allocationKeys=['invoice','amountMinor','credit'];
-const docKeys=['id','kind','nativeType','date','original','order','billingOrder','creditMode','creditOrder','reason','purpose','direction','party','credit','amountMinor','paymentType','replayed'];
-export const DOCUMENT_MUTATIONS=Object.freeze(['invoice','trade','trade-invoice','receipt','supplier-payment','return','fulfillment','fulfillment-credit','physical-return','allocated-payment','credit-allocation','credit-refund','advance','stock-entry']);
+const docKeys=['id','kind','nativeType','date','original','order','billingOrder','creditMode','creditOrder','reason','priceAdjustment','purpose','direction','party','credit','amountMinor','paymentType','replayed'];
+export const DOCUMENT_MUTATIONS=Object.freeze(['invoice','trade','trade-invoice','service-progress','receipt','supplier-payment','return','price-note','fulfillment','fulfillment-credit','physical-return','allocated-payment','credit-allocation','credit-refund','advance','stock-entry']);
 function calculation(c){return c?{...pick(c,moneyKeys),...(Array.isArray(c.lines)?{lines:c.lines.map(x=>pick(x,lineMoney))}:{})}:c;}
 function allocation(v){return {...pick(v,['lineIndex','orderLineIndex','originalLineIndex','quantity','quantityMicros','amountMinor']),...(Array.isArray(v.links)?{links:v.links.map(x=>pick(x,['doc','quantity','lineIndex','amountMinor']))}:{})};}
 export function projectDocumentMutation(a,path,result,hasModule){
@@ -22,6 +22,7 @@ export function projectDocumentMutation(a,path,result,hasModule){
  if(Object.hasOwn(result,'calculation'))output.calculation=calculation(result.calculation);
  if(result.returnLink)output.returnLink={...pick(result.returnLink,['original','quantity','absoluteTotalMinor']),...(Array.isArray(result.returnLink.lines)?{lines:result.returnLink.lines.map(allocation)}:{})};
  for(const k of ['allocations','billingAllocations','creditAllocations','returnLines'])if(Array.isArray(result[k]))output[k]=result[k].map(allocation);
+ if(Array.isArray(result.adjustmentLines))output.adjustmentLines=result.adjustmentLines.map(l=>pick(l,['originalLineIndex','netMinor']));
  if(result.ple)output.ple=pick(result.ple,allocationKeys);
  if(Array.isArray(result.pleRows))output.pleRows=result.pleRows.map(x=>pick(x,allocationKeys));
  if(Object.hasOwn(result,'stock'))output.stock=result.stock?(stockValues?result.stock:pick(result.stock,stockKeys)):null;

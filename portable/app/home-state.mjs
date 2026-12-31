@@ -1,6 +1,6 @@
 // Input must already be projected by the server's authoritative branch and
 // subscription/role policies. Output never exposes underlying catalogs/GL.
-const kinds=Object.freeze({'Sales Invoice':'sales','Sales Return':'sales','Purchase Invoice':'purchases','Purchase Return':'purchases',Quotation:'quotes','Sales Order':'salesOrders','Purchase Order':'purchaseOrders'});
+const kinds=Object.freeze({'Sales Invoice':'sales','Sales Return':'sales','Sales Credit Note':'sales','Sales Debit Note':'sales','Purchase Invoice':'purchases','Purchase Return':'purchases','Purchase Credit Note':'purchases','Purchase Debit Note':'purchases',Quotation:'quotes','Sales Order':'salesOrders','Purchase Order':'purchaseOrders'});
 const normalize=v=>String(v??'').normalize('NFKD').replace(/[\u064B-\u065F\u0670]/g,'').replace(/[أإآ]/g,'ا').replace(/[٠-٩]/g,n=>String(n.charCodeAt(0)-1632)).toLowerCase().trim();
 const allowedScopes=['period','today','month','all'];
 const day=now=>new Date(now+10800000).toISOString().slice(0,10);
@@ -11,7 +11,7 @@ export function homeProjection(state,input={},now=Date.now()){
  if(scope==='period'&&c){from=c.open_from;to=c.open_to;}else if(scope==='today')from=to=today;else if(scope==='month'){from=today.slice(0,7)+'-01';to=today;}
  const visibleModules=state.entitlement?.managed?state.entitlement.modules:null,profile=state.roleProfile,permit=m=>(!visibleModules||visibleModules.includes(m))&&(!profile||profile.viewModules.includes(m)&&(profile.costs||['sales','pos','inventory'].includes(m)));
  const financial=['owner','accountant','viewer'].includes(state.user.role),sales=permit('sales')&&(financial||state.user.role==='sales'),purchases=permit('purchasing')&&(financial||state.user.role==='purchasing'),inventory=permit('inventory'),contacts=['sales','purchasing','pos','inventory','rental','manufacturing','expenses'].some(permit),accounting=financial&&!Array.isArray(profile?.branchCodes)&&permit('accounting')&&profile?.profits!==false&&profile?.costs!==false;
- const docs=[...state.documents,...state.commercial].filter(d=>{const v=kinds[d.kind];return v&&(v==='purchases'||v==='purchaseOrders'?purchases:sales);});
+ const docs=[...state.documents,...state.commercial].filter(d=>{const v=kinds[d.kind];return d.channel!=='POS'&&v&&(v==='purchases'||v==='purchaseOrders'?purchases:sales);});
  const list=rows=>rows.sort((a,b)=>String(b.created).localeCompare(String(a.created))||b.id.localeCompare(a.id)).map(r=>({id:r.id,kind:r.kind,date:r.date,party:r.party.name??'',totalMinor:r.totalMinor,view:kinds[r.kind]}));
  if(input.query!==undefined){const q=normalize(input.query);if(q.length<2)throw Error('Invalid home query');return {results:list(docs.filter(r=>normalize([r.id,r.party.name,r.kind,r.date].join(' ')).includes(q))).slice(0,12)};}
  const filtered=docs.filter(r=>(!from||r.date>=from)&&(!to||r.date<=to)),salesInvoices=filtered.filter(r=>r.kind==='Sales Invoice'),purchaseInvoices=filtered.filter(r=>r.kind==='Purchase Invoice');

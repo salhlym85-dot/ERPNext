@@ -55,10 +55,12 @@ export function businessDocumentBranches(db,a,id,seen=new Set()){
  if(id.startsWith('POS-'))return posDocumentBranches(db,a,id);
  const d=db.branchScopeCache?row(db,a,'p_doc','id',id):db.rows('SELECT kind,result,payload FROM p_doc WHERE tenant=? AND id=? AND sealed=1',a.tenant,id)[0];
  if(!d)return null;
- const r=JSON.parse(d.result),m=row(db,a,'w_meta','id',id);
+ const r=JSON.parse(d.result),m=row(db,a,'w_meta','id',id),progress=row(db,a,'w_service_progress','invoice',id);
+ if(progress)return tradeBranches(db,a,progress.order_id);
+ if(r.priceAdjustment&&r.original)return businessDocumentBranches(db,a,r.original,path);
  const physical=(db.branchScopeCache?(db.branchScopeCache.stock.get(id)??[]):db.rows('SELECT DISTINCT warehouse FROM p_stock WHERE tenant=? AND id=?',a.tenant,id)).map(x=>warehouse(db,a,x.warehouse));
  if(physical.some(x=>!x))return null;
- const salesOrBuy=['Sales Invoice','Purchase Invoice','Delivery Note','Purchase Receipt','Sales Return','Purchase Return','Delivery Return','Purchase Receipt Return'];
+ const salesOrBuy=['Sales Invoice','Purchase Invoice','Delivery Note','Purchase Receipt','Sales Return','Purchase Return','Sales Credit Note','Sales Debit Note','Purchase Credit Note','Purchase Debit Note','Delivery Return','Purchase Receipt Return'];
  const posSale=row(db,a,'ps_sale','invoice',id),posRefund=row(db,a,'ps_refund','credit',id);
  // POS terminals determine attribution even for a service-only sale;
  // enforce consistency with the actual physical records, if any.
@@ -119,8 +121,8 @@ export function enforceBranchScope(db,a,path,v){
  if(['invoice','trade','stock-entry','stock-count'].includes(path)){
   branches=branchesForWarehouseInput(db,a,v);
   if(path==='trade'&&v?.original)branches=combine([branches,tradeBranches(db,a,v.original)]);
- }else if(['reservation','fulfillment','trade-invoice'].includes(path))branches=tradeBranches(db,a,v?.order);
- else if(['return','physical-return','fulfillment-credit'].includes(path))branches=businessDocumentBranches(db,a,v?.original);
+ }else if(['reservation','fulfillment','trade-invoice','service-progress'].includes(path))branches=tradeBranches(db,a,v?.order);
+ else if(['return','price-note','physical-return','fulfillment-credit'].includes(path))branches=businessDocumentBranches(db,a,v?.original);
  else if(['receipt','supplier-payment'].includes(path))branches=businessDocumentBranches(db,a,v?.invoice);
  else if(path==='allocated-payment'||path==='credit-allocation'||path==='credit-refund'){
   require(Array.isArray(v?.allocations)&&v.allocations.length>0&&v.allocations.length<=100);
@@ -147,6 +149,7 @@ export function branchScopedReadStore(db,a){
  load('w_trade','id,request_json',['id']);
  load('p_doc','id,kind,result',['id'],' AND sealed=1');
  load('w_meta','id,lines_json',['id']);
+ load('w_service_progress','invoice,order_id',['invoice']);
  load('ps_terminal','id,input',['id']);
  load('ps_shift','id,terminal',['id']);
  load('ps_sale','id,shift,invoice',['id','invoice']);
@@ -186,4 +189,4 @@ export function projectBranchCarts(db,a,state){
  return {...state,carts,kitchens:state.kitchens.filter(k=>ids.has(k.cart)),tables:state.tables.filter(t=>terminals.has(t.terminal))};
 }
 
-export const BRANCH_SCOPE_ROUTES=Object.freeze(['state','branches','branch-stock','settings-read','settings-save','settings-history','message-recipients','messages','message-send','message-mark','notes','note-create','note-revise','notifications','notification-mark','pos-read','pos-carts','invoice','trade','stock-entry','stock-count','reservation','fulfillment','trade-invoice','return','physical-return','fulfillment-credit','receipt','supplier-payment','allocated-payment','credit-allocation','credit-refund','advance','print','pos-price','pos-open','pos-table','pos-sale','pos-drawer','pos-close','pos-cart','pos-refund','pos-cart-revise','pos-cart-checkout','pos-cart-cancel','pos-kitchen']);
+export const BRANCH_SCOPE_ROUTES=Object.freeze(['state','branches','branch-stock','settings-read','settings-save','settings-history','message-recipients','messages','message-send','message-mark','notes','note-create','note-revise','notifications','notification-mark','pos-read','pos-carts','invoice','trade','stock-entry','stock-count','reservation','fulfillment','trade-invoice','service-progress','return','price-note','physical-return','fulfillment-credit','receipt','supplier-payment','allocated-payment','credit-allocation','credit-refund','advance','print','pos-price','pos-open','pos-table','pos-sale','pos-drawer','pos-close','pos-cart','pos-refund','pos-cart-revise','pos-cart-checkout','pos-cart-cancel','pos-kitchen']);

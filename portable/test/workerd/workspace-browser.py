@@ -35,9 +35,9 @@ with sync_playwright() as pw:
  page.screenshot(path='/tmp/next-operational-home.png',full_page=True)
  expect(page.locator('.home-metric')).to_have_count(6);expect(page.locator('.modulegrid [data-view=accounting]')).to_have_count(1)
  assert any(x.endswith('/api/home') for x in home_requests) and not any(x.endswith('/api/state') for x in home_requests),home_requests
- page.route('**/api/state',lambda route:route.fulfill(status=503,content_type='application/json',body='{}'));page.locator('.modulegrid [data-view=sales]').click();expect(page.locator('#status')).to_contain_text('تعذر فتح');expect(page.get_by_role('heading',name='مساحة العمل',exact=True)).to_be_visible();page.unroute('**/api/state')
+ page.route('**/api/sales-list',lambda route:route.fulfill(status=503,content_type='application/json',body='{}'));page.locator('.modulegrid [data-view=sales]').click();expect(page.locator('#status')).to_contain_text('تعذر فتح');expect(page.get_by_role('heading',name='مساحة العمل',exact=True)).to_be_visible();page.unroute('**/api/sales-list')
  # Search goes to the actual permitted module; hidden development links are not clickable.
- page.locator('#global-search').fill('المبيعات');expect(page.locator('#search-results button')).to_have_count(1);page.locator('#global-search').press('Enter');expect(page.get_by_role('heading',name='المبيعات',exact=True)).to_be_visible()
+ page.locator('#global-search').fill('المبيعات');expect(page.locator('#search-results button')).to_have_count(1);page.locator('#global-search').press('Enter');expect(page.get_by_role('heading',name='المبيعات التجارية',exact=True)).to_be_visible()
  page.locator('#global-search').fill('ليس موجود');expect(page.get_by_text('لا توجد وحدات مطابقة متاحة لحسابك')).to_be_visible();page.keyboard.press('Escape');expect(page.locator('#search-results')).to_be_hidden()
  # Actual member/session and collaboration engine: notification belongs to the owner.
  member=page.evaluate("async()=>{const r=await fetch('/api/member/create',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({login:'browserstaff',role:'sales'})});return {status:r.status,data:await r.json()}}");assert member['status']==200,member['status']
@@ -52,8 +52,9 @@ with sync_playwright() as pw:
   else:
    if page.locator('#menu').is_visible():page.locator('#menu').click()
    nav.locator('button[data-view="'+v+'"]').first.click()
-  expect(page.get_by_role('heading',name={'sales':'المبيعات','purchases':'المشتريات','contacts':'العملاء والموردون','inventory':'المخزون','payments':'المدفوعات','accounting':'المحاسبة','settings':'الإعدادات','quotes':'عروض الأسعار','salesOrders':'أوامر البيع','purchaseOrders':'أوامر الشراء'}[v],exact=True)).to_be_visible()
+  expect(page.get_by_role('heading',name={'sales':'المبيعات التجارية','purchases':'المشتريات','contacts':'العملاء والموردون','inventory':'المخزون','payments':'المدفوعات','accounting':'المحاسبة','settings':'الإعدادات','quotes':'عروض الأسعار','salesOrders':'أوامر البيع','purchaseOrders':'أوامر الشراء'}[v],exact=True)).to_be_visible()
   if v=='contacts':expect(page.locator('.contact-metrics')).to_be_visible()
+  elif v=='sales':expect(page.locator('.sales-metrics')).to_be_visible()
   else:expect(page.locator('.insights')).to_be_visible()
  go('contacts');page.get_by_role('button',name='إضافة جهة').click()
  form=page.locator('#screen form')
@@ -131,7 +132,7 @@ with sync_playwright() as pw:
  page.get_by_role('button',name='فتح',exact=True).click()
  page.once('dialog',lambda d:d.accept())
  page.get_by_role('button',name='ترحيل فاتورة كاملة').click()
- expect(page.locator('.insights strong').first).to_have_text('2')
+ expect(page.locator('.sales-metrics .home-metric span').first).to_have_text('الفواتير (2)')
  go('quotes');expect(page.locator('.insights strong').nth(2)).to_have_text('1')
  go('purchaseOrders');expect(page.locator('.insights strong').first).to_have_text('0')
  page.get_by_role('button',name='أمر شراء جديد').click()
