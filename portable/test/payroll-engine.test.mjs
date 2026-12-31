@@ -1,0 +1,75 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {nodeStore} from '../src/node-store.mjs';
+import {initializeWorkspace,saveCompany,createWorkspaceAccount,hireWorkspaceEmployee,setWorkspaceCompensation,batchWorkspaceAttendance,recordWorkspaceAttendance,postWorkspaceJournal,workspaceState,workspacePrint} from '../app/workspace.mjs';
+import {initializePayroll,postPayrollRun,postPayrollPayment,payrollState,previewPayroll} from '../app/payroll-engine.mjs';
+const owner={tenant:'WS-00000001-0000-4000-8000-000000000000',login:'owner',role:'owner'},authority={...owner,capabilities:['payroll:post','journal:post'],currency:'SAR',openFrom:'2026-01-01',openTo:'2026-12-31',hasSourcePostings:()=>false};
+function setup(db){
+ initializeWorkspace(db);initializePayroll(db);saveCompany(db,owner,{name:'Test',legalName:'Test',vat:'',city:'',openFrom:'2026-01-01',openTo:'2026-12-31',taxRateBps:1500});
+ for(const [code,name,root] of [['5201','Salary Expense','Expense'],['2201','Payroll Payable','Liability'],['2202','Deduction Payable','Liability'],['2203','Employer Contribution','Liability']])createWorkspaceAccount(db,owner,{code,name,root,control:'ordinary'});
+ const em=hireWorkspaceEmployee(db,owner,{requestId:'hire',number:'E1',name:'Synthetic',department:'Office',designation:'Employee',joined:'2026-02-01'}).employee;
+ setWorkspaceCompensation(db,owner,{requestId:'salary',employee:em,effective:'2026-02-01',baseMinor:280000,allowancesMinor:28000});
+ const entries=Array.from({length:28},(_,i)=>({requestId:'attendance-'+i,employee:em,date:'2026-02-'+String(i+1).padStart(2,'0'),expectedRevision:0,status:'Present',workMinutes:480,overtimeMinutes:i===0?60:0,reason:''}));
+ batchWorkspaceAttendance(db,owner,{entries});
+ return {em,entries,cmd:{requestId:'payroll-feb',month:'2026-02',date:'2026-02-28',expenseAccount:'5201',payableAccount:'2201',policy:'calendar-day-v1',employees:[{employee:em,overtimeHourlyMinor:3000,bonusMinor:10000,deductions:[{account:'2202',amountMinor:5000,reason:'Approved withholding'}],employerContributions:[{account:'2203',amountMinor:2000,reason:'Approved contribution'}]}]}};
+}
+test('payroll accrual, sealed aggregate journal, partial cash settlement, lock attendance and reject generic payable posting',()=>{
+ const db=nodeStore();try{const {cmd,em,entries}=setup(db);const plan=previewPayroll(db,authority,cmd);assert.deepEqual(plan.totals,{grossMinor:321000,deductionMinor:5000,netMinor:316000,employerMinor:2000});
+  assert.equal(db.rows('SELECT COUNT(*) n FROM g_journal')[0].n,0);
+  const run=postPayrollRun(db,authority,cmd);assert.equal(postPayrollRun(db,authority,cmd).replayed,true);assert.throws(()=>postPayrollRun(db,authority,{...cmd,requestId:'new'}),/month already posted/);
+  const ledger=workspaceState(db,owner).ledger;assert.equal(ledger.find(l=>l.account.startsWith('5201')).debit,323000);assert.equal(ledger.find(l=>l.account.startsWith('2201')).credit,316000);
+  assert.throws(()=>postWorkspaceJournal(db,owner,{requestId:'manual',kind:'Manual Journal',date:'2026-03-01',memo:'Unauthorized',lines:[{account:'2201',debit:1,credit:0},{account:'1102',debit:0,credit:1}],original:null}),/Protected payroll/);
+  assert.throws(()=>postWorkspaceJournal(db,owner,{requestId:'reverse',kind:'Reversal',date:'2026-03-01',memo:'Unauthorized',lines:[],original:run.id}),/Payroll reversal/);
+  assert.throws(()=>recordWorkspaceAttendance(db,owner,{...entries[0],requestId:'correction',expectedRevision:1,reason:'Correction'}),/Payroll history locked/);
+  assert.throws(()=>setWorkspaceCompensation(db,owner,{requestId:'late-salary',employee:em,effective:'2026-02-14',baseMinor:1,allowancesMinor:0}),/Payroll history locked/);
+  const pay={requestId:'pay1',run:run.id,date:'2026-03-01',account:'1105',allocations:[{employee:em,amountMinor:100000}]};postPayrollPayment(db,authority,pay);assert.equal(postPayrollPayment(db,authority,pay).replayed,true);
+  assert.equal(payrollState(db,authority)[0].slips[0].remainingMinor,216000);
+  assert.throws(()=>postPayrollPayment(db,authority,{...pay,requestId:'too-much',allocations:[{employee:em,amountMinor:216001}]}),/exceeds outstanding/);
+  postPayrollPayment(db,authority,{...pay,requestId:'pay2',allocations:[{employee:em,amountMinor:216000}]});assert.equal(payrollState(db,authority)[0].slips[0].remainingMinor,0);
+  const closed=workspaceState(db,owner).ledger.find(l=>l.account.startsWith('2201'));assert.equal(closed.debit,closed.credit);
+ }finally{db.close();}
+});
+
+import {postWorkspacePayroll,payWorkspacePayroll,previewWorkspacePayroll,readWorkspacePayroll,workspaceExport,restoreWorkspace} from '../app/workspace.mjs';
+test('private payroll aggregate accrual/payment with exact chronological archive recovery',()=>{
+ const db=nodeStore(),target={...owner,tenant:'WS-00000002-0000-4000-8000-000000000000'};
+ try{const {cmd,em}=setup(db);
+  assert.throws(()=>previewWorkspacePayroll(db,{...owner,role:'accountant'},cmd),/Permission denied/);
+  const preview=previewWorkspacePayroll(db,owner,cmd);assert.equal(preview.totals.netMinor,316000);
+  const run=postWorkspacePayroll(db,owner,{...cmd,previewToken:preview.previewToken});const slip=workspacePrint(db,owner,'SLIP:'+run.id+':'+em);assert.match(slip,/Salary Statement/);assert.match(slip,/SAR 3,160.00/);assert.equal(workspacePrint(db,{...owner,role:'accountant'},'SLIP:'+run.id+':'+em),null);payWorkspacePayroll(db,owner,{requestId:'pay1',run:run.id,date:'2026-03-01',account:'1105',allocations:[{employee:em,amountMinor:100000}]});
+  assert.throws(()=>readWorkspacePayroll(db,{...owner,role:'viewer'}),/Permission denied/);assert.ok(!JSON.stringify(workspaceState(db,{...owner,role:'accountant'})).includes('Synthetic'));
+  const archive=workspaceExport(db,owner);assert.equal(archive.schemaVersion,20);
+  const tamper=structuredClone(archive);tamper.data.h_payroll_slip[0].net++;assert.throws(()=>restoreWorkspace(db,target,tamper),/Invalid HR archive parity/);assert.equal(workspaceState(db,target).company,null);
+  assert.equal(restoreWorkspace(db,target,archive).restored,0);
+  assert.equal(readWorkspacePayroll(db,target)[0].slips[0].remainingMinor,216000);assert.equal(workspacePrint(db,target,'SLIP:'+run.id+':'+em),slip);assert.deepEqual(workspaceState(db,target).ledger,workspaceState(db,owner).ledger);
+ }finally{db.close();}
+});
+
+import {voidWorkspacePayroll} from '../app/workspace.mjs';
+test('unpaid payroll void preserves original slips, unlocks revisions and permits corrected run; paid payroll cannot be voided',()=>{
+ const db=nodeStore(),target={...owner,tenant:'WS-00000002-0000-4000-8000-000000000000'};
+ try{const {cmd,em,entries}=setup(db);
+  const first=postWorkspacePayroll(db,owner,{...cmd,previewToken:previewWorkspacePayroll(db,owner,cmd).previewToken});
+  const reverse={requestId:'void',original:first.id,date:'2026-02-28',reason:'Correct attendance'};
+  const voided=voidWorkspacePayroll(db,owner,reverse);assert.equal(voidWorkspacePayroll(db,owner,reverse).replayed,true);
+  assert.ok(workspaceState(db,owner).ledger.every(l=>l.debit===l.credit));assert.equal(readWorkspacePayroll(db,owner)[0].voided.id,voided.id);
+  recordWorkspaceAttendance(db,owner,{...entries[0],requestId:'correct',expectedRevision:1,status:'Paid Leave',workMinutes:0,overtimeMinutes:0,reason:'Corrected'});
+  const corrected={...cmd,requestId:'revision2'},second=postWorkspacePayroll(db,owner,{...corrected,previewToken:previewWorkspacePayroll(db,owner,corrected).previewToken});assert.equal(second.revision,2);
+  const runs=readWorkspacePayroll(db,owner);assert.equal(runs[1].slips[0].details.records[0].status,'Present');assert.equal(runs[0].slips[0].details.records[0].status,'Paid Leave');
+  payWorkspacePayroll(db,owner,{requestId:'settle',run:second.id,date:'2026-03-01',account:'1105',allocations:[{employee:em,amountMinor:1}]});
+  assert.throws(()=>voidWorkspacePayroll(db,owner,{...reverse,requestId:'void-paid',original:second.id}),/Paid payroll/);
+  const archive=workspaceExport(db,owner);assert.equal(restoreWorkspace(db,target,archive).restored,0);assert.deepEqual(workspaceState(db,target).ledger,workspaceState(db,owner).ledger);assert.equal(readWorkspacePayroll(db,target)[0].revision,2);
+ }finally{db.close();}
+});
+
+test('a stale payroll preview cannot post changed attendance or a different request',()=>{
+ const db=nodeStore();try{const {cmd,entries}=setup(db);
+  const p=previewWorkspacePayroll(db,owner,cmd);
+  recordWorkspaceAttendance(db,owner,{...entries[0],requestId:'correct-before-pay',expectedRevision:1,status:'Unpaid Leave',workMinutes:0,overtimeMinutes:0,reason:'Corrected'});
+  assert.throws(()=>postWorkspacePayroll(db,owner,{...cmd,previewToken:p.previewToken}),/preview changed/);
+  assert.equal(workspaceState(db,owner).journals.length,0);const p2=previewWorkspacePayroll(db,owner,cmd);
+  assert.throws(()=>postWorkspacePayroll(db,owner,{...cmd,requestId:'other',previewToken:p2.previewToken}),/Invalid or expired/);
+  const r=postWorkspacePayroll(db,owner,{...cmd,previewToken:p2.previewToken});
+  assert.equal(postWorkspacePayroll(db,owner,{...cmd,previewToken:p2.previewToken}).id,r.id);
+ }finally{db.close();}
+});

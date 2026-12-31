@@ -32,6 +32,7 @@ export function recordAttendance(db,a,v,created=new Date().toISOString()){
  return db.transaction(()=>{
   const input=canonical(v),old=db.rows('SELECT * FROM h_day WHERE tenant=? AND request=?',a.tenant,v.requestId)[0];
   if(old){ok(old.input===input,'Attendance request conflict');return {...old,replayed:true};}
+  if(db.rows("SELECT 1 FROM sqlite_master WHERE type='table' AND name='h_payroll_run'").length)ok(!db.rows('SELECT 1 FROM h_payroll_run r WHERE r.tenant=? AND r.month>=? AND NOT EXISTS(SELECT 1 FROM h_payroll_void z WHERE z.tenant=r.tenant AND z.original=r.id) LIMIT 1',a.tenant,v.date.slice(0,7)).length,'Payroll history locked');
   const read={...a,capabilities:[...a.capabilities,'hr:read']},emp=employeeAt(db,read,v.employee,v.date);ok(emp?.status==='Active','Employee not active on attendance date');
   const p=attendanceAt(db,read,v.employee,v.date);ok((p?.revision??0)===v.expectedRevision,'Stale attendance revision');
   ok(db.rows('SELECT COUNT(*) n FROM h_day WHERE tenant=?',a.tenant)[0].n<25000,'Attendance capacity reached');

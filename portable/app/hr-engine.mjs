@@ -16,6 +16,7 @@ const schema=[
  "CREATE TRIGGER IF NOT EXISTS h_compensation_order BEFORE INSERT ON h_compensation WHEN NOT EXISTS(SELECT 1 FROM h_employee WHERE tenant=NEW.tenant AND id=NEW.employee AND joined<=NEW.effective) OR EXISTS(SELECT 1 FROM h_profile WHERE tenant=NEW.tenant AND employee=NEW.employee AND kind='End' AND effective<=NEW.effective) OR EXISTS(SELECT 1 FROM h_compensation WHERE tenant=NEW.tenant AND employee=NEW.employee AND effective>=NEW.effective) BEGIN SELECT RAISE(ABORT,'Invalid compensation chronology'); END"
 ];
 export function initializeHR(db){db.transaction(()=>{for(const sql of schema)db.run(sql);});}
+function unlocked(db,a,effective){if(db.rows("SELECT 1 FROM sqlite_master WHERE type='table' AND name='h_payroll_run'").length)ok(!db.rows('SELECT 1 FROM h_payroll_run r WHERE r.tenant=? AND r.month>=? AND NOT EXISTS(SELECT 1 FROM h_payroll_void z WHERE z.tenant=r.tenant AND z.original=r.id) LIMIT 1',a.tenant,effective.slice(0,7)).length,'Payroll history locked');}
 function authorize(a,cap='hr:admin'){ok(a&&key(a.tenant)&&key(a.login)&&a.capabilities?.includes(cap),'Permission denied');}
 function stamp(v){ok(typeof v==='string'&&Number.isFinite(Date.parse(v))&&new Date(v).toISOString()===v,'Invalid HR timestamp');return v;}
 function employee(db,a,id){return db.rows('SELECT * FROM h_employee WHERE tenant=? AND id=?',a.tenant,id)[0];}
@@ -27,7 +28,7 @@ export function hireEmployee(db,a,v,created=new Date().toISOString()){
  const input=canonical(v);
  return db.transaction(()=>{
   const old=replay(db,a,'h_profile',v.requestId,input);if(old){ok(old.kind==='Hire','HR request conflict');return old;}
-  const number=v.number.toUpperCase();ok(!db.rows('SELECT 1 FROM h_employee WHERE tenant=? AND number=?',a.tenant,number).length,'Duplicate employee number');
+  unlocked(db,a,v.joined);const number=v.number.toUpperCase();ok(!db.rows('SELECT 1 FROM h_employee WHERE tenant=? AND number=?',a.tenant,number).length,'Duplicate employee number');
   const n=db.rows('SELECT COUNT(*) n FROM h_employee WHERE tenant=?',a.tenant)[0].n+1;ok(n<=1000,'Employee capacity reached');
   const id='EMP-'+String(n).padStart(8,'0');db.run('INSERT INTO h_employee VALUES(?,?,?,?,?,?,?)',a.tenant,id,number,v.joined,v.requestId,a.login,created);
   db.run('INSERT INTO h_profile VALUES(?,?,?,?,?,?,?,?,?)',a.tenant,id,1,v.joined,'Hire',v.requestId,input,a.login,created);
@@ -41,7 +42,7 @@ export function updateEmployment(db,a,v,created=new Date().toISOString()){
  const input=canonical(v);
  return db.transaction(()=>{
   const old=replay(db,a,'h_profile',v.requestId,input);if(old)return old;
-  const current=profile(db,a,v.employee);ok(current&&current.kind!=='End'&&v.effective>current.effective,'Invalid employment chronology');
+  unlocked(db,a,v.effective);const current=profile(db,a,v.employee);ok(current&&current.kind!=='End'&&v.effective>current.effective,'Invalid employment chronology');
   if(end){if(db.rows("SELECT 1 FROM sqlite_master WHERE type='table' AND name='h_day'").length)ok(!db.rows('SELECT 1 FROM h_day WHERE tenant=? AND employee=? AND date>=?',a.tenant,v.employee,v.effective).length,'End conflicts with attendance history');ok(!db.rows('SELECT 1 FROM h_compensation WHERE tenant=? AND employee=? AND effective>=?',a.tenant,v.employee,v.effective).length,'End conflicts with compensation history');}
   db.run('INSERT INTO h_profile VALUES(?,?,?,?,?,?,?,?,?)',a.tenant,v.employee,current.revision+1,v.effective,v.kind,v.requestId,input,a.login,created);
   return {...profile(db,a,v.employee),replayed:false};
@@ -53,7 +54,7 @@ export function setCompensation(db,a,v,created=new Date().toISOString()){
  const input=canonical(v);
  return db.transaction(()=>{
   const old=replay(db,a,'h_compensation',v.requestId,input);if(old)return old;
-  const p=profile(db,a,v.employee,v.effective);ok(p&&p.kind!=='End','Employee not active at compensation date');
+  unlocked(db,a,v.effective);const p=profile(db,a,v.employee,v.effective);ok(p&&p.kind!=='End','Employee not active at compensation date');
   ok(!db.rows('SELECT 1 FROM h_compensation WHERE tenant=? AND employee=? AND effective>=?',a.tenant,v.employee,v.effective).length,'Invalid compensation chronology');
   db.run('INSERT INTO h_compensation VALUES(?,?,?,?,?,?,?)',a.tenant,v.employee,v.effective,v.requestId,input,a.login,created);
   return {...db.rows('SELECT * FROM h_compensation WHERE tenant=? AND employee=? AND effective=?',a.tenant,v.employee,v.effective)[0],replayed:false};
