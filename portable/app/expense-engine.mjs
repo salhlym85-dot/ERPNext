@@ -44,6 +44,7 @@ export function postDirectExpense(db,a,v){
   const old=db.rows('SELECT * FROM e_expense WHERE tenant=? AND request=?',a.tenant,v.requestId)[0];
   if(old){ok(old.input===input,'Expense request conflict');return {...old,replayed:true};}
   ok(!db.rows('SELECT 1 FROM e_expense WHERE tenant=? AND receipt_key=?',a.tenant,p.receiptKey).length,'Duplicate expense receipt');
+  if(db.rows("SELECT 1 FROM sqlite_master WHERE type='table' AND name='h_claim'").length)ok(!db.rows('SELECT 1 FROM h_claim WHERE tenant=? AND receipt_key=?',a.tenant,p.receiptKey).length,'Duplicate expense receipt');
   const j=postGeneralJournal({...db,transaction:f=>f()},a,expenseJournalCommand(v,p));ok(!j.replayed,'Expense journal request conflict');
   const company=db.rows('SELECT legal_name FROM w_company WHERE tenant=?',a.tenant)[0]?.legal_name;ok(txt(company,120),'Missing expense company snapshot');
   db.run('INSERT INTO e_expense VALUES(?,?,?,?,?,?,?,?,?)',a.tenant,j.id,v.requestId,p.receiptKey,input,canonical(p),company,a.login,j.created);

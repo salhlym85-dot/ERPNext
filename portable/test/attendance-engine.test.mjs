@@ -38,7 +38,7 @@ test('workspace attendance archive preserves corrections and rejects altered his
   recordWorkspaceAttendance(db,owner,{...d,requestId:'correct',expectedRevision:1,status:'Unpaid Leave',workMinutes:0,overtimeMinutes:0,reason:'Approved'});
   const q={from:'2026-01-01',to:'2026-01-31',employee:null},before=readWorkspaceAttendance(db,owner,q);
   assert.equal(before[0].details.status,'Unpaid Leave');assert.equal(before[0].revision,2);assert.throws(()=>readWorkspaceAttendance(db,{...owner,role:'viewer'},q),/Permission denied/);
-  const archive=workspaceExport(db,owner);assert.equal(archive.schemaVersion,20);
+  const archive=workspaceExport(db,owner);assert.equal(archive.schemaVersion,21);
   const bad=structuredClone(archive);bad.data.h_day[0].revision=99;assert.throws(()=>restoreWorkspace(db,target,bad),/Invalid HR archive row/);assert.equal(workspaceState(db,target).company,null);
   assert.equal(restoreWorkspace(db,target,archive).restored,0);assert.deepEqual(readWorkspaceAttendance(db,target,q).map(({tenant,...r})=>r),before.map(({tenant,...r})=>r));
  }finally{db.close();}

@@ -1,0 +1,98 @@
+// Employee-paid expense reimbursement: submit evidence, explicit approval,
+// aggregate shared GL payable, partial reimbursement and controlled void.
+// Gross-only accounting; a receipt does not establish VAT deductibility.
+import {employeeAt} from './hr-engine.mjs';
+import {postGeneralJournal,readJournal} from './accounting-engine.mjs';
+const ok=(v,m)=>{if(!v)throw Error(m);};
+const key=v=>typeof v==='string'&&/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,95}$/.test(v);
+const txt=(v,max=120)=>typeof v==='string'&&v.trim()===v&&v.length>0&&v.length<=max&&!/[\u0000-\u001f\u007f]/.test(v);
+const date=v=>typeof v==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(v)&&Number.isFinite(Date.parse(v))&&new Date(v).toISOString().slice(0,10)===v;
+const money=n=>Number.isSafeInteger(n)&&n>0&&n<=1e12;
+const exact=(v,k)=>v&&typeof v==='object'&&!Array.isArray(v)&&Object.keys(v).length===k.length&&k.every(x=>Object.hasOwn(v,x));
+const canonical=v=>JSON.stringify(Array.isArray(v)?v.map(x=>JSON.parse(canonical(x))):v&&typeof v==='object'?Object.fromEntries(Object.keys(v).sort().map(k=>[k,JSON.parse(canonical(v[k]))])):v);
+const schema=[
+ "CREATE TABLE IF NOT EXISTS h_claim_control(tenant TEXT PRIMARY KEY,account TEXT NOT NULL,FOREIGN KEY(tenant,account) REFERENCES g_account(tenant,code)) STRICT",
+ "CREATE TABLE IF NOT EXISTS h_claim_intent(tenant TEXT NOT NULL,request TEXT NOT NULL,payload TEXT NOT NULL,PRIMARY KEY(tenant,request)) STRICT",
+ "CREATE TABLE IF NOT EXISTS h_claim(tenant TEXT NOT NULL,id TEXT NOT NULL,employee TEXT NOT NULL,request TEXT NOT NULL,receipt_key TEXT NOT NULL,input TEXT NOT NULL,result TEXT NOT NULL,actor TEXT NOT NULL,created TEXT NOT NULL,PRIMARY KEY(tenant,id),UNIQUE(tenant,request),UNIQUE(tenant,receipt_key),FOREIGN KEY(tenant,employee) REFERENCES h_employee(tenant,id)) STRICT",
+ "CREATE TABLE IF NOT EXISTS h_claim_decision(tenant TEXT NOT NULL,claim TEXT NOT NULL,request TEXT NOT NULL,kind TEXT NOT NULL CHECK(kind IN('Approve','Reject')),journal TEXT,input TEXT NOT NULL,actor TEXT NOT NULL,created TEXT NOT NULL,PRIMARY KEY(tenant,claim),UNIQUE(tenant,request),UNIQUE(tenant,journal),FOREIGN KEY(tenant,claim) REFERENCES h_claim(tenant,id),FOREIGN KEY(tenant,journal) REFERENCES g_journal(tenant,id)) STRICT",
+ "CREATE TABLE IF NOT EXISTS h_claim_payment(tenant TEXT NOT NULL,id TEXT NOT NULL,claim TEXT NOT NULL,request TEXT NOT NULL,amount INTEGER NOT NULL CHECK(amount>0),input TEXT NOT NULL,actor TEXT NOT NULL,created TEXT NOT NULL,PRIMARY KEY(tenant,id),UNIQUE(tenant,request),FOREIGN KEY(tenant,id) REFERENCES g_journal(tenant,id),FOREIGN KEY(tenant,claim) REFERENCES h_claim_decision(tenant,claim)) STRICT",
+ "CREATE TABLE IF NOT EXISTS h_claim_void(tenant TEXT NOT NULL,id TEXT NOT NULL,claim TEXT NOT NULL,request TEXT NOT NULL,input TEXT NOT NULL,actor TEXT NOT NULL,created TEXT NOT NULL,PRIMARY KEY(tenant,id),UNIQUE(tenant,claim),UNIQUE(tenant,request),FOREIGN KEY(tenant,id) REFERENCES g_journal(tenant,id),FOREIGN KEY(tenant,claim) REFERENCES h_claim_decision(tenant,claim)) STRICT",
+ "CREATE TRIGGER IF NOT EXISTS h_claim_payment_guard BEFORE INSERT ON h_claim_payment WHEN NOT EXISTS(SELECT 1 FROM h_claim_decision d WHERE d.tenant=NEW.tenant AND d.claim=NEW.claim AND d.kind='Approve') OR EXISTS(SELECT 1 FROM h_claim_void z WHERE z.tenant=NEW.tenant AND z.claim=NEW.claim) OR NEW.amount+COALESCE((SELECT SUM(amount) FROM h_claim_payment p WHERE p.tenant=NEW.tenant AND p.claim=NEW.claim),0)>COALESCE((SELECT json_extract(result,'$.amountMinor') FROM h_claim WHERE tenant=NEW.tenant AND id=NEW.claim),-1) BEGIN SELECT RAISE(ABORT,'Invalid reimbursement amount'); END",
+ "CREATE TRIGGER IF NOT EXISTS h_claim_void_guard BEFORE INSERT ON h_claim_void WHEN NOT EXISTS(SELECT 1 FROM h_claim_decision d WHERE d.tenant=NEW.tenant AND d.claim=NEW.claim AND d.kind='Approve') OR EXISTS(SELECT 1 FROM h_claim_payment p WHERE p.tenant=NEW.tenant AND p.claim=NEW.claim) BEGIN SELECT RAISE(ABORT,'Invalid claim void evidence'); END",
+ ...['h_claim_control','h_claim_intent','h_claim','h_claim_decision','h_claim_payment','h_claim_void'].flatMap(t=>["CREATE TRIGGER IF NOT EXISTS "+t+"_update BEFORE UPDATE ON "+t+" BEGIN SELECT RAISE(ABORT,'Immutable employee claim'); END","CREATE TRIGGER IF NOT EXISTS "+t+"_delete BEFORE DELETE ON "+t+" BEGIN SELECT RAISE(ABORT,'Immutable employee claim'); END"]),
+ "CREATE TRIGGER IF NOT EXISTS h_claim_control_line BEFORE INSERT ON g_line WHEN EXISTS(SELECT 1 FROM h_claim_control WHERE tenant=NEW.tenant AND account=NEW.account) AND NOT EXISTS(SELECT 1 FROM g_journal j JOIN h_claim_intent i ON i.tenant=j.tenant AND i.request=j.request AND i.payload=j.payload WHERE j.tenant=NEW.tenant AND j.id=NEW.id) BEGIN SELECT RAISE(ABORT,'Protected employee reimbursement account'); END",
+ "CREATE TRIGGER IF NOT EXISTS h_claim_no_generic_reversal BEFORE INSERT ON g_journal WHEN NEW.kind='Reversal' AND EXISTS(SELECT 1 FROM g_journal j JOIN h_claim_intent i ON i.tenant=j.tenant AND i.request=j.request WHERE j.tenant=NEW.tenant AND j.id=NEW.original) AND NOT EXISTS(SELECT 1 FROM h_claim_intent i WHERE i.tenant=NEW.tenant AND i.request=NEW.request AND i.payload=NEW.payload) BEGIN SELECT RAISE(ABORT,'Employee claim reversal requires controlled workflow'); END"
+];
+export function initializeClaims(db){db.transaction(()=>{for(const q of schema)db.run(q);});}
+function auth(a){ok(a&&key(a.tenant)&&key(a.login)&&a.capabilities?.includes('claim:post'),'Permission denied');}
+const nested=db=>({...db,transaction:f=>f()});
+function ac(db,a,id,roots,controls){const r=db.rows('SELECT * FROM g_account WHERE tenant=? AND code=?',a.tenant,id)[0];ok(r?.active===1&&roots.includes(r.root)&&controls.includes(r.control),'Invalid claim account '+id);return r;}
+function read(db,a,table,keyName,id){return db.rows('SELECT * FROM '+table+' WHERE tenant=? AND '+keyName+'=?',a.tenant,id)[0];}
+function existing(db,a,table,v){const p=read(db,a,table,'request',v.requestId);if(p){ok(p.input===canonical(v),'Employee claim request conflict');return {...p,replayed:true};}return null;}
+function plan(db,a,v){
+ ok(exact(v,['requestId','employee','date','payee','reference','memo','taxTreatment','lines'])&&key(v.requestId)&&key(v.employee)&&date(v.date)&&txt(v.payee)&&txt(v.reference)&&txt(v.memo)&&v.taxTreatment==='gross-no-input-vat'&&Array.isArray(v.lines)&&v.lines.length>0&&v.lines.length<=50,'Invalid employee expense claim');
+ const emp=employeeAt(db,{...a,capabilities:[...a.capabilities,'hr:read']},v.employee,v.date);ok(emp?.status==='Active','Employee not active on expense date');
+ const seen=new Set();let total=0;
+ const lines=v.lines.map(r=>{ok(exact(r,['account','amountMinor'])&&key(r.account)&&money(r.amountMinor)&&!seen.has(r.account)&&r.account!=='5101','Invalid employee expense line');seen.add(r.account);ac(db,a,r.account,['Expense'],['ordinary']);total+=r.amountMinor;ok(money(total),'Claim amount limit');return {account:r.account,debit:r.amountMinor,credit:0};}).sort((x,y)=>x.account<y.account?-1:x.account>y.account?1:0);
+ const receiptKey=JSON.stringify([v.payee.normalize('NFKC').toLowerCase().replace(/\s+/g,' '),v.reference.normalize('NFKC').toLowerCase().replace(/\s+/g,' ')]);
+ return {employee:v.employee,employeeName:emp.name,department:emp.department,receiptKey,amountMinor:total,lines};
+}
+export function submitEmployeeClaim(db,a,v,created=new Date().toISOString()){
+ auth(a);
+ return db.transaction(()=>{
+  const old=existing(db,a,'h_claim',v);if(old)return old;const p=plan(db,a,v);
+  ok(!read(db,a,'h_claim','receipt_key',p.receiptKey)&&!read(db,a,'e_expense','receipt_key',p.receiptKey),'Duplicate expense receipt');
+  const n=db.rows('SELECT COUNT(*) n FROM h_claim WHERE tenant=?',a.tenant)[0].n+1;ok(n<=1000,'Claim capacity reached');const id='EC-'+String(n).padStart(8,'0');
+  db.run('INSERT INTO h_claim VALUES(?,?,?,?,?,?,?,?,?)',a.tenant,id,v.employee,v.requestId,p.receiptKey,canonical(v),canonical(p),a.login,created);
+  return {...read(db,a,'h_claim','id',id),replayed:false};
+ });
+}
+function ensureControl(db,a,id,restore=false){
+ ac(db,a,id,['Liability'],['ordinary']);
+ const old=db.rows('SELECT account FROM h_claim_control WHERE tenant=?',a.tenant)[0];if(old){ok(old.account===id,'Reimbursement control cannot change');return;}
+ ok(!db.rows('SELECT 1 FROM h_payroll_control WHERE tenant=? AND account=?',a.tenant,id).length,'Payroll and reimbursement controls must differ');
+ if(!restore)ok(!db.rows('SELECT 1 FROM g_line WHERE tenant=? AND account=? LIMIT 1',a.tenant,id).length,'Reimbursement payable must be unused');
+ db.run('INSERT INTO h_claim_control VALUES(?,?)',a.tenant,id);
+}
+function journal(db,a,cmd,restore=null){
+ db.run('INSERT INTO h_claim_intent VALUES(?,?,?)',a.tenant,cmd.requestId,canonical(cmd));
+ if(restore?.journal){const j=readJournal(db,a,restore.journal);ok(j?.payload===canonical(cmd),'Employee claim journal parity mismatch');return j;}
+ const j=postGeneralJournal(nested(db),a,cmd);ok(!j.replayed,'Claim journal request conflict');return j;
+}
+export function decideEmployeeClaim(db,a,v,restore=null){
+ auth(a);const approve=v?.kind==='Approve';ok(exact(v,approve?['requestId','claim','date','kind','payableAccount','reason']:['requestId','claim','date','kind','reason'])&&key(v.requestId)&&key(v.claim)&&date(v.date)&&['Approve','Reject'].includes(v.kind)&&txt(v.reason,256)&&(!approve||key(v.payableAccount)),'Invalid claim decision');
+ return db.transaction(()=>{
+  const old=existing(db,a,'h_claim_decision',v);if(old)return old;
+  const c=read(db,a,'h_claim','id',v.claim);ok(c&&!read(db,a,'h_claim_decision','claim',v.claim)&&v.date>=JSON.parse(c.input).date,'Invalid or decided claim');
+  let j=null;const p=JSON.parse(c.result);
+  if(approve){ensureControl(db,a,v.payableAccount,!!restore);const lines=[...p.lines,{account:v.payableAccount,debit:0,credit:p.amountMinor}];j=journal(db,a,{requestId:v.requestId,kind:'Manual Journal',date:v.date,memo:'Employee claim '+v.claim,lines,original:null},restore);}
+  db.run('INSERT INTO h_claim_decision VALUES(?,?,?,?,?,?,?,?)',a.tenant,c.id,v.requestId,v.kind,j?.id??null,canonical(v),a.login,j?.created??restore?.created??new Date().toISOString());
+  return {...read(db,a,'h_claim_decision','claim',c.id),replayed:false};
+ });
+}
+function outstanding(db,a,claim){
+ const c=read(db,a,'h_claim','id',claim),d=read(db,a,'h_claim_decision','claim',claim);
+ if(!c||d?.kind!=='Approve'||read(db,a,'h_claim_void','claim',claim))return null;
+ const n=JSON.parse(c.result).amountMinor-db.rows('SELECT COALESCE(SUM(amount),0) n FROM h_claim_payment WHERE tenant=? AND claim=?',a.tenant,claim)[0].n;ok(Number.isSafeInteger(n)&&n>=0,'Invalid reimbursement outstanding');return n;
+}
+export function payEmployeeClaim(db,a,v,restore=null){
+ auth(a);ok(exact(v,['requestId','claim','date','account','amountMinor'])&&key(v.requestId)&&key(v.claim)&&date(v.date)&&key(v.account)&&money(v.amountMinor),'Invalid claim reimbursement');
+ return db.transaction(()=>{
+  const old=existing(db,a,'h_claim_payment',v);if(old)return old;
+  const n=outstanding(db,a,v.claim),d=read(db,a,'h_claim_decision','claim',v.claim);ok(n!==null&&v.amountMinor<=n&&v.date>=JSON.parse(d.input).date,'Reimbursement exceeds outstanding or invalid date');
+  ac(db,a,v.account,['Asset'],['cash','bank']);const ctl=db.rows('SELECT account FROM h_claim_control WHERE tenant=?',a.tenant)[0];ok(ctl,'Missing reimbursement control');
+  const j=journal(db,a,{requestId:v.requestId,kind:'Manual Journal',date:v.date,memo:'Employee reimbursement '+v.claim,lines:[{account:ctl.account,debit:v.amountMinor,credit:0},{account:v.account,debit:0,credit:v.amountMinor}],original:null},restore);
+  db.run('INSERT INTO h_claim_payment VALUES(?,?,?,?,?,?,?,?)',a.tenant,j.id,v.claim,v.requestId,v.amountMinor,canonical(v),a.login,j.created);return {...read(db,a,'h_claim_payment','id',j.id),replayed:false};
+ });
+}
+export function voidEmployeeClaim(db,a,v,restore=null){
+ auth(a);ok(exact(v,['requestId','claim','date','reason'])&&key(v.requestId)&&key(v.claim)&&date(v.date)&&txt(v.reason,256),'Invalid claim void');
+ return db.transaction(()=>{
+  const old=existing(db,a,'h_claim_void',v);if(old)return old;
+  const d=read(db,a,'h_claim_decision','claim',v.claim),n=outstanding(db,a,v.claim);ok(d?.kind==='Approve'&&n!==null&&v.date>=JSON.parse(d.input).date,'Invalid claim to void');
+  ok(!read(db,a,'h_claim_payment','claim',v.claim),'Paid claim requires payment correction');
+  const j=journal(db,a,{requestId:v.requestId,kind:'Reversal',date:v.date,memo:'Employee claim void '+v.claim,lines:[],original:d.journal},restore);
+  db.run('INSERT INTO h_claim_void VALUES(?,?,?,?,?,?,?)',a.tenant,j.id,v.claim,v.requestId,canonical(v),a.login,j.created);return {...read(db,a,'h_claim_void','id',j.id),replayed:false};
+ });
+}
+export function employeeClaims(db,a){auth(a);return db.rows('SELECT * FROM h_claim WHERE tenant=? ORDER BY id DESC',a.tenant).map(c=>({...c,details:JSON.parse(c.input),calculation:JSON.parse(c.result),decision:read(db,a,'h_claim_decision','claim',c.id)??null,voided:read(db,a,'h_claim_void','claim',c.id)??null,remainingMinor:outstanding(db,a,c.id),payments:db.rows('SELECT * FROM h_claim_payment WHERE tenant=? AND claim=? ORDER BY id',a.tenant,c.id)}));}

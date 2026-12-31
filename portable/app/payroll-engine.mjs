@@ -35,6 +35,7 @@ function accountType(db,a,id,roots,controls){const r=account(db,a,id);ok(r?.acti
 function ensureControl(db,a,id,restoring=false){
  accountType(db,a,id,['Liability'],['ordinary']);
  const old=control(db,a);if(old){ok(old.account===id,'Payroll control account cannot change');return;}
+ if(db.rows("SELECT 1 FROM sqlite_master WHERE type='table' AND name='h_claim_control'").length)ok(!db.rows('SELECT 1 FROM h_claim_control WHERE tenant=? AND account=?',a.tenant,id).length,'Payroll and reimbursement controls must differ');
  if(!restoring)ok(!db.rows('SELECT 1 FROM g_line WHERE tenant=? AND account=? LIMIT 1',a.tenant,id).length,'Payroll payable account must be unused');
  db.run('INSERT INTO h_payroll_control VALUES(?,?)',a.tenant,id);
 }
