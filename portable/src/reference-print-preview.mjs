@@ -38,3 +38,15 @@ export function renderReferencePrintPreview(doc,auth){
  +'<table class="items"><colgroup><col><col><col><col><col><col></colgroup><thead><tr><th colspan="6" class="repeat-banner">'+banner+' · <span dir="ltr">'+esc(doc.id)+'</span></th></tr><tr><th>#</th><th>الصنف / Item</th><th>الكمية / Qty</th><th>'+(inclusive?'السعر شامل / Rate incl. VAT':'السعر / Rate')+'</th><th>'+(inclusive?'المبلغ شامل / Amount incl. VAT':'المبلغ / Amount')+'</th><th>الصافي / Net</th></tr></thead><tbody>'+rows+'</tbody></table>'
  +'<table class="totals"><thead><tr><th colspan="2" class="repeat-banner">'+banner+' · <span dir="ltr">'+esc(doc.id)+'</span></th></tr></thead><tbody>'+totals+'</tbody></table><p class="footer">'+footer+'</p></body></html>';
 }
+
+// Internal voucher, with the same authorization and integer monetary
+// formatting as the posted invoice preview. No fabricated signatures.
+export function renderReferencePaymentVoucher(doc,auth){
+ check(doc&&auth&&doc.tenant===auth.tenant&&auth.capabilities?.includes('print:preview'),'Print access denied');
+ check(doc.currency==='SAR'&&['Pay','Receive'].includes(doc.direction)&&cents(doc.amountMinor)>0,'Invalid payment voucher');
+ for(const k of ['company','id','party','invoice'])short(doc[k]);
+ check(typeof doc.date==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(doc.date)&&Number.isFinite(Date.parse(doc.date))&&new Date(doc.date).toISOString().slice(0,10)===doc.date,'Invalid document date');
+ const title=doc.direction==='Pay'?'سند صرف / Payment Voucher':'سند قبض / Receipt Voucher';
+ const cells=[['رقم السند / Voucher',doc.id],['التاريخ / Date',doc.date],['الطرف / Party',doc.party],['مرجع الفاتورة / Invoice',doc.invoice]];
+ return '<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>'+esc(doc.id)+'</title><style>@page{size:A4;margin:12mm}body{font:12pt Arial,sans-serif;color:#29231b;margin:0}header{border-bottom:2px solid #9b7852;display:flex;justify-content:space-between;gap:12px;padding:8px 0}h1{color:#5c4025;font-size:20pt;margin:0}h2{font-size:14pt}section{border:1px solid #d6cab9;padding:12px;margin:12px 0;display:grid;grid-template-columns:1fr 1fr;gap:16px;break-inside:avoid}small{color:#685846;display:block}strong{overflow-wrap:anywhere}.total{background:#efe5d2;font-size:18pt;font-weight:bold;padding:12px;display:flex;justify-content:space-between}.notice{color:#7f3018;font-size:10pt;margin:12px 0}.footer{margin-top:16px;font-size:10pt;color:#685846}</style></head><body><header><div><h1>NEXT ERP</h1><h2>'+esc(doc.company)+'</h2></div><h2>'+title+'</h2></header><p class="notice">مستند داخلي من مساحة العمل / INTERNAL DOCUMENT — NOT A TAX INVOICE</p><section>'+cells.map(([label,value])=>'<div><small>'+label+'</small><strong dir="auto">'+esc(value)+'</strong></div>').join('')+'</section><div class="total"><span>المبلغ / Amount</span><span dir="ltr">SAR '+money(doc.amountMinor)+'</span></div><p class="footer">المبلغ مرتبط بقيد مرحل في النظام. / Amount from the posted payment ledger.</p></body></html>';
+}

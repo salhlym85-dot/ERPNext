@@ -2,8 +2,8 @@
 // directory, never accepted from browser input. All financial mutations
 // delegate to the same transactional portable engine verified against native
 // ERPNext. Actor/file namespaces and row tenant keys both isolate data.
-import {initializePosting,postReferenceInvoice,postReferenceReceipt,postReferenceReturn,invoiceOutstanding,referenceReturnBalance} from '../src/reference-posting.mjs';
-import {renderReferencePrintPreview} from '../src/reference-print-preview.mjs';
+import {initializePosting,postReferenceInvoice,postReferenceReceipt,postReferenceSupplierPayment,postReferenceReturn,invoiceOutstanding,referenceReturnBalance} from '../src/reference-posting.mjs';
+import {renderReferencePrintPreview,renderReferencePaymentVoucher} from '../src/reference-print-preview.mjs';
 const ok=(v,msg)=>{if(!v)throw Error(msg);};
 const code=v=>{ok(typeof v==='string'&&/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,95}$/.test(v),'Invalid code');return v;};
 const text=(v,max=120)=>{ok(typeof v==='string'&&v.trim().length>0&&v.trim().length<=max&&!/[\u0000-\u001f\u007f]/.test(v),'Invalid text');return v.trim();};
@@ -12,8 +12,8 @@ const exact=(v,keys)=>v&&typeof v==='object'&&!Array.isArray(v)&&Object.keys(v).
 const iso=v=>{ok(typeof v==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(v)&&Number.isFinite(Date.parse(v))&&new Date(v).toISOString().slice(0,10)===v,'Invalid date');return v;};
 const taxId=v=>{v=optional(v,15);ok(!v||/^3\d{13}3$/.test(v),'Invalid VAT number format');return v;};
 const ACCOUNTS={receivable:'1101 - ذمم العملاء',payable:'2101 - ذمم الموردين',cash:'1102 - الصندوق',revenue:'4101 - إيرادات المبيعات',expense:'5101 - تكلفة المبيعات والمشتريات',outputTax:'2102 - ضريبة المخرجات',inputTax:'1104 - ضريبة المدخلات',inventory:'1103 - المخزون'};
-const ALL=['profile','master','sales','purchasing','accounting','receipt','return','backup','team'];
-const CAP={owner:ALL,accountant:['sales','purchasing','accounting','receipt','return'],sales:['sales'],purchasing:['purchasing'],viewer:[]};
+const ALL=['profile','master','sales','purchasing','accounting','receipt','supplierPayment','return','backup','team'];
+const CAP={owner:ALL,accountant:['sales','purchasing','accounting','receipt','supplierPayment','return'],sales:['sales'],purchasing:['purchasing'],viewer:[]};
 const isoNow=()=>new Date().toISOString();
 const can=(a,c)=>CAP[a?.role]?.includes(c)===true;
 function actor(a){ok(a&&typeof a.login==='string'&&/^WS-[a-f0-9-]{36}$/.test(a.tenant)&&Object.hasOwn(CAP,a.role),'Permission denied');return a;}
@@ -109,6 +109,16 @@ export function issueReceipt(db,a,v){
   record(db,a,requestId,alloc,JSON.parse(m.party_json),JSON.parse(m.company_json),[],'receipt.post');return result;
  });
 }
+export function issueSupplierPayment(db,a,v){
+ need(a,'supplierPayment');ok(exact(v,['requestId','invoice','amountMinor','date'])&&Number.isSafeInteger(v.amountMinor),'Invalid supplier payment');
+ const date=iso(v.date),requestId=code(v.requestId),invoice=code(v.invoice);
+ return db.transaction(()=>{
+  const c=company(db,a),m=meta(db,a,invoice);ok(m,'Unknown invoice');
+  const alloc=allocate(db,a,requestId,v,'PV',date);withinQuota(db,a,alloc);
+  const result=postReferenceSupplierPayment(nested(db),authority(db,a,c),{id:alloc.id,invoice,date,amountMinor:v.amountMinor});
+  record(db,a,requestId,alloc,JSON.parse(m.party_json),JSON.parse(m.company_json),[],'supplier.payment');return result;
+ });
+}
 export function issueReturn(db,a,v){
  need(a,'return');ok(exact(v,['requestId','original','date','lines'])&&Array.isArray(v.lines)&&v.lines.length>0&&v.lines.length<=100,'Invalid return');
  const date=iso(v.date),requestId=code(v.requestId),original=code(v.original);
@@ -126,7 +136,7 @@ function docs(db,a,c){
  const auth=authority(db,a,c);
  return db.rows('SELECT d.id,d.kind,d.date,d.result,m.party_json,m.lines_json,m.actor,m.created FROM p_doc d JOIN w_meta m ON m.tenant=d.tenant AND m.id=d.id WHERE d.tenant=? AND d.sealed=1 ORDER BY d.rowid DESC',a.tenant).filter(r=>canSee(a,r.kind)).map(r=>{
   const result=JSON.parse(r.result),note=['Sales Return','Purchase Return'].includes(r.kind),invoice=['Sales Invoice','Purchase Invoice'].includes(r.kind);
-  return {id:r.id,kind:r.kind,date:r.date,party:JSON.parse(r.party_json),lines:JSON.parse(r.lines_json),calculation:result.calculation??null,outstanding:invoice?invoiceOutstanding(db,auth,r.id):note?referenceReturnBalance(db,auth,r.id):null,original:result.original??result.ple?.invoice??null,gl:financial(a)?result.gl:[],stocks:financial(a)?result.stocks??(result.stock?[result.stock]:[]):[],amountMinor:r.kind==='Payment Entry'?Math.abs(result.ple.amountMinor):null,returnedLines:result.returnLink?.lines??[]};
+  return {id:r.id,kind:r.kind,date:r.date,party:JSON.parse(r.party_json),lines:JSON.parse(r.lines_json),calculation:result.calculation??null,outstanding:invoice?invoiceOutstanding(db,auth,r.id):note?referenceReturnBalance(db,auth,r.id):null,original:result.original??result.ple?.invoice??null,gl:financial(a)?result.gl:[],stocks:financial(a)?result.stocks??(result.stock?[result.stock]:[]):[],amountMinor:r.kind==='Payment Entry'?Math.abs(result.ple.amountMinor):null,paymentType:r.kind==='Payment Entry'?(result.paymentType??'Receive'):null,returnedLines:result.returnLink?.lines??[]};
  });
 }
 export function workspaceState(db,a){
@@ -139,8 +149,9 @@ export function workspaceState(db,a){
 }
 export function workspacePrint(db,a,id){
  actor(a);code(id);const d=db.rows('SELECT kind,date,result FROM p_doc WHERE tenant=? AND id=? AND sealed=1',a.tenant,id)[0],m=meta(db,a,id);
- if(!d||!m||!canSee(a,d.kind)||d.kind==='Payment Entry')return null;
+ if(!d||!m||!canSee(a,d.kind) )return null;
  const r=JSON.parse(d.result),c=r.calculation,party=JSON.parse(m.party_json),company=JSON.parse(m.company_json),lines=JSON.parse(m.lines_json);
+ if(d.kind==='Payment Entry')return renderReferencePaymentVoucher({tenant:a.tenant,id,date:d.date,company:company.legal_name,party:party.name,invoice:r.ple.invoice,amountMinor:Math.abs(r.ple.amountMinor),direction:r.paymentType??'Receive',currency:'SAR'},{tenant:a.tenant,capabilities:['print:preview']});
  const source=db.rows('SELECT payload FROM p_doc WHERE tenant=? AND id=?',a.tenant,r.original??id)[0],p=JSON.parse(source.payload);
  return renderReferencePrintPreview({operationalWorkspace:true,tenant:a.tenant,id,date:d.date,type:d.kind,currency:'SAR',company:company.legal_name,party:party.name,original:r.original,subtotalMinor:c.subtotalMinor,discountMinor:c.discountMinor,netMinor:c.netMinor,taxMinor:c.taxMinor,totalMinor:c.totalMinor,taxInclusive:p.command.included===true,lines:lines.map((l,i)=>({code:l.item,name:l.name,uom:l.uom,qty:l.quantity,unitMinor:c.lines[i].unitMinor,amountMinor:c.lines[i].amountMinor,netMinor:c.lines[i].netMinor}))},{tenant:a.tenant,capabilities:['print:preview']});
 }
@@ -196,10 +207,10 @@ export function restoreWorkspace(db,a,archive){
    insertRow(db,'w_item',mapped(r));
   }
   const auditRows=data.w_audit.slice().sort((x,y)=>x.seq-y.seq);
-  const actions=['company.create','company.update','warehouse.save','party.save','item.save','invoice.post','receipt.post','return.post','backup.restore'];
+  const actions=['company.create','company.update','warehouse.save','party.save','item.save','invoice.post','receipt.post','supplier.payment','return.post','backup.restore'];
   ok(auditRows.length>0&&auditRows[0].action==='company.create','Invalid archive audit history');
   for(let i=0;i<auditRows.length;i++){const r=auditRows[i];ok(r.seq===i+1&&actions.includes(r.action)&&typeof r.actor==='string'&&r.actor.length>0&&r.actor.length<=120&&typeof r.entity==='string'&&r.entity.length>0&&r.entity.length<=256&&validTime(r.created),'Invalid archive audit sequence');}
-  const events=auditRows.filter(r=>['invoice.post','receipt.post','return.post'].includes(r.action));
+  const events=auditRows.filter(r=>['invoice.post','receipt.post','supplier.payment','return.post'].includes(r.action));
   ok(events.length===data.p_doc.length&&data.w_meta.length===events.length&&data.w_request.length===events.length&&new Set(events.map(r=>r.entity)).size===events.length,'Invalid archive document history');
   const sourceDocs=new Map(data.p_doc.map(r=>[r.id,r])),requests=new Map(data.w_request.map(r=>[r.doc,r])),metas=new Map(data.w_meta.map(r=>[r.id,r]));
   ok(sourceDocs.size===events.length&&requests.size===events.length&&metas.size===events.length,'Duplicate archive document metadata');
@@ -221,11 +232,12 @@ export function restoreWorkspace(db,a,archive){
     }
     alloc=allocate(db,a,req.request,v,d.kind==='Sales Invoice'?'SI':'PI',iso(v.date));
     result=postReferenceInvoice(nested(db),auth,{id:alloc.id,kind:v.kind,date:v.date,lines:v.lines,discount:v.discount,included:v.included});
-   }else if(e.action==='receipt.post'){
+   }else if(e.action==='receipt.post'||e.action==='supplier.payment'){
+    const supplier=e.action==='supplier.payment';
     ok(allKeys(v,['requestId','invoice','amountMinor','date'])&&d.kind==='Payment Entry'&&Number.isSafeInteger(v.amountMinor)&&display.length===0,'Invalid archive receipt');
     const prior=meta(db,a,code(v.invoice));ok(prior&&same(JSON.parse(prior.party_json),mapped(party))&&same(JSON.parse(prior.company_json),mapped(snapshot)),'Invalid archived receipt reference');
-    alloc=allocate(db,a,req.request,v,'RC',iso(v.date));
-    result=postReferenceReceipt(nested(db),auth,{id:alloc.id,invoice:v.invoice,date:v.date,amountMinor:v.amountMinor});
+    alloc=allocate(db,a,req.request,v,supplier?'PV':'RC',iso(v.date));
+    result=(supplier?postReferenceSupplierPayment:postReferenceReceipt)(nested(db),auth,{id:alloc.id,invoice:v.invoice,date:v.date,amountMinor:v.amountMinor});
    }else{
     ok(allKeys(v,['requestId','original','date','lines'])&&['Sales Return','Purchase Return'].includes(d.kind)&&Array.isArray(v.lines)&&v.lines.length>0&&v.lines.length<=100,'Invalid archive return');
     const prior=meta(db,a,code(v.original)),origin=sourceDocs.get(v.original);

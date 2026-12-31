@@ -67,3 +67,17 @@ monthly automation, attachment recovery, production tenancy or ZATCA recovery.
 Cloudflare Preview data persists between updates in the same Preview but can
 be deleted by the hosting provider's preview lifecycle. Use test data until
 the production hosting and full-scale recovery policies are verified.
+
+### Customer receipts and supplier payments
+A posted, positive, single-invoice SAR supplier payment is now supported
+alongside customer receipts, with distinct PV/RC numbering and printable
+internal bilingual vouchers. The supplier payment's payable debit, cash
+credit and negative allocated Payment Ledger amount follow the native
+ERPNext Payment Entry party/bank GL functions and
+`erpnext/accounts/utils.py:get_payment_ledger_entries` source contract.
+Tests cover partial/full allocation, idempotency, overpayment, incorrect
+invoice type, authorization, recovery and real browser flows. This release
+has source-contract and portable engine tests; a fresh submitted native
+supplier Payment Entry parity fixture remains outstanding. Bank choice,
+multi-invoice allocations, reconciliation, opening balances, advances and
+tax-deducted payments are not included yet.

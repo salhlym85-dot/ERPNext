@@ -63,13 +63,30 @@ try{
  assert.equal((await data('restore',reexport,third)).result.restored,5);
  assert.deepEqual((await state(third)).ledger,(await state(other)).ledger);
  assert.equal((await state(third)).stocks[0].qty,8);
+ const supplierInvoice=(await state(third)).documents.find(d=>d.kind==='Purchase Invoice');
+ const pay={requestId:'supplier-pay',invoice:supplierInvoice.id,date,amountMinor:10000};
+ const paid=await data('supplier-payment',pay,third);assert.equal(paid.result.id,'PV-2026-000001');assert.equal(paid.result.paymentType,'Pay');
+ assert.deepEqual(paid.result.gl,[{account:'2101 - ذمم الموردين',debit:10000,credit:0},{account:'1102 - الصندوق',debit:0,credit:10000}]);
+ assert.equal(paid.result.ple.amountMinor,-10000);assert.equal((await data('supplier-payment',pay,third)).result.replayed,true);
+ const paidState=await state(third);assert.equal(paidState.documents.find(d=>d.id===supplierInvoice.id).outstanding,supplierInvoice.outstanding-10000);assert.equal(paidState.ledger.reduce((n,r)=>n+r.debit-r.credit,0),0);
+ assert.equal((await req('/api/supplier-payment','POST',{...pay,requestId:'overpayment',amountMinor:9999999},third)).status,409);
+ assert.equal((await req('/api/supplier-payment','POST',{...pay,requestId:'wrong-party',invoice:doc.id},third)).status,409);
+ assert.deepEqual(await state(third),paidState);
+ const pv=await req('/api/print/'+paid.result.id,'GET',undefined,third);assert.equal(pv.status,200);assert.match(await pv.text(),/Payment Voucher/);
+ assert.equal((await req('/api/print/'+paid.result.id)).status,404);
+ const supplierArchive=await (await req('/api/export','GET',undefined,third)).json();
+ const reg4=await post('register',{login:'owner4'},'');const fourth=reg4.headers.get('set-cookie').split(';')[0];
+ assert.equal((await data('restore',supplierArchive,fourth)).result.restored,6);
+ assert.deepEqual((await state(fourth)).ledger,paidState.ledger);
+ assert.equal((await state(fourth)).documents.find(d=>d.id===paid.result.id).paymentType,'Pay');
 
- const member=await data('member/create',{login:'salesperson',role:'sales'});const memberLogin=await post('login',{login:'salesperson',key:member.key},'');const m=memberLogin.headers.get('set-cookie').split(';')[0];const ms=await state(m);assert.equal(ms.ledger.length,0);assert.equal(ms.documents.length,2);assert.equal((await req('/api/export','GET',undefined,m)).status,403);assert.equal((await req('/api/restore','POST',exp,m)).status,403);
+
+ const member=await data('member/create',{login:'salesperson',role:'sales'});const memberLogin=await post('login',{login:'salesperson',key:member.key},'');const m=memberLogin.headers.get('set-cookie').split(';')[0];const ms=await state(m);assert.equal(ms.ledger.length,0);assert.equal(ms.documents.length,2);assert.equal((await req('/api/export','GET',undefined,m)).status,403);assert.equal((await req('/api/restore','POST',exp,m)).status,403);assert.equal((await req('/api/supplier-payment','POST',pay,m)).status,403);
  assert.equal((await req('/api/company','POST',{name:'tamper'},m)).status,403);
  await data('member/deactivate',{login:'salesperson'});assert.equal((await req('/api/state','GET',undefined,m)).status,401);
  await post('logout',{},cookie);assert.equal((await req('/api/state')).status,401);
  const login=await post('login',{login:'owner',key:account.key},'');cookie=login.headers.get('set-cookie').split(';')[0];assert.deepEqual(await state(),st);
- await mf.dispose();mf=start();assert.deepEqual(await state(),st);assert.equal((await state(other)).documents.length,5);
+ await mf.dispose();mf=start();assert.deepEqual(await state(),st);assert.equal((await state(other)).documents.length,5);assert.deepEqual((await state(fourth)).ledger,paidState.ledger);
  if(process.env.NEXT_BROWSER_PROOF==='1'){const url=String(await mf.ready).replace('0.0.0.0','127.0.0.1');const r=await promisify(execFile)('python3',[join(here,'workspace-browser.py'),url],{cwd:repo,maxBuffer:1024*1024,timeout:90000});console.log(r.stdout);}
- console.log('PASS: persistent workspace signup, invoice, return, printing, immutable historical names, encrypted archive restore replay, tamper rejection/empty-only/role/tenant isolation, re-export/recovery, post-recovery sequence, logout and restart');
+ console.log('PASS: persistent workspace signup, invoice, return, supplier payment, voucher print, immutable historical names, encrypted archive restore replay, tamper rejection/empty-only/role/tenant isolation, re-export/recovery, post-recovery sequence, logout and restart');
 }finally{await mf?.dispose();rmSync(root,{recursive:true,force:true});}

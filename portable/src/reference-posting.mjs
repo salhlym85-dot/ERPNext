@@ -346,6 +346,27 @@ export function postReferenceReceipt(db,a,command){
 }
 
 
+// Bounded positive supplier payment, same-currency cash, one posted invoice.
+// Native ERPNext Payment Entry.add_party_gl_entries debits the supplier on
+// Pay; add_bank_gl_entries credits the cash/bank account. Native
+// get_payment_ledger_entries computes Payable amounts as credit - debit.
+export function postReferenceSupplierPayment(db,a,command){
+ OK(command&&typeof command==="object"&&!Array.isArray(command),"Invalid supplier payment");
+ const {id:doc,date,invoice,amountMinor}=command;id(doc);id(invoice);authority(a,"payment:post",date);currency(a);
+ OK(Object.keys(command).every(k=>["id","date","invoice","amountMinor"].includes(k))&&cents(amountMinor)>0,"Unsupported supplier payment");
+ const payload=JSON.stringify({doc,date,invoice,amountMinor,paymentType:"Pay",accounts:a.accounts});
+ return db.transaction(()=>{
+  const prior=existing(db,a,doc,payload);if(prior)return prior;
+  const d=db.rows("SELECT date,kind,sealed FROM p_doc WHERE tenant=? AND id=?",a.tenant,invoice)[0];
+  OK(d?.sealed===1&&d.kind==="Purchase Invoice"&&date>=d.date,"Unknown or future payable");
+  const outstanding=db.rows("SELECT COALESCE(SUM(amount),0) AS amount FROM p_ple WHERE tenant=? AND invoice=?",a.tenant,invoice)[0].amount;
+  OK(cents(outstanding)>=amountMinor,"Payment exceeds outstanding");
+  const result={id:doc,kind:"Payment Entry",paymentType:"Pay",date,gl:[line(account(a,"payable"),amountMinor,0),line(account(a,"cash"),0,amountMinor)],ple:{invoice,account:account(a,"payable"),amountMinor:-amountMinor},stock:null};
+  return persist(db,a,doc,"Payment Entry",date,payload,result);
+ });
+}
+
+
 // A linked native return creates a separate negative Payment Ledger balance;
 // do not silently allocate it against the original invoice or receipt.
 export function postReferenceReturn(db,a,command){

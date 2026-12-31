@@ -16,7 +16,7 @@ async function api(path,input){const r=await fetch('/api/'+path,input===undefine
 const errs={'Insufficient stock':'الكمية المتاحة في المخزون غير كافية','Permission denied':'لا توجد صلاحية لهذا الإجراء','Invalid VAT number format':'الرقم الضريبي غير مطابق للصيغة المطلوبة'};
 const requests=new Map();
 async function requestIdentity(path,input){
- if(!['invoice','receipt','return'].includes(path))return null;
+ if(!['invoice','receipt','supplier-payment','return'].includes(path))return null;
  const {requestId,...payload}=input;
  const bytes=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify([state.user.login,path,payload])));
  const key='next.pending.'+Array.from(new Uint8Array(bytes),n=>n.toString(16).padStart(2,'0')).join('');
@@ -43,7 +43,20 @@ for(const n of [party,day,discount,tax])n.querySelector('input,select').onchange
 const lines=table(['الصنف','الكمية','سعر الوحدة',''],d.lines.map((r,i)=>{const item=select('item','',[['','اختر الصنف'],...state.items.map(x=>[x.code,x.name])],r.item).querySelector('select'),q=field('quantity','',r.quantity).querySelector('input'),p=field('unitPrice','',r.unitPrice).querySelector('input');item.onchange=()=>r.item=item.value;q.oninput=()=>r.quantity=q.value;p.oninput=()=>r.unitPrice=p.value;return [item,q,p,btn('حذف',()=>{if(d.lines.length>1){d.lines.splice(i,1);draw();}})];}));lines.classList.add('wide');f.append(lines,btn('إضافة بند',()=>{if(d.lines.length<100){d.lines.push({item:'',quantity:'1',unitPrice:'0'});draw();}}));const submit=btn('ترحيل وحفظ',()=>{},true);submit.type='submit';f.append(submit,btn('إلغاء',()=>{draft=null;draw();}));f.onsubmit=e=>{e.preventDefault();const data={...d,lines:d.lines.map(r=>{const i=state.items.find(x=>x.code===r.item);return {...r,...(i?.stock?{warehouse:i.warehouse}:{})};})};save('invoice',data,()=>draft=null);};root.append(section('بيانات المستند',f));}
 function documentDetail(d){root.append(section(d.id,E('p',kind[d.kind]+' · '+d.party.name+' · '+d.date),table(['الصنف','الكمية','السعر'],d.lines.map(l=>[l.name,l.quantity,l.unitPrice])),table(['الصافي','الضريبة','الإجمالي','المتبقي'],[[money(d.calculation.netMinor),money(d.calculation.taxMinor),money(d.calculation.totalMinor),money(d.outstanding)]]),btn('معاينة وطباعة',()=>window.open('/api/print/'+encodeURIComponent(d.id),'_blank','noopener')),btn('رجوع',()=>{detail=null;draw();})));if(d.gl.length)root.append(section('القيود المرتبطة',table(['الحساب','مدين','دائن'],d.gl.map(g=>[g.account,money(g.debit),money(g.credit)]))));if(can('return')&&['Sales Invoice','Purchase Invoice'].includes(d.kind)){const fields=d.lines.map((l,i)=>field('line'+i,l.name+' · '+l.quantity,'0'));root.append(section('إشعار تصحيح / مرتجع',form([field('date','التاريخ',date(),'date'),...fields],v=>{const lines=d.lines.map((_,i)=>({originalLineIndex:i,quantity:v['line'+i]})).filter(x=>Number(x.quantity)>0);save('return',{requestId:'REQ-'+crypto.randomUUID(),original:d.id,date:v.date,lines},()=>detail=null);},'ترحيل المرتجع')));}}
 function accounting(){root.append(heading(labels.accounting,'ميزان المراجعة استنادًا إلى القيود المرحلة'),section('ميزان المراجعة',table(['الحساب','مدين','دائن'],[...state.ledger.map(l=>[l.account,money(l.debit),money(l.credit)]),['الإجمالي',money(state.ledger.reduce((n,l)=>n+l.debit,0)),money(state.ledger.reduce((n,l)=>n+l.credit,0))]])));}
-function payments(){root.append(heading(labels.payments,'السندات القبض المرتبطة بفواتير المبيعات'));const invoices=state.documents.filter(d=>d.kind==='Sales Invoice'&&d.outstanding>0);if(can('receipt')&&invoices.length)root.append(section('سند جديد',form([select('invoice','المستند',invoices.map(d=>[d.id,d.id+' · '+d.party.name+' · '+money(d.outstanding)])),field('date','التاريخ',date(),'date'),field('amount','المبلغ بالريال')],v=>{if(!/^\d+(\.\d{1,2})?$/.test(v.amount)){$('status').textContent='أدخل مبلغًا صحيحًا حتى منزلتين';return;}const [a,b='']=v.amount.split('.');const amountMinor=Number(a)*100+Number(b.padEnd(2,'0'));save('receipt',{requestId:'REQ-'+crypto.randomUUID(),invoice:v.invoice,date:v.date,amountMinor});},'ترحيل السند')));root.append(section('السندات',table(['الرقم','التاريخ','الجهة','مرجع الفاتورة','المبلغ'],state.documents.filter(d=>d.kind==='Payment Entry').map(d=>[d.id,d.date,d.party.name,d.original,money(d.amountMinor)]))));}
+function payments(){
+ root.append(heading(labels.payments,'سندات القبض والصرف المرتبطة بالفواتير، وترحيل القيود مباشرة'));
+ const receipts=state.documents.filter(d=>d.kind==='Sales Invoice'&&d.outstanding>0),payables=state.documents.filter(d=>d.kind==='Purchase Invoice'&&d.outstanding>0);
+ function paymentForm(invoices,path,title){
+  return section(title,form([select('invoice','الفاتورة',invoices.map(d=>[d.id,d.id+' · '+d.party.name+' · '+money(d.outstanding)])),field('date','التاريخ',date(),'date'),field('amount','المبلغ بالريال')],v=>{
+   if(!/^\d+(\.\d{1,2})?$/.test(v.amount)){$('status').textContent='أدخل مبلغًا صحيحًا حتى منزلتين';return;}
+   const [a,b='']=v.amount.split('.'),amountMinor=Number(a)*100+Number(b.padEnd(2,'0'));
+   save(path,{requestId:'REQ-'+crypto.randomUUID(),invoice:v.invoice,date:v.date,amountMinor});
+  },path==='receipt'?'ترحيل سند القبض':'ترحيل سند الصرف'));
+ }
+ if(can('receipt')&&receipts.length)root.append(paymentForm(receipts,'receipt','سند قبض جديد'));
+ if(can('supplierPayment')&&payables.length)root.append(paymentForm(payables,'supplier-payment','سند صرف جديد'));
+ root.append(section('السندات',table(['الرقم','النوع','التاريخ','الجهة','مرجع الفاتورة','المبلغ',''],state.documents.filter(d=>d.kind==='Payment Entry').map(d=>[d.id,d.paymentType==='Pay'?'صرف':'قبض',d.date,d.party.name,d.original,money(d.amountMinor),btn('معاينة وطباعة',()=>window.open('/api/print/'+encodeURIComponent(d.id),'_blank','noopener'))]))));
+}
 function backupPanel(recover=false){
  const status=E('p','', 'workspace-status'),pass=field('passphrase','عبارة حماية النسخة (16 حرفًا فأكثر)','','password');
  const passInput=pass.querySelector('input');passInput.minLength=16;passInput.maxLength=256;passInput.autocomplete='new-password';
