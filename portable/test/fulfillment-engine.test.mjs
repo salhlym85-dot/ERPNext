@@ -124,7 +124,7 @@ test('workspace physical and invoice flow: partial procurement, reserved sale, e
   const si=issueFulfillment(db,owner,f('si',so,'Bill',[[0,4],[1,2]]));assert.equal(si.calculation.totalMinor,69000);assert.equal(si.stock,null);
   issueReceipt(db,owner,{requestId:'collect',invoice:si.id,amountMinor:9000,date});
   state=workspaceState(db,owner);assert.equal(state.stocks[0].qty,5);assert.equal(state.stocks[0].reserved,5);assert.equal(ledgerNet(state,'5101'),28000);assert.equal(ledgerNet(state,'4101'),-60000);assert.equal(state.documents.find(x=>x.id===si.id).outstanding,60000);assert.match(workspacePrint(db,owner,si.id),/Sales Invoice/);
-  const archive=workspaceExport(db,owner);assert.equal(archive.schemaVersion,14);
+  const archive=workspaceExport(db,owner);assert.equal(archive.schemaVersion,15);
   const bad=structuredClone(archive),bill=bad.data.w_fulfillment.find(x=>x.doc===pi1.id),result=JSON.parse(bill.result);result.allocations[0].links[0].quantity++;bill.result=JSON.stringify(result);
   assert.throws(()=>restoreWorkspace(db,recovery,bad),/Invalid archived fulfillment allocation/);assert.equal(workspaceState(db,recovery).company,null);
   const altered=structuredClone(archive);const consumed=altered.data.w_reservation.find(x=>x.invoice_doc===dn1.id);consumed.result=consumed.result.replace('"change":-4','"change":-3');
@@ -179,7 +179,7 @@ test('workspace financial cancellation reopens linked billing without reopening 
   const replacement=issueFulfillment(db,owner,f('replacement',po,'Bill',[[0,3]]));assert.equal(replacement.calculation.totalMinor,13800);
   assert.equal(ledgerNet(workspaceState(db,owner),'219999999'),0);assert.equal(workspaceState(db,owner).stocks[0].qty,10);
   assert.equal(ledgerNet(workspaceState(db,owner),'2101'),-46000);
-  const archive=workspaceExport(db,owner);assert.equal(archive.schemaVersion,14);
+  const archive=workspaceExport(db,owner);assert.equal(archive.schemaVersion,15);
   const bad=structuredClone(archive),r=bad.data.w_fulfillment_credit[0],value=JSON.parse(r.result);value.allocations[0].links[0].quantity++;r.result=JSON.stringify(value);
   assert.throws(()=>restoreWorkspace(db,recovery,bad),/Invalid archived fulfillment credit parity/);assert.equal(workspaceState(db,recovery).company,null);
   assert.equal(restoreWorkspace(db,recovery,archive).restored,4);
@@ -222,7 +222,7 @@ test('workspace physical returns after explicit credit, protect reservations, re
   assert.deepEqual(state.commercial.find(x=>x.id===so).fulfillment.find(x=>x.doc===sb.id).allocations,[{lineIndex:0,links:[{doc:replacement.id,quantity:2}]}]);
   assert.equal(ledgerNet(state,'5101'),16000);assert.equal(ledgerNet(state,'4101'),-40000);
   const before=workspaceExport(db,owner);
-  assert.equal(before.schemaVersion,14);
+  assert.equal(before.schemaVersion,15);
   const tamper=structuredClone(before),r=tamper.data.w_fulfillment_return.find(x=>x.doc===dr.id),o=JSON.parse(r.result);o.lines[0].quantity++;r.result=JSON.stringify(o);
   assert.throws(()=>restoreWorkspace(db,recovery,tamper),/Invalid archived physical return parity/);assert.equal(workspaceState(db,recovery).company,null);
   assert.equal(restoreWorkspace(db,recovery,before).restored,state.documents.length);

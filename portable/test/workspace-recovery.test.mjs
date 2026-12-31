@@ -81,3 +81,7 @@ test('v12 archive predating allocated payments remains readable',()=>{
 test('v13 archive predating bank engine remains readable with empty bank history',()=>{
  const db=nodeStore();try{const archive=setup(db,2);archive.schemaVersion=13;for(const t of ['b_statement','b_event','b_line'])delete archive.data[t];const before=workspaceState(db,a);assert.equal(restoreWorkspace(db,b,archive).restored,5);assert.deepEqual(workspaceState(db,b).ledger,before.ledger);assert.equal(db.rows('SELECT COUNT(*) n FROM b_statement WHERE tenant=?',b.tenant)[0].n,0);}finally{db.close();}
 });
+
+test('v14 archive predating credit refunds remains readable',()=>{
+ const db=nodeStore();try{const archive=setup(db,2);archive.schemaVersion=14;const before=workspaceState(db,a);assert.equal(restoreWorkspace(db,b,archive).restored,5);assert.deepEqual(workspaceState(db,b).ledger,before.ledger);}finally{db.close();}
+});

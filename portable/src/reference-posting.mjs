@@ -1,4 +1,4 @@
-import {planPaymentAllocation,planCreditAllocation} from './payment-allocation-engine.mjs';
+import {planPaymentAllocation,planCreditAllocation,planCreditRefund} from './payment-allocation-engine.mjs';
 import {planPhysicalReturn} from './physical-return-engine.mjs';
 import {planFulfillmentCredit} from './fulfillment-credit-engine.mjs';
 import {stepFifo} from "./fifo-valuation.mjs";
@@ -33,7 +33,7 @@ const schemas=[
 // The early pilot used CREATE TRIGGER IF NOT EXISTS, which cannot upgrade an
 // already installed seal. Version this additive migration and replace the old
 // trigger transactionally. No existing financial row is rewritten or invented.
-const postingVersion=9;
+const postingVersion=10;
 const sealV1=schemas.find(s=>s.startsWith('CREATE TRIGGER IF NOT EXISTS p_doc_seal '));
 function validateLegacyPosting(db){
  const bad=db.rows(`SELECT d.tenant,d.id FROM p_doc d WHERE d.sealed<>1 OR json_valid(d.result)=0
@@ -278,6 +278,43 @@ const sealV9=sealV8
  .replace("OLD.kind NOT IN ('Stock Entry','Delivery Note','Purchase Receipt','Delivery Return','Purchase Receipt Return')","OLD.kind NOT IN ('Stock Entry','Delivery Note','Purchase Receipt','Delivery Return','Purchase Receipt Return','Allocated Payment','Credit Allocation')")
  .replace(" BEGIN SELECT RAISE(ABORT,'Invalid journal seal'); END",allocationSeal+" BEGIN SELECT RAISE(ABORT,'Invalid journal seal'); END");
 OK(sealV9!==sealV8,'Allocation seal construction mismatch');
+const refundSeal=` OR (OLD.kind='Credit Refund' AND (
+ json_extract(OLD.payload,'$.command.kind') IS NOT 'Credit Refund'
+ OR json_extract(OLD.result,'$.kind') IS NOT 'Credit Refund'
+ OR json_extract(OLD.result,'$.direction') IS NOT json_extract(OLD.payload,'$.command.direction')
+ OR json_extract(OLD.result,'$.party') IS NOT json_extract(OLD.payload,'$.command.party')
+ OR json_extract(OLD.result,'$.direction') NOT IN ('Pay','Receive')
+ OR json_type(OLD.result,'$.ple') IS NOT NULL
+ OR json_array_length(${stocksSQL})<>0
+ OR COALESCE(json_array_length(OLD.payload,'$.command.allocations'),0) NOT BETWEEN 1 AND 100
+ OR json_array_length(OLD.result,'$.pleRows') IS NOT json_array_length(OLD.payload,'$.command.allocations')
+ OR COALESCE(json_extract(OLD.result,'$.amountMinor'),0)<=0
+ OR json_extract(OLD.result,'$.amountMinor') IS NOT json_extract(OLD.payload,'$.command.amountMinor')
+ OR (SELECT COALESCE(SUM(json_extract(a.value,'$.amountMinor')),0) FROM json_each(OLD.payload,'$.command.allocations') a) IS NOT json_extract(OLD.result,'$.amountMinor')
+ OR (SELECT COALESCE(SUM(amount),0) FROM p_ple WHERE tenant=OLD.tenant AND id=OLD.id) IS NOT json_extract(OLD.result,'$.amountMinor')
+ OR json_array_length(OLD.result,'$.gl') IS NOT 2
+ OR json_extract(OLD.payload,'$.policy.paymentAccount') IS json_extract(OLD.payload,'$.policy.partyAccount')
+ OR NOT EXISTS(SELECT 1 FROM p_gl g WHERE g.tenant=OLD.tenant AND g.id=OLD.id AND g.account=json_extract(OLD.payload,'$.policy.partyAccount') AND (CASE WHEN json_extract(OLD.result,'$.direction')='Pay' THEN g.debit-g.credit ELSE g.credit-g.debit END)=json_extract(OLD.result,'$.amountMinor'))
+ OR NOT EXISTS(SELECT 1 FROM p_gl g WHERE g.tenant=OLD.tenant AND g.id=OLD.id AND g.account=json_extract(OLD.payload,'$.policy.paymentAccount') AND (CASE WHEN json_extract(OLD.result,'$.direction')='Pay' THEN g.credit-g.debit ELSE g.debit-g.credit END)=json_extract(OLD.result,'$.amountMinor'))
+ OR EXISTS(SELECT 1 FROM p_ple p WHERE p.tenant=OLD.tenant AND p.id=OLD.id AND (
+  p.amount<=0 OR p.account IS NOT json_extract(OLD.payload,'$.policy.partyAccount')
+  OR NOT EXISTS(SELECT 1 FROM json_each(OLD.result,'$.pleRows') j WHERE p.invoice IS json_extract(j.value,'$.invoice') AND p.account IS json_extract(j.value,'$.account') AND p.amount IS json_extract(j.value,'$.amountMinor'))
+  OR NOT EXISTS(SELECT 1 FROM json_each(OLD.payload,'$.command.allocations') a JOIN p_doc source ON source.tenant=OLD.tenant AND source.id=json_extract(a.value,'$.credit') WHERE source.id=p.invoice AND source.sealed=1 AND source.date<=OLD.date AND ((json_extract(OLD.result,'$.direction')='Pay' AND source.kind='Sales Return') OR (json_extract(OLD.result,'$.direction')='Receive' AND source.kind='Purchase Return')) AND p.amount=json_extract(a.value,'$.amountMinor'))
+  OR (SELECT COALESCE(SUM(q.amount),0) FROM p_ple q WHERE q.tenant=OLD.tenant AND q.invoice=p.invoice)>0
+ ))
+ ))`;
+const sealV10=sealV9
+ .replace("WHEN OLD.kind IN ('Allocated Payment','Credit Allocation') THEN json_array_length", "WHEN OLD.kind IN ('Allocated Payment','Credit Allocation','Credit Refund') THEN json_array_length")
+ .replace("OLD.kind NOT IN ('Stock Entry','Delivery Note','Purchase Receipt','Delivery Return','Purchase Receipt Return','Allocated Payment','Credit Allocation')","OLD.kind NOT IN ('Stock Entry','Delivery Note','Purchase Receipt','Delivery Return','Purchase Receipt Return','Allocated Payment','Credit Allocation','Credit Refund')")
+ .replace(" BEGIN SELECT RAISE(ABORT,'Invalid journal seal'); END",refundSeal+" BEGIN SELECT RAISE(ABORT,'Invalid journal seal'); END");
+OK(sealV10!==sealV9,'Refund seal construction mismatch');
+function migrateRefundSchema(db){
+ const predicate=sealV9.slice(sealV9.indexOf(' OR json_valid(OLD.result)'),sealV9.indexOf(' BEGIN SELECT RAISE')).replaceAll('OLD.','migrated_doc.');
+ OK(db.rows(`SELECT migrated_doc.id FROM p_doc migrated_doc WHERE migrated_doc.sealed<>1${predicate} LIMIT 1`).length===0,'Existing v9 posting snapshot failed migration integrity check');
+ for(const [table,parent,refs] of [['p_gl','p_doc','d.id=c.id'],['p_stock','p_doc','d.id=c.id'],['p_ple','p_doc','d.id=c.id'],['p_ple','p_doc','d.id=c.invoice'],['p_fifo','p_stock','d.id=c.id AND d.line_idx=c.line_idx'],['p_return','p_doc','d.id=c.id'],['p_return','p_doc','d.id=c.original'],['p_return_line','p_return','d.id=c.id']])
+  OK(db.rows(`SELECT 1 FROM ${table} c LEFT JOIN ${parent} d ON d.tenant=c.tenant AND ${refs} WHERE d.id IS NULL LIMIT 1`).length===0,'Orphan posting row');
+ db.run('DROP TRIGGER p_doc_seal');db.run(sealV10);
+}
 function migrateAllocationSchema(db){
  // The old physical-return seal has a nested p_doc alias d. Use a
  // distinct outer migration alias so source-document references don't
@@ -365,19 +402,20 @@ export function initializePosting(db){
  return db.transaction(()=>{
   db.run('CREATE TABLE IF NOT EXISTS p_schema_version(slot INTEGER PRIMARY KEY CHECK(slot=1),version INTEGER NOT NULL CHECK(version>0)) STRICT');
   const version=db.rows('SELECT version FROM p_schema_version WHERE slot=1')[0]?.version;
-  OK(version===undefined||version===1||version===2||version===3||version===4||version===5||version===6||version===7||version===8||version===postingVersion,'Unsupported posting schema version');
+  OK(version===undefined||version===1||version===2||version===3||version===4||version===5||version===6||version===7||version===8||version===9||version===postingVersion,'Unsupported posting schema version');
   const actual=()=>db.rows("SELECT sql FROM sqlite_master WHERE type='trigger' AND name='p_doc_seal'")[0]?.sql;
   if(version===postingVersion){
-   OK(actual()===sealV9,'Posting seal definition mismatch');
+   OK(actual()===sealV10,'Posting seal definition mismatch');
    return version;
   }
-  if(version===8){OK(actual()===sealV8,'Posting seal definition mismatch');migrateAllocationSchema(db);db.run('UPDATE p_schema_version SET version=? WHERE slot=1',postingVersion);return postingVersion;}
-  if(version===7){OK(actual()===sealV7,'Posting seal definition mismatch');migratePhysicalReturnSchema(db);migrateAllocationSchema(db);db.run('UPDATE p_schema_version SET version=? WHERE slot=1',postingVersion);return postingVersion;}
-  if(version===6){OK(actual()===sealV6,'Posting seal definition mismatch');migrateCreditSchema(db);migratePhysicalReturnSchema(db);migrateAllocationSchema(db);db.run('UPDATE p_schema_version SET version=? WHERE slot=1',postingVersion);return postingVersion;}
-  if(version===5){OK(actual()===sealV5,'Posting seal definition mismatch');migratePhysicalSchema(db);migrateCreditSchema(db);migratePhysicalReturnSchema(db);migrateAllocationSchema(db);db.run('UPDATE p_schema_version SET version=? WHERE slot=1',postingVersion);return postingVersion;}
-  if(version===4){OK(actual()===sealV4,'Posting seal definition mismatch');migrateTransferSchema(db);migratePhysicalSchema(db);migrateCreditSchema(db);migratePhysicalReturnSchema(db);migrateAllocationSchema(db);db.run('UPDATE p_schema_version SET version=? WHERE slot=1',postingVersion);return postingVersion;}
+  if(version===9){OK(actual()===sealV9,'Posting seal definition mismatch');migrateRefundSchema(db);db.run('UPDATE p_schema_version SET version=? WHERE slot=1',postingVersion);return postingVersion;}
+  if(version===8){OK(actual()===sealV8,'Posting seal definition mismatch');migrateAllocationSchema(db);migrateRefundSchema(db);db.run('UPDATE p_schema_version SET version=? WHERE slot=1',postingVersion);return postingVersion;}
+  if(version===7){OK(actual()===sealV7,'Posting seal definition mismatch');migratePhysicalReturnSchema(db);migrateAllocationSchema(db);migrateRefundSchema(db);db.run('UPDATE p_schema_version SET version=? WHERE slot=1',postingVersion);return postingVersion;}
+  if(version===6){OK(actual()===sealV6,'Posting seal definition mismatch');migrateCreditSchema(db);migratePhysicalReturnSchema(db);migrateAllocationSchema(db);migrateRefundSchema(db);db.run('UPDATE p_schema_version SET version=? WHERE slot=1',postingVersion);return postingVersion;}
+  if(version===5){OK(actual()===sealV5,'Posting seal definition mismatch');migratePhysicalSchema(db);migrateCreditSchema(db);migratePhysicalReturnSchema(db);migrateAllocationSchema(db);migrateRefundSchema(db);db.run('UPDATE p_schema_version SET version=? WHERE slot=1',postingVersion);return postingVersion;}
+  if(version===4){OK(actual()===sealV4,'Posting seal definition mismatch');migrateTransferSchema(db);migratePhysicalSchema(db);migrateCreditSchema(db);migratePhysicalReturnSchema(db);migrateAllocationSchema(db);migrateRefundSchema(db);db.run('UPDATE p_schema_version SET version=? WHERE slot=1',postingVersion);return postingVersion;}
   if(version===3){
-   OK(actual()===sealV3,'Posting seal definition mismatch');migrateStockEntrySchema(db);migrateTransferSchema(db);migratePhysicalSchema(db);migrateCreditSchema(db);migratePhysicalReturnSchema(db);migrateAllocationSchema(db);db.run('UPDATE p_schema_version SET version=? WHERE slot=1',postingVersion);return postingVersion;
+   OK(actual()===sealV3,'Posting seal definition mismatch');migrateStockEntrySchema(db);migrateTransferSchema(db);migratePhysicalSchema(db);migrateCreditSchema(db);migratePhysicalReturnSchema(db);migrateAllocationSchema(db);migrateRefundSchema(db);db.run('UPDATE p_schema_version SET version=? WHERE slot=1',postingVersion);return postingVersion;
   }
   if(version===2)OK(actual()===sealV2,'Posting seal definition mismatch');
   else{
@@ -386,7 +424,7 @@ export function initializePosting(db){
    validateLegacyPosting(db);
    migrateStockRows(db);
   }
-  migrateReturnRows(db);migrateStockEntrySchema(db);migrateTransferSchema(db);migratePhysicalSchema(db);migrateCreditSchema(db);migratePhysicalReturnSchema(db);migrateAllocationSchema(db);
+  migrateReturnRows(db);migrateStockEntrySchema(db);migrateTransferSchema(db);migratePhysicalSchema(db);migrateCreditSchema(db);migratePhysicalReturnSchema(db);migrateAllocationSchema(db);migrateRefundSchema(db);
   if(version!==undefined)db.run('UPDATE p_schema_version SET version=? WHERE slot=1',postingVersion);
   else db.run('INSERT INTO p_schema_version(slot,version) VALUES(1,?)',postingVersion);
   return postingVersion;
@@ -806,6 +844,21 @@ export function postReferenceCreditAllocation(db,a,command){
   const p=planCreditAllocation(direction,party,date,credit,requested,i=>allocationSource(db,a,partyAccount,i));
   const pleRows=[{invoice:credit,account:partyAccount,amountMinor:p.total},...p.allocations.map(l=>({invoice:l.invoice,account:partyAccount,amountMinor:-l.amountMinor}))];
   return persist(db,a,doc,kind,date,payload,{id:doc,kind,date,direction,party,credit,amountMinor:p.total,gl:[],pleRows,stock:null});
+ });
+}
+export function postReferenceCreditRefund(db,a,command){
+ const {id:doc,date,direction,party,amountMinor,allocations}=command??{};id(doc);id(party);authority(a,'credit:refund',date);currency(a);
+ OK(command&&Object.keys(command).length===6&&Object.keys(command).every(k=>['id','date','direction','party','amountMinor','allocations'].includes(k))&&['Receive','Pay'].includes(direction)&&typeof a.partyOf==='function'&&cents(amountMinor)>0&&Array.isArray(allocations)&&allocations.length>0&&allocations.length<=100,'Invalid refund command');
+ const requested=allocations.map(r=>{OK(r&&Object.keys(r).length===2&&typeof r.credit==='string'&&cents(r.amountMinor)>0,'Invalid refund allocation');return {credit:id(r.credit),amountMinor:r.amountMinor};}).sort((x,y)=>x.credit<y.credit?-1:x.credit>y.credit?1:0);
+ const partyAccount=account(a,direction==='Pay'?'receivable':'payable'),paymentAccount=account(a,'paymentAccount'),kind='Credit Refund';
+ OK(paymentAccount!==partyAccount,'Invalid authorized payment account');
+ const payload=JSON.stringify({command:{doc,kind,date,direction,party,amountMinor,allocations:requested},policy:{currency:a.currency,partyAccount,paymentAccount}});
+ return db.transaction(()=>{
+  const prior=existing(db,a,doc,payload);if(prior)return prior;
+  const p=planCreditRefund(direction,party,date,amountMinor,requested,i=>allocationSource(db,a,partyAccount,i));
+  const gl=direction==='Pay'?[line(partyAccount,amountMinor,0),line(paymentAccount,0,amountMinor)]:[line(paymentAccount,amountMinor,0),line(partyAccount,0,amountMinor)];
+  const pleRows=p.allocations.map(l=>({invoice:l.credit,account:partyAccount,amountMinor:l.amountMinor}));
+  return persist(db,a,doc,kind,date,payload,{id:doc,kind,date,direction,party,amountMinor,gl,pleRows,stock:null});
  });
 }
 export function invoiceOutstanding(db,a,invoice){

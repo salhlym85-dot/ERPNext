@@ -32,3 +32,20 @@ export function planCreditAllocation(direction,party,date,credit,requested,getDo
  ok(p.total<=-note.outstanding,'Allocation exceeds available credit');
  return {credit,...p};
 }
+
+// A refund pays an existing customer credit or receives an existing
+// supplier credit. It is not a new sales/purchase return and must not
+// change VAT, stock or original invoice amounts.
+export function planCreditRefund(direction,party,date,paidMinor,requested,getDocument){
+ ok(['Receive','Pay'].includes(direction)&&id(party)&&iso(date)&&amount(paidMinor)&&Array.isArray(requested)&&requested.length>0&&requested.length<=100,'Invalid credit refund');
+ let total=0;const seen=new Set(),allocations=requested.map(r=>{
+  ok(strict(r,['credit','amountMinor'])&&id(r.credit)&&amount(r.amountMinor)&&!seen.has(r.credit),'Invalid refund allocation');seen.add(r.credit);
+  const note=getDocument(r.credit);
+  ok(note&&note.kind===(direction==='Pay'?'Sales Return':'Purchase Return')&&note.party===party&&iso(note.date)&&note.date<=date,'Invalid refund credit party, type or date');
+  ok(Number.isSafeInteger(note.outstanding)&&note.outstanding<0&&r.amountMinor<=-note.outstanding,'Refund exceeds available credit');
+  total+=r.amountMinor;ok(amount(total),'Refund allocation amount limit');
+  return {credit:r.credit,amountMinor:r.amountMinor};
+ }).sort((a,b)=>a.credit<b.credit?-1:a.credit>b.credit?1:0);
+ ok(total===paidMinor,'Refund allocation total differs from cash amount');
+ return {total,allocations};
+}
