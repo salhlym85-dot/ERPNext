@@ -1,6 +1,7 @@
 // Encrypt an operational archive inside the authorized owner's browser.
 // The recovery passphrase never reaches the Worker or browser storage.
-const FORMAT='NEXT-encrypted-workspace-v1',ITERATIONS=600000,MAX_BYTES=16*1024*1024;
+export const ARCHIVE_MAX_BYTES=16*1024*1024,ARCHIVE_MAX_ENCRYPTED_BYTES=Math.ceil((ARCHIVE_MAX_BYTES+16)/3)*4+512,ARCHIVE_CHUNK_BYTES=192*1024;
+const FORMAT='NEXT-encrypted-workspace-v1',ITERATIONS=600000,MAX_BYTES=ARCHIVE_MAX_BYTES;
 const utf8=new TextEncoder(),decode=new TextDecoder('utf-8',{fatal:true}),aad=utf8.encode(FORMAT);
 function requireIt(v,m){if(!v)throw Error(m);}
 function b64(bytes){let s='';for(let i=0;i<bytes.length;i+=8192)s+=String.fromCharCode(...bytes.subarray(i,i+8192));return btoa(s);}
@@ -21,7 +22,7 @@ export async function encryptWorkspaceArchive(raw,p){
  return JSON.stringify({format:FORMAT,kdf:'PBKDF2-SHA256',iterations:ITERATIONS,cipher:'AES-256-GCM',salt:b64(salt),iv:b64(iv),data:b64(cipher)});
 }
 export async function decryptWorkspaceArchive(raw,p){
- requireIt(typeof raw==='string'&&raw.length<=Math.ceil((MAX_BYTES+16)/3)*4+512,'Archive size limit');
+ requireIt(typeof raw==='string'&&raw.length<=ARCHIVE_MAX_ENCRYPTED_BYTES,'Archive size limit');
  let a;try{a=JSON.parse(raw);}catch{throw Error('Invalid encrypted archive');}
  requireIt(a&&Object.keys(a).sort().join(',')==='cipher,data,format,iterations,iv,kdf,salt'&&a.format===FORMAT&&a.kdf==='PBKDF2-SHA256'&&a.iterations===ITERATIONS&&a.cipher==='AES-256-GCM','Invalid encrypted archive');
  const salt=from64(a.salt,16),iv=from64(a.iv,12),cipher=from64(a.data,MAX_BYTES+16);

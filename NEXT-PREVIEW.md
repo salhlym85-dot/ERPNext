@@ -500,3 +500,21 @@ backup passphrases are stored in the pending command. Date defaults use the
 actual Saudi date, never silently clamp to the former fiscal period. The
 existing period lock remains in place until an independently tested fiscal
 period engine is completed. Do not use financial production data yet.
+
+### Staged recovery transport
+The encrypted browser codec, file selection and staged recovery receiver now
+share the same 16 MiB plaintext bound. A new empty owner workspace accepts a
+SHA-256-bound manifest and bounded 192 KiB parts. Each part is replayable only
+with identical bytes; incomplete, altered, cross-tenant and expired stages
+are rejected. Resume after restart using the same archive; final integrity
+validation, deterministic full financial replay and completion receipt commit
+atomically, and uploaded parts are deleted on success. Cancellation deletes
+only temporary staging, never business data. The legacy direct API remains
+bounded at 2 MiB for compatibility; the UI uses staged recovery. A successful
+restore with a failed view refresh is explicitly distinguished from failure.
+The isolated actual Worker and Chromium verified 503 three-line invoices,
+2,377,365 plaintext bytes and 3,170,017 encrypted bytes (13 parts), with
+exact journal/receivable/metadata parity and a balanced recovered ledger.
+This is not yet unbounded or monthly automatic backup, nor a guarantee of
+production resource limits. Workspace-directory and external credentials
+remain outside the business archive.

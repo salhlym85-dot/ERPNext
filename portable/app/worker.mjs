@@ -3,6 +3,7 @@ import {projectDocumentMutation} from './entitlement-projection.mjs';
 import {saveRoleProfile,assignRoleProfile,effectiveRoleProfile,roleProfileCatalog} from './role-policy-engine.mjs';
 import {workspaceEntitlement,savePlatformPlan,savePlatformSubscription,platformCatalog,isPlatformAdmin} from './entitlement-engine.mjs';
 import {enforceWorkspaceEntitlement,projectEntitledState,hasModule} from './entitlement-policy.mjs';
+import {beginRestoreStage,putRestoreChunk,commitRestoreStage,abortRestoreStage,CHUNK_REQUEST_MAX} from './restore-staging.mjs';
 import {verifyArchivePayload} from './web/archive-crypto.mjs';
 import {DurableObject} from 'cloudflare:workers';
 import {durableStore} from '../src/do-store.mjs';
@@ -62,12 +63,13 @@ export class OperationalWorkspace extends DurableObject{
    if(request.method!=='POST')return notFound();
    // This class is never directly routed from the browser. Only the outer
    // Worker supplies the verified directory actor to this private binding.
-   const {actor,input,verifiedRecipient}=await body(request,path==='/restore'?RESTORE_MAX+1024:65536);
+   const {actor,input,verifiedRecipient}=await body(request,path==='/restore'?RESTORE_MAX+1024:path==='/restore-stage-chunk'?CHUNK_REQUEST_MAX+16384:65536);
    if(!actor||typeof actor.tenant!=='string')return err('Permission denied',403);
    initializeWorkspace(db);
    if(path==='/verify-branch-grant')return js(grantProof(db,actor,input?.branchCodes));
-   enforceBranchScope(db,actor,path.slice(1),input);
-   enforceWorkspaceEntitlement(db,actor,path.slice(1),input);
+   const policyPath=path.startsWith('/restore-stage-')?'restore':path.slice(1);
+   enforceBranchScope(db,actor,policyPath,input);
+   enforceWorkspaceEntitlement(db,actor,policyPath,input);
    const result=r=>js({ok:true,result:projectDocumentMutation(actor,path.slice(1),r,hasModule)});
    if(path==='/state')return js(projectEntitledState(db,actor,projectBranchState(db,actor,workspaceState(db,actor))));
    if(path==='/company')return js({ok:true,company:saveCompany(db,actor,input)});
@@ -176,6 +178,10 @@ export class OperationalWorkspace extends DurableObject{
     const html=workspacePrint(db,actor,input.id);
     return html?new Response(html,{headers:{...HEADERS,'Content-Type':'text/html; charset=utf-8','Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'"}}):notFound();
    }
+   if(path==='/restore-stage-begin')return js(beginRestoreStage(db,actor,input));
+   if(path==='/restore-stage-chunk')return js(putRestoreChunk(db,actor,input));
+   if(path==='/restore-stage-commit')return js(await commitRestoreStage(db,actor,input,restoreWorkspace));
+   if(path==='/restore-stage-abort')return js(abortRestoreStage(db,actor,input));
    if(path==='/restore'){
     if(actor.role!=='owner')return err('Permission denied',403);
     const verified=await verifyArchivePayload(JSON.stringify(input));
@@ -195,7 +201,7 @@ export default {async fetch(r,env){
  if(env.NEXT_APP_MODE!==MODE)return err('Workspace is not enabled',503);
  const path=new URL(r.url).pathname,method=r.method;
  if(path==='/api/version'&&method==='GET')return asset(env,r,'/version.json');
- if(method==='GET'&&(/^\/assets\/erpnext\/(?:css\/(?:next_login|next_login_transition|sumou_native_desk|next_internal_desk)\.css|js\/(?:next_login|next_login_transition)\.js|images\/next-theme\/[A-Za-z0-9_.-]+\.(?:svg|ttf))$/.test(path)||/^\/(?:workspace\.css|workspace\.js|archive-crypto\.mjs|submission-state\.mjs|login\.js|transition\.js|reference\.css|dunes\.svg|NotoSansArabic-(?:Regular|Bold)\.ttf|icon(?:[0-9]|10|11)\.svg)$/.test(path)))return asset(env,r,path,true);
+ if(method==='GET'&&(/^\/assets\/erpnext\/(?:css\/(?:next_login|next_login_transition|sumou_native_desk|next_internal_desk)\.css|js\/(?:next_login|next_login_transition)\.js|images\/next-theme\/[A-Za-z0-9_.-]+\.(?:svg|ttf))$/.test(path)||/^\/(?:workspace\.css|workspace\.js|archive-crypto\.mjs|restore-client\.mjs|submission-state\.mjs|login\.js|transition\.js|reference\.css|dunes\.svg|NotoSansArabic-(?:Regular|Bold)\.ttf|icon(?:[0-9]|10|11)\.svg)$/.test(path)))return asset(env,r,path,true);
  const directory=env.DIRECTORY.getByName('workspace-accounts-v1'),session=sid(r);
  try{
   if(method==='POST'&&!originOK(r))return err('Invalid origin',403);
@@ -231,6 +237,7 @@ export default {async fetch(r,env){
   if(path==='/api/expenses'&&method==='GET')return internal(workspace,'/expenses',{actor});
   if(path==='/api/bank-state'&&method==='GET')return internal(workspace,'/bank-state',{actor});
   if(path==='/api/state'&&method==='GET')return internal(workspace,'/state',{actor});
+  if(['/api/restore-stage-begin','/api/restore-stage-chunk','/api/restore-stage-commit','/api/restore-stage-abort'].includes(path)&&method==='POST'){if(actor.role!=='owner')return err('Permission denied',403);return internal(workspace,path.slice(4),{actor,input:await body(r,path.endsWith('-chunk')?CHUNK_REQUEST_MAX:65536)});}
   if(path==='/api/restore'&&method==='POST'){if(actor.role!=='owner')return err('Permission denied',403);return internal(workspace,'/restore',{actor,input:await body(r,RESTORE_MAX)});}
   if(path==='/api/export'&&method==='GET')return internal(workspace,'/export',{actor});
   if(path.startsWith('/api/print/')&&method==='GET')return internal(workspace,'/print',{actor,input:{id:decodeURIComponent(path.slice('/api/print/'.length))}});
