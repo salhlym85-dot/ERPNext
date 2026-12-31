@@ -40,7 +40,7 @@ test('fixed asset API authorization and chronological archive exact journal/rece
   const dep=depreciateWorkspaceAsset(db,owner,{requestId:'dep1',asset:asset.id,period:1,date:'2026-01-31'});assert.match(workspacePrint(db,owner,dep.id),/SAR 166.67/);
   const disposal=disposeWorkspaceAsset(db,owner,{requestId:'dispose',asset:asset.id,date:'2026-01-31',proceedsMinor:1300000,paymentAccount:'1105',gainAccount:'4301',lossAccount:'5302',reason:'Sale',taxTreatment:'internal-book-only'});assert.match(workspacePrint(db,owner,disposal.id),/SAR 1,166.67/);
   assert.equal(readWorkspaceAssets(db,owner)[0].bookMinor,0);assert.equal(readWorkspaceAssets(db,owner)[0].bookBeforeDisposalMinor,1183333);
-  const archive=workspaceExport(db,owner);assert.equal(archive.schemaVersion,24);
+  const archive=workspaceExport(db,owner);assert.equal(archive.schemaVersion,25);
   const bad=structuredClone(archive);bad.data.a_asset_event[0].result='{}';assert.throws(()=>restoreWorkspace(db,target,bad),/Invalid asset archive event parity/);assert.equal(workspaceState(db,target).company,null);
   assert.equal(restoreWorkspace(db,target,archive).restored,0);assert.deepEqual(workspaceState(db,target).ledger,workspaceState(db,owner).ledger);assert.equal(readWorkspaceAssets(db,target)[0].bookMinor,0);assert.equal(workspacePrint(db,target,asset.id),registration);
  }finally{db.close();}
@@ -55,5 +55,29 @@ test('opening journal adoption archives exactly and cannot be generically revers
   assert.equal(restoreWorkspace(db,target,workspaceExport(db,owner)).restored,0);
   assert.deepEqual(workspaceState(db,target).ledger,workspaceState(db,owner).ledger);
   assert.equal(readWorkspaceAssets(db,target)[0].accumulated,220000);
+ }finally{db.close();}
+});
+
+import {saveParty,saveItem,registerWorkspaceRentalUnit,bookWorkspaceRental,operateWorkspaceRental,readWorkspaceRentals} from '../app/workspace.mjs';
+test('owned equipment rental blocks premature disposal and restores completed historical operation',()=>{
+ const db=nodeStore(),target={...owner,tenant:'WS-00000002-0000-4000-8000-000000000000'};
+ try{
+ const v=setup(db),asset=registerWorkspaceAsset(db,owner,v);
+ saveParty(db,owner,{code:'C',name:'Customer',kind:'Customer',vat:'',city:''});
+ saveItem(db,owner,{code:'RENT',name:'Rental',stock:false,wholeUnit:true,warehouse:''});
+ const u=registerWorkspaceRentalUnit(db,owner,{requestId:'unit',number:'U1',name:'Owned machine',asset:asset.id,serviceItem:'RENT'});
+ const base={requestId:'b',unit:u.id,customer:'C',project:null,from:'2026-01-02',to:'2026-01-10',rateMinor:1000};
+ assert.throws(()=>bookWorkspaceRental(db,owner,{...base,requestId:'before-acquisition',from:'2025-12-31'}),/asset unavailable/);
+ const b=bookWorkspaceRental(db,owner,base);
+ const d={requestId:'dispose',asset:asset.id,date:'2026-01-09',proceedsMinor:1300000,paymentAccount:'1105',gainAccount:'4301',lossAccount:'5302',reason:'Sale',taxTreatment:'internal-book-only'};
+ assert.throws(()=>disposeWorkspaceAsset(db,owner,d),/active rental/);
+ operateWorkspaceRental(db,owner,{requestId:'d',contract:b.id,kind:'Dispatch',date:'2026-01-02',reason:'Delivered'});
+ operateWorkspaceRental(db,owner,{requestId:'r',contract:b.id,kind:'Return',date:'2026-01-10',reason:'Returned'});
+ assert.throws(()=>disposeWorkspaceAsset(db,owner,d),/later actual return/);
+ disposeWorkspaceAsset(db,owner,{...d,date:'2026-01-10'});
+ assert.throws(()=>bookWorkspaceRental(db,owner,{...base,requestId:'after',from:'2026-01-11',to:'2026-01-12'}),/asset unavailable/);
+ assert.equal(restoreWorkspace(db,target,workspaceExport(db,owner)).restored,0);
+ assert.equal(readWorkspaceRentals(db,target).contracts[0].status,'Returned');
+ assert.equal(readWorkspaceAssets(db,target)[0].disposed,true);
  }finally{db.close();}
 });
