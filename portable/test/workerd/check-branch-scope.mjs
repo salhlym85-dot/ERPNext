@@ -85,6 +85,13 @@ try{
  assert.equal((await req('stock-count',{...count,requestId:'positive-count',lines:[{...count.lines[0],countedQuantity:stockLine.qty+1,receiptRateMinor:30}]},e)).status,403);
  const counted=(await data('stock-count',count,e)).result;assert.equal(counted.lines[0].difference,-1);assert.equal(counted.lines[0].beforeValueMinor,undefined);assert.equal(counted.lines[0].adjustmentValueMinor,undefined);
  assert.equal((await es()).inventoryCounts.find(x=>x.id===counted.id).lines[0].afterValueMinor,undefined);
+ const invq={tab:'balances',query:'',warehouse:'',status:'All',page:1},inv=await data('inventory',invq,e);assert.ok(inv.inventory.rows.length);assert.ok(inv.inventory.rows.every(x=>x.warehouse==='EAST-W'&&x.value===null&&x.rate===null));assert.equal(inv.inventory.metrics.totalValue,null);
+ assert.equal((await req('inventory',{...invq,warehouse:'WEST-W'},e)).status,403);
+ assert.equal((await req('stock-ledger',{item:'EITEM',warehouse:'WEST-W',from:'2026-01-01',to:date,page:1},e)).status,403);
+ const ledger=await data('stock-ledger',{item:'EITEM',warehouse:'EAST-W',from:'2026-01-01',to:date,page:1},e);assert.equal(ledger.closingValue,null);assert.ok(ledger.rows.every(x=>x.value===null&&x.rate===null));
+ const counts=await data('inventory-detail',{type:'count',id:counted.id},e);assert.equal(counts.costs,false);assert.equal(counts.record.lines[0].adjustmentValueMinor,undefined);
+ assert.equal((await req('inventory-export',invq,e)).status,403);
+
  const saleRace=await Promise.all(Array.from({length:12},()=>data('invoice',sale('east-race','EAST-W'),e)));assert.equal(new Set(saleRace.map(r=>r.result.id)).size,1);
  const returned=(await data('return',{requestId:'east-return',date,original:saleRace[0].result.id,lines:[{originalLineIndex:0,quantity:'1'}]},e)).result;assert.ok((await es()).documents.some(d=>d.id===returned.id));
  const salesOrder=(await data('trade',{...sale('east-order','EAST-W'),kind:'Sales Order',original:null},e)).result;

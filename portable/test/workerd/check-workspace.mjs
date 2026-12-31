@@ -41,7 +41,7 @@ try{
  const note=st.documents.find(d=>d.kind==='Sales Return');const np=await req('/api/print/'+note.id);assert.equal(np.status,200,await np.clone().text());
  await data('company',{name:'Renamed company',legalName:'Renamed legal name',vat:'312345678901233',city:'Khobar',openFrom:'2026-01-01',openTo:'2026-12-31',taxRateBps:1500});
  await data('party',{code:'C1',kind:'Customer',name:'Renamed customer',vat:'',city:'',expected:{name:'Customer',vat:'',city:''}});
- await data('item',{code:'A',name:'Renamed inventory',stock:true,wholeUnit:true,warehouse:'MAIN'});
+ await data('item',{code:'A',name:'Renamed inventory',stock:true,wholeUnit:true,warehouse:'MAIN',expected:'Inventory A'});
  st=await state();
  assert.equal(st.documents.find(d=>d.id===doc.id).party.name,'Customer');
  assert.equal(st.documents.find(d=>d.id===doc.id).lines[0].name,'Inventory A');

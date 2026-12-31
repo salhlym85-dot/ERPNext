@@ -52,9 +52,9 @@ with sync_playwright() as pw:
   else:
    if page.locator('#menu').is_visible():page.locator('#menu').click()
    nav.locator('button[data-view="'+v+'"]').first.click()
-  expect(page.get_by_role('heading',name={'sales':'المبيعات التجارية','purchases':'المشتريات','contacts':'العملاء والموردون','inventory':'المخزون','payments':'المدفوعات','accounting':'المحاسبة','settings':'الإعدادات','quotes':'عروض الأسعار','salesOrders':'أوامر البيع','purchaseOrders':'أوامر الشراء'}[v],exact=True)).to_be_visible()
+  expect(page.get_by_role('heading',name={'sales':'المبيعات التجارية','purchases':'المشتريات','contacts':'العملاء والموردون','inventory':'المخزون والجرد','payments':'المدفوعات','accounting':'المحاسبة','settings':'الإعدادات','quotes':'عروض الأسعار','salesOrders':'أوامر البيع','purchaseOrders':'أوامر الشراء'}[v],exact=True)).to_be_visible()
   if v=='contacts':expect(page.locator('.contact-metrics')).to_be_visible()
-  elif v=='sales':expect(page.locator('.sales-metrics')).to_be_visible()
+  elif v in ('sales','inventory'):expect(page.locator('.sales-metrics')).to_be_visible()
   else:expect(page.locator('.insights')).to_be_visible()
  go('contacts');page.get_by_role('button',name='إضافة جهة').click()
  form=page.locator('#screen form')
@@ -63,8 +63,8 @@ with sync_playwright() as pw:
  fill('code','C1',form);fill('name','عميل اختبار',form);form.locator('[name=kind]').select_option('Customer');fill('phone','+966500000001',form);form.locator('button[type=submit]').click()
  expect(page.get_by_role('heading',name='عميل اختبار',exact=True)).to_be_visible();expect(page.get_by_text('+966500000001',exact=True)).to_be_visible();page.get_by_role('button',name='تعديل البيانات').click();fill('city','الخبر',form);form.locator('button[type=submit]').click();expect(page.get_by_text('الخبر',exact=True)).to_be_visible();page.get_by_role('button',name='عرض الإصدار').first.click();expect(page.get_by_role('heading',name='بيانات الإصدار 2')).to_be_visible();page.get_by_role('button',name='إغلاق العرض').click()
  page.get_by_role('button',name='رجوع إلى الدليل').click();page.get_by_role('searchbox',name='بحث في الجهات').fill('C1');expect(page.locator('#screen tbody tr')).to_have_count(1);page.locator('#screen tbody tr').get_by_role('button',name='فتح').click();expect(page.get_by_role('heading',name='عميل اختبار',exact=True)).to_be_visible()
- go('inventory');form=page.locator('#screen form').first
- fill('code','A',form);fill('name','صنف اختبار',form);form.locator('button[type=submit]').click()
+ go('inventory');page.get_by_role('button',name='دليل الأصناف',exact=True).click();page.get_by_role('button',name='إضافة صنف',exact=True).click();form=page.locator('#screen form').first
+ fill('code','A',form);fill('name','صنف اختبار',form);form.locator('[name=warehouse]').select_option('MAIN');form.locator('button[type=submit]').click()
  expect(page.get_by_text('صنف اختبار',exact=True)).to_be_visible()
  go('purchases');page.get_by_role('button',name='فاتورة جديدة').click();actual_date=datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=3))).date().isoformat();assert page.locator('#screen input[name=date]').input_value()==actual_date;assert page.locator('#screen input[name=date]').evaluate('(e)=>e.validity.rangeOverflow');page.get_by_role('button',name='إلغاء',exact=True).click()
  go('settings');company_form=page.locator('#screen form').first;fill('openFrom',f'{year}-01-01',company_form);fill('openTo',f'{year}-12-31',company_form);company_form.locator('button[type=submit]').click();expect(page.get_by_role('heading',name='مساحة العمل',exact=True)).to_be_visible();expect(page.get_by_text('تاريخ اليوم خارج الفترة المالية المفتوحة',exact=False)).to_have_count(0)

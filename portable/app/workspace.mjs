@@ -120,8 +120,8 @@ export function previewWorkspaceFiscalClose(db,a,v){need(a,'profile');return pre
 export function readWorkspaceFiscalBalance(db,a,v){need(a,'profile');return fiscalOpeningBalances(db,a,v);}
 export function closeWorkspaceFiscalPeriod(db,a,v){need(a,'profile');return closeFiscalPeriod(db,a,v,(command,p)=>{const c=company(db,a),auth=accountingAuthority(a,{...c,open_from:p.open_from,open_to:p.open_to});const j=postGeneralJournal(nested(db),{...auth,capabilities:[...auth.capabilities,'fiscal:close']},command);if(!j.replayed)audit(db,a,'journal.post',j.id);return j;},id=>audit(db,a,'fiscal.period',id));}
 export function saveWarehouse(db,a,v){
- need(a,'master');company(db,a);ok(exact(v,['code','name']),'Invalid warehouse input');const id=code(v.code),name=text(v.name);
- return db.transaction(()=>{db.run('INSERT INTO w_warehouse VALUES(?,?,?) ON CONFLICT(tenant,code) DO UPDATE SET name=excluded.name',a.tenant,id,name);audit(db,a,'warehouse.save',id);return {code:id,name};});
+ need(a,'master');company(db,a);ok(exact(v,['code','name','expected']),'Invalid warehouse input');const id=code(v.code),name=text(v.name);
+ return db.transaction(()=>{const prior=db.rows('SELECT name FROM w_warehouse WHERE tenant=? AND code=?',a.tenant,id)[0];if(prior){if(v.expected===null)ok(!db.rows('SELECT 1 FROM w_branch_warehouse WHERE tenant=? AND warehouse=?',a.tenant,id).length,'Warehouse already belongs to another branch');if(prior.name===name)return {code:id,name};ok(typeof v.expected==='string'&&v.expected===prior.name,'Warehouse changed; reload before editing');}else ok(v.expected===undefined||v.expected===null,'Warehouse not found');db.run('INSERT INTO w_warehouse VALUES(?,?,?) ON CONFLICT(tenant,code) DO UPDATE SET name=excluded.name',a.tenant,id,name);audit(db,a,'warehouse.save',id);return {code:id,name};});
 }
 function branchAuthority(a,write=false){
  actor(a);if(write)need(a,'profile');else ok(a.role==='owner'||can(a,'accounting'),'Permission denied');
@@ -161,10 +161,10 @@ export function saveParty(db,a,v){
  });
 }
 export function saveItem(db,a,v){
- need(a,'master');company(db,a);ok(exact(v,['code','name','stock','wholeUnit','warehouse'])&&typeof v.stock==='boolean'&&typeof v.wholeUnit==='boolean','Invalid item input');
+ need(a,'master');company(db,a);ok(exact(v,['code','name','stock','wholeUnit','warehouse','expected'])&&typeof v.stock==='boolean'&&typeof v.wholeUnit==='boolean','Invalid item input');
  const id=code(v.code),name=text(v.name),stock=v.stock?1:0,whole=v.wholeUnit?1:0,warehouse=stock?code(v.warehouse):'';
  if(stock)ok(whole&&db.rows('SELECT 1 FROM w_warehouse WHERE tenant=? AND code=?',a.tenant,warehouse).length,'Stock item requires whole units and an authorized warehouse');
- return db.transaction(()=>{const prior=db.rows('SELECT stock,whole,warehouse FROM w_item WHERE tenant=? AND code=?',a.tenant,id)[0];if(prior)ok(prior.stock===stock&&prior.whole===whole&&prior.warehouse===warehouse,'Existing item stock policy is immutable');
+ return db.transaction(()=>{const prior=db.rows('SELECT name,stock,whole,warehouse FROM w_item WHERE tenant=? AND code=?',a.tenant,id)[0];if(prior){ok(prior.stock===stock&&prior.whole===whole&&prior.warehouse===warehouse,'Existing item stock policy is immutable');if(prior.name===name)return {code:id,name,stock:!!stock,wholeUnit:!!whole,warehouse};ok(typeof v.expected==='string'&&v.expected===prior.name,'Item changed; reload before editing');}else ok(v.expected===undefined||v.expected===null,'Item not found');
   db.run('INSERT INTO w_item VALUES(?,?,?,?,?,?) ON CONFLICT(tenant,code) DO UPDATE SET name=excluded.name',a.tenant,id,name,stock,whole,warehouse);audit(db,a,'item.save',id);return {code:id,name,stock:!!stock,wholeUnit:!!whole,warehouse};});
 }
 function itemRows(db,a){return db.rows('SELECT code,name,stock,whole,warehouse FROM w_item WHERE tenant=? ORDER BY code',a.tenant);}
@@ -1107,6 +1107,39 @@ export function workspaceCreateConfirmation(db,a,v){
 export function workspaceListConfirmations(db,a,v){actor(a);ok(db.rows('SELECT 1 FROM w_party WHERE tenant=? AND code=? AND kind=?',a.tenant,v?.code??'',v?.kind??'').length,'Permission denied');const statement=confirmationStatement(db,a);statement(v.code,v.kind,company(db,a).open_to);return listBalanceConfirmations(db,a,v,statement);}
 export function workspaceReadConfirmation(db,a,id){actor(a);return getBalanceConfirmation(db,a,id,confirmationStatement(db,a));}
 export function workspaceRecordConfirmation(db,a,v){actor(a);workspaceReadConfirmation(db,a,v.id);return recordBalanceResponse(db,a,v,confirmationStatement(db,a),(action,id)=>audit(db,a,action,id));}
+// Stock screen reads only inventory evidence; no unrelated sales invoices,
+// payable allocations, HR or general-journal rows are hydrated.
+export function workspaceInventorySource(db,a){
+ actor(a);ok(hasModule(a,'inventory'),'Permission denied');const c=company(db,a,false),base={ok:true,user:{login:a.login,role:a.role,tenant:a.tenant},company:c,capabilities:CAP[a.role],items:[],parties:[],warehouses:[],documents:[],commercial:[],ledger:[],stocks:[],chart:[],journals:[],reservations:[],inventoryCounts:[],accounts:[]};if(!c)return base;
+ const costs=financial(a)&&a.roleProfile?.costs!==false;
+ base.items=itemRows(db,a).map(r=>({code:r.code,name:r.name,stock:!!r.stock,wholeUnit:!!r.whole,warehouse:r.warehouse}));
+ base.warehouses=db.rows("SELECT w.code,w.name,COALESCE(b.branch,'MAIN') branch FROM w_warehouse w LEFT JOIN w_branch_warehouse b ON b.tenant=w.tenant AND b.warehouse=w.code WHERE w.tenant=? ORDER BY w.code",a.tenant);
+ const reserved=new Map(db.rows("SELECT json_extract(l.value,'$.item') item,json_extract(l.value,'$.warehouse') warehouse,SUM(CAST(json_extract(l.value,'$.change') AS INTEGER)) qty FROM w_reservation r,json_each(r.result,'$.lines') l WHERE r.tenant=? GROUP BY item,warehouse",a.tenant).map(r=>[JSON.stringify([r.item,r.warehouse]),r.qty]));
+ base.stocks=db.rows('SELECT s.item,s.warehouse,s.balance_qty qty,s.balance_value value,s.rate,s.seq,s.date FROM p_stock s WHERE s.tenant=? AND s.seq=(SELECT MAX(x.seq) FROM p_stock x WHERE x.tenant=s.tenant AND x.item=s.item AND x.warehouse=s.warehouse) ORDER BY s.item,s.warehouse',a.tenant).map(r=>{const n=reserved.get(JSON.stringify([r.item,r.warehouse]))??0;return {...r,value:costs?r.value:null,rate:costs?r.rate:null,reserved:n,available:r.qty-n};});
+ if(financial(a))base.documents=db.rows("SELECT d.id,d.kind,d.date,d.result,m.lines_json,m.actor,m.created,r.payload FROM p_doc d JOIN w_meta m ON m.tenant=d.tenant AND m.id=d.id JOIN w_request r ON r.tenant=d.tenant AND r.doc=d.id WHERE d.tenant=? AND d.sealed=1 AND d.kind='Stock Entry' ORDER BY d.date DESC,d.id DESC",a.tenant).map(r=>{const x=JSON.parse(r.result);return {id:r.id,kind:r.kind,date:r.date,party:{kind:'Internal'},lines:JSON.parse(r.lines_json),stockPurpose:x.purpose,stockMemo:JSON.parse(r.payload).memo,stockValueMinor:costs?x.valueMinor:null,stocks:x.stocks??[],gl:[],paymentAllocations:[]};});
+ if(financial(a))base.inventoryCounts=db.rows('SELECT id,date,input,result FROM w_count WHERE tenant=? ORDER BY date DESC,id DESC',a.tenant).map(r=>({id:r.id,date:r.date,memo:JSON.parse(r.input).memo,...JSON.parse(r.result)}));
+ if(hasModule(a,'sales')&&(financial(a)||a.role==='sales')){
+  base.reservations=db.rows('SELECT id,order_id,date,event,result,invoice_doc FROM w_reservation WHERE tenant=? ORDER BY date DESC,id DESC',a.tenant).map(r=>({id:r.id,order:r.order_id,date:r.date,event:r.event,invoice:r.invoice_doc,...JSON.parse(r.result)}));
+  base.commercial=db.rows("SELECT t.id,t.kind,t.date,t.party_json,t.lines_json FROM w_trade t WHERE t.tenant=? AND t.kind='Sales Order' AND NOT EXISTS(SELECT 1 FROM w_trade_link l WHERE l.tenant=t.tenant AND l.order_id=t.id) ORDER BY t.date DESC,t.id DESC",a.tenant).map(r=>({id:r.id,kind:r.kind,date:r.date,party:JSON.parse(r.party_json),lines:JSON.parse(r.lines_json),fulfillment:[]}));
+ }
+ return base;
+}
+export function workspaceInventoryControls(db,a){
+ actor(a);ok(hasModule(a,'inventory'),'Permission denied');const permitted=can(a,'stockPost')&&(!a.roleProfile||a.roleProfile.operations.some(x=>['stock-entry','stock-count'].includes(x))),differenceAccounts=permitted?db.rows("SELECT code,name FROM g_account WHERE tenant=? AND active=1 AND root='Expense' AND control='ordinary' ORDER BY code",a.tenant):[];
+ const branches=can(a,'profile')?branchDirectory(db,branchAuthority(a)).branches:[],alerts=settingsState(db,settingsAuthority(a)).company.value.alerts;return {differenceAccounts,branches,costs:financial(a)&&a.roleProfile?.costs!==false,stockThreshold:alerts.stockLow?alerts.stockThreshold:null};
+}
+export function workspaceStockLedger(db,a,v){
+ actor(a);ok(hasModule(a,'inventory')&&(allKeys(v,['item','warehouse','from','to'])||allKeys(v,['item','warehouse','from','to','page'])&&Number.isSafeInteger(v.page)&&v.page>=1&&v.page<=100000)&&warehouseAllowedByBranch(db,a,v.warehouse),'Permission denied');const from=iso(v.from),to=iso(v.to);ok(from<=to,'Invalid stock ledger range');checkCountScope(db,a,code(v.item),code(v.warehouse));
+ const costs=financial(a)&&a.roleProfile?.costs!==false;
+ const historical=db.rows("SELECT s.id,s.seq,s.line_idx,s.date,s.quantity,s.balance_qty,s.value_diff,s.balance_value,s.rate,d.kind,json_extract(d.result,'$.purpose') purpose FROM p_stock s JOIN p_doc d ON d.tenant=s.tenant AND d.id=s.id WHERE s.tenant=? AND s.item=? AND s.warehouse=? AND s.date<=? AND d.sealed=1 ORDER BY s.seq",a.tenant,v.item,v.warehouse,to);
+ const opening=historical.filter(r=>r.date<from).at(-1),closing=historical.at(-1),rows=historical.filter(r=>r.date>=from).map(r=>({id:r.id,seq:r.seq,date:r.date,quantity:r.quantity,balance:r.balance_qty,kind:r.kind,purpose:r.purpose,valueDiff:costs?r.value_diff:null,value:costs?r.balance_value:null,rate:costs?r.rate:null,printable:r.kind==='Stock Entry'&&(!scopedBranch(a)||branchScopeAllows(a,businessDocumentBranches(db,a,r.id)))}));
+ let layers=[];if(closing){const fifo=db.rows('SELECT queue FROM p_fifo WHERE tenant=? AND id=? AND item=? AND warehouse=? AND line_idx=?',a.tenant,closing.id,v.item,v.warehouse,closing.line_idx)[0];if(fifo)layers=JSON.parse(fifo.queue).map(([quantity,rate])=>({quantity,rate:costs?rate:null,value:costs?quantity*rate:null}));}
+ const pages=Math.max(1,Math.ceil(rows.length/50)),page=Math.min(v.page??1,pages);return {item:v.item,warehouse:v.warehouse,from,to,opening:opening?.balance_qty??0,closing:closing?.balance_qty??0,openingValue:costs?opening?.balance_value??0:null,closingValue:costs?closing?.balance_value??0:null,rows:v.page?rows.slice((page-1)*50,page*50):rows,total:rows.length,page,pages,layers,costs};
+}
+export function workspaceReservationCandidates(db,a,orders){
+ actor(a);if(!can(a,'sales')||!hasModule(a,'sales')||a.roleProfile&&!a.roleProfile.operations.includes('reservation'))return [];
+ return orders.map(order=>{const r=tradeRow(db,a,order.id);return {id:r.id,party:order.party.name,date:order.date,lines:reservationOrderLines(db,a,r).map((line,i)=>{const reserved=lineReserved(db,a,r.id,i),fulfilled=fulfillmentLineState(db,a,r.id,i).fulfilled;const stock=line.item&&line.warehouse?reservationBalance(db,a,line.item,line.warehouse):null;return {lineIndex:i,item:line.item,warehouse:line.warehouse,quantity:line.quantity,stock:line.stock,reserved,fulfilled,available:stock?stock.physical-stock.totalReserved:0};}).filter(x=>x.stock&&x.item&&x.warehouse&&Number.isSafeInteger(Number(x.quantity)))};});
+}
 export function workspacePrint(db,a,id){
  actor(a);code(id);
  if(id.startsWith('POS-K-')){

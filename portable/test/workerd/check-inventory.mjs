@@ -1,0 +1,39 @@
+import assert from 'node:assert/strict';import {join,dirname} from 'node:path';import {fileURLToPath} from 'node:url';import {mkdtempSync,rmSync,readFileSync} from 'node:fs';import {tmpdir} from 'node:os';import {execFileSync,execFile} from 'node:child_process';import {promisify} from 'node:util';import {Miniflare,convertV4MiniflareOptions} from 'miniflare';import {build} from 'esbuild';import {seedOwner} from './fixture-owner.mjs';import {EMPTY_CONTACT} from '../../app/contact-profile.mjs';
+const here=dirname(fileURLToPath(import.meta.url)),repo=join(here,'../../..'),app=join(repo,'portable/app'),root=mkdtempSync(join(tmpdir(),'next-inventory-'));let mf;
+try{execFileSync(process.execPath,[join(app,'build.mjs')],{cwd:repo});const script=join(root,'worker.mjs');await build({entryPoints:[join(here,'fixture-worker.mjs')],bundle:true,format:'esm',platform:'browser',external:['cloudflare:workers'],outfile:script});mf=new Miniflare({...convertV4MiniflareOptions({name:'next-inventory-test',modules:true,script:readFileSync(script,'utf8'),compatibilityDate:'2026-12-31',durableObjects:{DEMO:{className:'DemoSession',useSQLite:true},GATE:{className:'DemoGate',useSQLite:true},DIRECTORY:{className:'WorkspaceDirectory',useSQLite:true},WORKSPACE:{className:'OperationalWorkspace',useSQLite:true}},bindings:{NEXT_APP_MODE:'workspace-development-v1'},assets:{directory:join(app,'dist'),binding:'ASSETS',run_worker_first:true,routerConfig:{has_user_worker:true},assetConfig:{html_handling:'none'}},cf:false}),resourcePersistencePath:join(root,'data')});const base='https://next-inventory.local',cookie=r=>r.headers.get('set-cookie').split(';')[0],account=await seedOwner(mf,'inventoryowner'),owner=cookie(account),key=(await account.json()).key,foreign=cookie(await seedOwner(mf,'inventoryforeign'));const req=(p,v,c=owner)=>mf.dispatchFetch(base+'/api/'+p,{method:v===undefined?'GET':'POST',headers:{...(c?{Cookie:c}:{}),...(v===undefined?{}:{Origin:base,'Content-Type':'application/json'})},...(v===undefined?{}:{body:JSON.stringify(v)})});const data=async(p,v,c=owner)=>{const r=await req(p,v,c);assert.equal(r.status,200,await r.clone().text());return r.json();};const asOf='2026-12-31',today=new Date(Date.now()+10800000).toISOString().slice(0,10),query={code:'C',kind:'Customer',page:1};
+
+
+const date=asOf,filter={tab:'balances',query:'',warehouse:'',status:'All',page:1};
+await data('company',{name:'Inventory test',legalName:'شركة اختبار',vat:'',city:'',openFrom:'2026-01-01',openTo:date,taxRateBps:1500});
+await data('party',{code:'C',kind:'Customer',name:'Customer',vat:'',city:''});
+for(const code of ['EAST','WEST'])await data('branch-create',{requestId:'branch-'+code,code,nameAr:code,nameEn:code,city:''});
+await data('branch-warehouse',{requestId:'east-wh',branch:'EAST',warehouse:'EW',name:'East warehouse'});
+await data('branch-warehouse',{requestId:'west-wh',branch:'WEST',warehouse:'WW',name:'West warehouse'});
+await data('item',{code:'A',name:'Materials',stock:true,wholeUnit:true,warehouse:'EW',expected:null});
+for(let i=0;i<30;i++)await data('item',{code:'S'+i,name:'Service '+i,stock:false,wholeUnit:false,warehouse:'',expected:null});
+const catalog=await data('inventory',{...filter,tab:'catalog'});assert.equal(catalog.inventory.total,31);assert.equal(catalog.inventory.rows.length,25);assert.equal(catalog.items.length,0);
+const raceCmd={requestId:'stock-receipt',date,purpose:'Material Receipt',differenceAccount:'5101',memo:'Receipt',lines:[{item:'A',warehouse:'EW',quantity:'10',rateMinor:4000},{item:'A',warehouse:'EW',quantity:'5',rateMinor:6000}]};
+const race=await Promise.all(Array.from({length:12},()=>data('stock-entry',raceCmd)));assert.equal(race.filter(x=>!x.result.replayed).length,1);assert.equal(race[0].result.valueMinor,70000);
+await data('stock-entry',{requestId:'issue',date,purpose:'Material Issue',differenceAccount:'5101',memo:'Issue',lines:[{item:'A',warehouse:'EW',quantity:'8'}]});
+const transfer=(await data('stock-entry',{requestId:'transfer',date,purpose:'Material Transfer',differenceAccount:null,memo:'Transfer',lines:[{item:'A',fromWarehouse:'EW',toWarehouse:'WW',quantity:'4'}]})).result;assert.equal(transfer.valueMinor,20000);
+let balance=await data('inventory',filter);let east=balance.inventory.rows.find(x=>x.warehouse==='EW'),west=balance.inventory.rows.find(x=>x.warehouse==='WW');assert.equal(east.qty,3);assert.equal(east.value,18000);assert.equal(west.qty,4);assert.equal(west.value,20000);
+const c={requestId:'count',date,differenceAccount:'5101',memo:'Physical count',lines:[{item:'A',warehouse:'EW',expectedSeq:east.seq,expectedQuantity:3,countedQuantity:4,receiptRateMinor:7000},{item:'A',warehouse:'WW',expectedSeq:west.seq,expectedQuantity:4,countedQuantity:3,receiptRateMinor:null}]};
+const count=(await data('stock-count',c)).result;assert.ok(count.receiptDoc&&count.issueDoc);assert.equal((await data('stock-count',c)).result.replayed,true);assert.equal((await req('stock-count',{...c,requestId:'stale'})).status,409);
+balance=await data('inventory',filter);east=balance.inventory.rows.find(x=>x.warehouse==='EW');west=balance.inventory.rows.find(x=>x.warehouse==='WW');assert.equal(east.qty,4);assert.equal(east.value,25000);assert.equal(west.qty,3);assert.equal(west.value,15000);
+const sale=(await data('trade',{requestId:'reserve-order',kind:'Sales Order',date,party:'C',lines:[{item:'A',warehouse:'EW',quantity:'2',unitPrice:'100'}],discount:'0',included:false,original:null})).result;
+await data('reservation',{requestId:'reserve',order:sale.id,date,event:'Reserve',lines:[{lineIndex:0,quantity:2}]});
+assert.equal((await req('stock-entry',{requestId:'overspend',date,purpose:'Material Issue',differenceAccount:'5101',memo:'Blocked',lines:[{item:'A',warehouse:'EW',quantity:'3'}]})).status,409);
+const available=(await data('inventory',filter)).inventory.rows.find(x=>x.warehouse==='EW');assert.equal(available.reserved,2);assert.equal(available.available,2);
+const ledger=await data('stock-ledger',{item:'A',warehouse:'EW',from:'2026-01-01',to:date,page:1});assert.equal(ledger.closing,4);assert.equal(ledger.closingValue,25000);
+const detail=await data('inventory-detail',{type:'entry',id:transfer.id});assert.equal(detail.record.valueMinor,20000);assert.equal(detail.record.lines[0].lineValueMinor,20000);
+const csv=await req('inventory-export',{...filter,tab:'catalog'});assert.equal(csv.status,200);assert.equal((await csv.text()).trim().split(/\r?\n/).length,32);
+const ledgerCSV=await req('stock-ledger-export',{item:'A',warehouse:'EW',from:'2026-01-01',to:date});assert.equal(ledgerCSV.status,200);assert.match(await ledgerCSV.text(),/25000/);
+assert.equal((await req('inventory-detail',{type:'entry',id:transfer.id},foreign)).status,403);
+assert.equal((await req('inventory',filter,'')).status,401);
+assert.equal((await req('item',{code:'A',name:'Incorrect rename',stock:true,wholeUnit:true,warehouse:'EW',expected:'stale'})).status,409);
+await data('item',{code:'A',name:'Materials renamed',stock:true,wholeUnit:true,warehouse:'EW',expected:'Materials'});
+const f=await data('inventory-form',{});assert.equal(f.candidates[0].lines[0].reserved,2);
+const archive=await data('export',undefined);await data('restore',archive,foreign);assert.deepEqual((await data('inventory',filter,foreign)).inventory.rows,(await data('inventory',filter)).inventory.rows);
+if(process.env.NEXT_BROWSER_PROOF==='1'){const r=await promisify(execFile)('python3',[join(here,'inventory-browser.py'),String(await mf.ready).replace('0.0.0.0','127.0.0.1')],{env:{...process.env,NEXT_INVENTORY_KEY:key,NEXT_INVENTORY_COUNT:count.id},timeout:120000});console.log(r.stdout);}
+console.log('PASS: actual Workerd inventory pagination, repeated receipt once, FIFO issue and transfer, two-way count, stale rejection, reservation, ledger, immutable catalog rename, tenant and archive parity');
+}finally{await mf?.dispose();rmSync(root,{recursive:true,force:true});}
