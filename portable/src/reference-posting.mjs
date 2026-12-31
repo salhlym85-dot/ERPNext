@@ -1,3 +1,4 @@
+import {planPriceAdjustment} from './price-adjustment-note.mjs';
 import {planPaymentAllocation,planCreditAllocation,planCreditRefund} from './payment-allocation-engine.mjs';
 import {planPhysicalReturn} from './physical-return-engine.mjs';
 import {planFulfillmentCredit} from './fulfillment-credit-engine.mjs';
@@ -427,12 +428,57 @@ function migrateStockRows(db){
  for(const s of schemas.filter(s=>/^CREATE TRIGGER IF NOT EXISTS p_(stock|fifo)_/.test(s)))db.run(s);
  db.run(sealV2);
 }
+// V12 extends the existing allocation witness to the new independently
+// payable debit notes and independently settleable credit notes.
+const sealV12=sealV11
+ .replace("d.kind='Sales Invoice') OR (json_extract(OLD.payload,'$.command.direction')='Pay' AND d.kind='Purchase Invoice')","d.kind IN ('Sales Invoice','Sales Debit Note')) OR (json_extract(OLD.payload,'$.command.direction')='Pay' AND d.kind IN ('Purchase Invoice','Purchase Debit Note'))")
+ .replaceAll("('Sales Return','Customer Advance')","('Sales Return','Customer Advance','Sales Credit Note')")
+ .replaceAll("('Purchase Return','Supplier Advance')","('Purchase Return','Supplier Advance','Purchase Credit Note')");
+OK(sealV12.includes("'Sales Debit Note'")&&sealV12.includes("'Purchase Debit Note'")&&sealV12.includes("'Sales Credit Note'"),'Price note allocation seal construction mismatch');
+function migratePriceNoteAllocation(db){
+ const predicate=sealV11.slice(sealV11.indexOf(' OR json_valid(OLD.result)'),sealV11.indexOf(' BEGIN SELECT RAISE')).replaceAll('OLD.','migrated_doc.');
+ OK(db.rows(`SELECT migrated_doc.id FROM p_doc migrated_doc WHERE migrated_doc.sealed<>1${predicate} LIMIT 1`).length===0,'Existing v11 posting snapshot failed migration integrity check');
+ db.run('DROP TRIGGER p_doc_seal');db.run(sealV12);
+ db.run('UPDATE p_schema_version SET version=12 WHERE slot=1');
+}
+const priceNoteKinds="'Sales Credit Note','Sales Debit Note','Purchase Credit Note','Purchase Debit Note'";
+const priceNoteSeal=`CREATE TRIGGER p_price_note_seal BEFORE UPDATE ON p_doc WHEN OLD.kind IN (${priceNoteKinds}) AND (
+ OLD.sealed<>0 OR NEW.sealed<>1
+ OR json_extract(OLD.result,'$.kind') IS NOT OLD.kind
+ OR json_extract(OLD.result,'$.priceAdjustment') IS NOT 1
+ OR json_extract(OLD.result,'$.original') IS NOT json_extract(OLD.payload,'$.command.original')
+ OR json_extract(OLD.result,'$.reason') IS NOT json_extract(OLD.payload,'$.command.reason')
+ OR json_extract(OLD.result,'$.direction') IS NOT json_extract(OLD.payload,'$.command.direction')
+ OR OLD.kind IS NOT (CASE WHEN OLD.kind LIKE 'Sales %' THEN 'Sales ' ELSE 'Purchase ' END)||json_extract(OLD.payload,'$.command.direction')||' Note'
+ OR json_array_length(OLD.result,'$.adjustmentLines') IS NOT json_array_length(OLD.payload,'$.command.lines')
+ OR COALESCE(json_array_length(OLD.result,'$.adjustmentLines'),0) NOT BETWEEN 1 AND 100
+ OR json_array_length(${stocksSQL})<>0
+ OR NOT EXISTS(SELECT 1 FROM p_doc src WHERE src.tenant=OLD.tenant AND src.id=json_extract(OLD.result,'$.original') AND src.sealed=1 AND src.date<=OLD.date AND src.kind=CASE WHEN OLD.kind LIKE 'Sales %' THEN 'Sales Invoice' ELSE 'Purchase Invoice' END)
+ OR json_extract(OLD.result,'$.calculation.netMinor') IS NOT (SELECT COALESCE(SUM(json_extract(l.value,'$.netMinor')),0) FROM json_each(OLD.result,'$.adjustmentLines') l)
+ OR EXISTS(SELECT 1 FROM json_each(OLD.result,'$.adjustmentLines') l WHERE json_extract(l.value,'$.originalLineIndex') IS NOT json_extract(OLD.payload,'$.command.lines['||l.key||'].originalLineIndex') OR json_extract(l.value,'$.netMinor') IS NOT (CASE WHEN OLD.kind LIKE '%Credit Note' THEN -1 ELSE 1 END)*json_extract(OLD.payload,'$.command.lines['||l.key||'].netMinor'))
+ OR json_extract(OLD.result,'$.calculation.totalMinor') IS NOT json_extract(OLD.result,'$.calculation.netMinor')+json_extract(OLD.result,'$.calculation.taxMinor')
+ OR (CASE WHEN OLD.kind LIKE '%Credit Note' THEN -1 ELSE 1 END)*json_extract(OLD.result,'$.calculation.netMinor')<=0
+ OR (CASE WHEN OLD.kind LIKE '%Credit Note' THEN -1 ELSE 1 END)*json_extract(OLD.result,'$.calculation.taxMinor')<0
+ OR json_extract(OLD.result,'$.ple.invoice') IS NOT OLD.id
+ OR json_extract(OLD.result,'$.ple.amountMinor') IS NOT json_extract(OLD.result,'$.calculation.totalMinor')
+ OR json_array_length(OLD.result,'$.gl') IS NOT CASE WHEN json_extract(OLD.result,'$.calculation.taxMinor')<>0 THEN 3 ELSE 2 END
+ OR NOT EXISTS(SELECT 1 FROM p_gl g WHERE g.tenant=OLD.tenant AND g.id=OLD.id AND g.account=json_extract(OLD.result,'$.ple.account') AND (CASE WHEN OLD.kind LIKE 'Sales %' THEN g.debit-g.credit ELSE g.credit-g.debit END)=json_extract(OLD.result,'$.calculation.totalMinor'))
+ OR NOT EXISTS(SELECT 1 FROM p_gl g WHERE g.tenant=OLD.tenant AND g.id=OLD.id AND g.account=json_extract(OLD.payload,CASE WHEN OLD.kind LIKE 'Sales %' THEN '$.policy.accounts.revenue' ELSE '$.policy.accounts.expense' END) AND (CASE WHEN OLD.kind LIKE 'Sales %' THEN g.credit-g.debit ELSE g.debit-g.credit END)=json_extract(OLD.result,'$.calculation.netMinor'))
+ OR (json_extract(OLD.result,'$.calculation.taxMinor')<>0 AND NOT EXISTS(SELECT 1 FROM p_gl g WHERE g.tenant=OLD.tenant AND g.id=OLD.id AND g.account=json_extract(OLD.payload,CASE WHEN OLD.kind LIKE 'Sales %' THEN '$.policy.accounts.outputTax' ELSE '$.policy.accounts.inputTax' END) AND (CASE WHEN OLD.kind LIKE 'Sales %' THEN g.credit-g.debit ELSE g.debit-g.credit END)=json_extract(OLD.result,'$.calculation.taxMinor')))
+ ) BEGIN SELECT RAISE(ABORT,'Invalid price adjustment seal'); END`;
+function initializePriceNoteGuard(db){
+ const actual=db.rows("SELECT sql FROM sqlite_master WHERE type='trigger' AND name='p_price_note_seal'")[0]?.sql;
+ if(actual===undefined){OK(!db.rows(`SELECT 1 FROM p_doc WHERE kind IN (${priceNoteKinds}) LIMIT 1`).length,'Missing price note integrity guard');db.run(priceNoteSeal);}
+ else OK(actual===priceNoteSeal,'Price note integrity guard mismatch');
+}
 export function initializePosting(db){
  return db.transaction(()=>{
+ const versionResult=(()=>{
   db.run('CREATE TABLE IF NOT EXISTS p_schema_version(slot INTEGER PRIMARY KEY CHECK(slot=1),version INTEGER NOT NULL CHECK(version>0)) STRICT');
   const version=db.rows('SELECT version FROM p_schema_version WHERE slot=1')[0]?.version;
-  OK(version===undefined||version===1||version===2||version===3||version===4||version===5||version===6||version===7||version===8||version===9||version===10||version===postingVersion,'Unsupported posting schema version');
+  OK(version===undefined||version===1||version===2||version===3||version===4||version===5||version===6||version===7||version===8||version===9||version===10||version===postingVersion||version===12,'Unsupported posting schema version');
   const actual=()=>db.rows("SELECT sql FROM sqlite_master WHERE type='trigger' AND name='p_doc_seal'")[0]?.sql;
+  if(version===12){OK(actual()===sealV12,'Posting seal definition mismatch');return version;}
   if(version===postingVersion){
    OK(actual()===sealV11,'Posting seal definition mismatch');
    return version;
@@ -458,6 +504,10 @@ export function initializePosting(db){
   if(version!==undefined)db.run('UPDATE p_schema_version SET version=? WHERE slot=1',postingVersion);
   else db.run('INSERT INTO p_schema_version(slot,version) VALUES(1,?)',postingVersion);
   return postingVersion;
+ })();
+ if(versionResult===11)migratePriceNoteAllocation(db);
+ initializePriceNoteGuard(db);
+ return 12;
  });
 }
 function authority(a,cap,date){
@@ -477,6 +527,7 @@ function existing(db,a,doc,payload){
  return {...JSON.parse(row.result),replayed:true};
 }
 function persist(db,a,doc,kind,date,payload,result){
+ if(result.returnLink)assertPriceNoteReturnCompatible(db,a,result);
  const debit=result.gl.reduce((n,r)=>add(n,r.debit),0),credit=result.gl.reduce((n,r)=>add(n,r.credit),0);
  OK(debit===credit&&(debit>0||(kind==="Stock Entry"&&result.purpose==="Material Transfer"||kind==="Credit Allocation")&&result.gl.length===0),"Unbalanced journal");
  db.run("INSERT INTO p_doc VALUES(?,?,?,?,?,?,0)",a.tenant,doc,kind,date,payload,JSON.stringify(result));
@@ -911,7 +962,7 @@ export function referenceAdvanceBalance(db,a,doc){
 export function invoiceOutstanding(db,a,invoice){
  id(invoice);OK(a&&a.capabilities?.includes("invoice:read"),"Permission denied");
  const doc=db.rows("SELECT kind,sealed FROM p_doc WHERE tenant=? AND id=?",a.tenant,invoice)[0];
- OK(doc?.sealed===1&&["Sales Invoice","Purchase Invoice"].includes(doc.kind),"Unknown invoice");
+ OK(doc?.sealed===1&&["Sales Invoice","Purchase Invoice","Sales Debit Note","Purchase Debit Note"].includes(doc.kind),"Unknown invoice");
  return cents(db.rows("SELECT COALESCE(SUM(amount),0) AS amount FROM p_ple WHERE tenant=? AND invoice=?",a.tenant,invoice)[0].amount);
 }
 export function postReferenceReceipt(db,a,command){
@@ -922,7 +973,7 @@ export function postReferenceReceipt(db,a,command){
  return db.transaction(()=>{
   const prior=existing(db,a,doc,payload);if(prior)return prior;
   const d=db.rows("SELECT date,kind,sealed FROM p_doc WHERE tenant=? AND id=?",a.tenant,invoice)[0];
-  OK(d?.sealed===1&&d.kind==="Sales Invoice"&&date>=d.date,"Unknown or future receivable");
+  OK(d?.sealed===1&&["Sales Invoice","Sales Debit Note"].includes(d.kind)&&date>=d.date,"Unknown or future receivable");
   const outstanding=db.rows("SELECT COALESCE(SUM(amount),0) AS amount FROM p_ple WHERE tenant=? AND invoice=?",a.tenant,invoice)[0].amount;
   OK(cents(outstanding)>=amountMinor,"Payment exceeds outstanding");
   const result={id:doc,kind:"Payment Entry",date,gl:[line(account(a,"cash"),amountMinor,0),line(account(a,"receivable"),0,amountMinor)],ple:{invoice,account:account(a,"receivable"),amountMinor:-amountMinor},stock:null};
@@ -943,7 +994,7 @@ export function postReferenceSupplierPayment(db,a,command){
  return db.transaction(()=>{
   const prior=existing(db,a,doc,payload);if(prior)return prior;
   const d=db.rows("SELECT date,kind,sealed FROM p_doc WHERE tenant=? AND id=?",a.tenant,invoice)[0];
-  OK(d?.sealed===1&&d.kind==="Purchase Invoice"&&date>=d.date,"Unknown or future payable");
+  OK(d?.sealed===1&&["Purchase Invoice","Purchase Debit Note"].includes(d.kind)&&date>=d.date,"Unknown or future payable");
   const outstanding=db.rows("SELECT COALESCE(SUM(amount),0) AS amount FROM p_ple WHERE tenant=? AND invoice=?",a.tenant,invoice)[0].amount;
   OK(cents(outstanding)>=amountMinor,"Payment exceeds outstanding");
   const result={id:doc,kind:"Payment Entry",paymentType:"Pay",date,gl:[line(account(a,"payable"),amountMinor,0),line(account(a,"cash"),0,amountMinor)],ple:{invoice,account:account(a,"payable"),amountMinor:-amountMinor},stock:null};
@@ -954,6 +1005,54 @@ export function postReferenceSupplierPayment(db,a,command){
 
 // A linked native return creates a separate negative Payment Ledger balance;
 // do not silently allocate it against the original invoice or receipt.
+function adjustmentSource(db,a,original){
+ const row=db.rows('SELECT id,date,kind,payload,result,sealed FROM p_doc WHERE tenant=? AND id=?',a.tenant,original)[0];
+ OK(row?.sealed===1&&['Sales Invoice','Purchase Invoice'].includes(row.kind),'Unknown original invoice');
+ const r=JSON.parse(row.result),p=JSON.parse(row.payload),policy=p.policy;
+ OK(policy&&r.calculation&&Array.isArray(r.calculation.lines),'Original invoice requires line history');
+ return {...row,calculation:r.calculation,policy:{...policy,items:policy.items??[policy.item]}};
+}
+function adjustmentHistory(db,a,original){
+ const rows=db.rows(`SELECT d.kind,d.date,d.result FROM p_doc d WHERE d.tenant=? AND d.sealed=1 AND ((d.kind IN (${priceNoteKinds}) AND json_extract(d.result,'$.original')=?) OR EXISTS(SELECT 1 FROM p_return r WHERE r.tenant=d.tenant AND r.id=d.id AND r.original=?)) ORDER BY d.rowid`,a.tenant,original,original);
+ return rows.map(x=>{
+  const r=JSON.parse(x.result);
+  if(r.priceAdjustment)return {original,date:x.date,lines:r.adjustmentLines,taxMinor:r.calculation.taxMinor};
+  const references=r.returnLink?.lines,calculation=r.calculation;
+  OK(calculation&&Number.isSafeInteger(calculation.taxMinor),'Missing original return tax');
+  const lines=references?references.map((l,index)=>({originalLineIndex:l.originalLineIndex,netMinor:calculation.lines[index].netMinor})):[{originalLineIndex:0,netMinor:calculation.netMinor}];
+  return {original,date:x.date,lines,taxMinor:calculation.taxMinor};
+ });
+}
+function assertPriceNoteReturnCompatible(db,a,result){
+ const original=result.original;
+ if(!original||!db.rows(`SELECT 1 FROM p_doc WHERE tenant=? AND sealed=1 AND kind IN (${priceNoteKinds}) AND json_extract(result,'$.original')=? LIMIT 1`,a.tenant,original).length)return;
+ const source=adjustmentSource(db,a,original),previous=adjustmentHistory(db,a,original),calc=result.calculation;
+ const refs=result.returnLink?.lines,lines=refs?refs.map((l,index)=>({originalLineIndex:l.originalLineIndex,netMinor:calc.lines[index].netMinor})):[{originalLineIndex:0,netMinor:calc.netMinor}];
+ const balances=source.calculation.lines.map(l=>l.netMinor);let vat=source.calculation.taxMinor;
+ for(const p of [...previous,{date:result.date,lines,taxMinor:calc.taxMinor}]){
+  OK(p.date<=result.date,'Return cannot precede existing adjustment');
+  for(const l of p.lines){OK(Number.isSafeInteger(l.netMinor)&&Number.isInteger(l.originalLineIndex)&&balances[l.originalLineIndex]!==undefined,'Invalid prior price note line');balances[l.originalLineIndex]+=l.netMinor;OK(Number.isSafeInteger(balances[l.originalLineIndex])&&balances[l.originalLineIndex]>=0,'Return would exceed adjusted consideration');}
+  vat+=p.taxMinor;OK(Number.isSafeInteger(vat)&&vat>=0,'Return would exceed adjusted VAT');
+ }
+ OK(balances.some(v=>v!==0)||vat===0,'Return requires reconciliation of rounded VAT');
+}
+// This domain transaction is intentionally not wired to a web route until
+// payment allocation, archive replay, branch/role policy and fiscal printing
+// are verified. It retains original source policy and immutable source links.
+export function postReferencePriceNote(db,a,command){
+ OK(command&&Object.keys(command).every(k=>['id','date','original','direction','lines','reason'].includes(k)),'Invalid price note');
+ const {id:doc,date,original,direction,lines,reason}=command;id(doc);id(original);authority(a,'price-note:post',date);currency(a);
+ return db.transaction(()=>{
+  const source=adjustmentSource(db,a,original);
+  OK(JSON.stringify(source.policy.accounts)===JSON.stringify(a.accounts),'Original accounts differ');
+  const req={doc,date,original,direction,lines:[...(lines??[])].sort((x,y)=>x.originalLineIndex-y.originalLineIndex),reason};
+  const payload=JSON.stringify({command:req,policy:source.policy});
+  const replay=existing(db,a,doc,payload);if(replay)return replay;
+  const note=planPriceAdjustment({original:source,previous:adjustmentHistory(db,a,original),direction,lines:req.lines,reason,date});
+  const result={id:doc,kind:note.kind,original,date,reason,direction,priceAdjustment:true,adjustmentLines:note.lines,calculation:{subtotalMinor:note.netMinor,discountMinor:0,netMinor:note.netMinor,taxMinor:note.taxMinor,totalMinor:note.totalMinor,lines:note.lines.map(l=>({amountMinor:l.netMinor,netMinor:l.netMinor,netRateMinor:Math.abs(l.netMinor),unitMinor:Math.abs(l.netMinor)}))},gl:note.gl,ple:{invoice:doc,account:note.partyAccount,amountMinor:note.totalMinor},stock:null};
+  return persist(db,a,doc,note.kind,date,payload,result);
+ });
+}
 export function postReferenceReturn(db,a,command){
  OK(command&&typeof command==="object"&&!Array.isArray(command),"Invalid return");
  const invoice=db.rows("SELECT payload FROM p_doc WHERE tenant=? AND id=? AND sealed=1",a?.tenant??'',id(command.original))[0];
@@ -1081,7 +1180,7 @@ function postReferenceReturnLines(db,a,command){
 export function referenceReturnBalance(db,a,note){
  id(note);OK(a&&a.capabilities?.includes("invoice:read"),"Permission denied");
  const d=db.rows("SELECT kind,sealed FROM p_doc WHERE tenant=? AND id=?",a.tenant,note)[0];
- OK(d?.sealed===1&&["Sales Return","Purchase Return"].includes(d.kind),"Unknown return");
+ OK(d?.sealed===1&&["Sales Return","Purchase Return","Sales Credit Note","Purchase Credit Note"].includes(d.kind),"Unknown return");
  const value=db.rows("SELECT COALESCE(SUM(amount),0) AS amount FROM p_ple WHERE tenant=? AND invoice=?",a.tenant,note)[0].amount;
  OK(Number.isSafeInteger(value)&&value<=0,"Invalid return balance");return value;
 }

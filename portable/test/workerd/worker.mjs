@@ -110,7 +110,7 @@ export class ReferenceProof extends DurableObject {
     if(path==="/migration-proof"){
       const auth={...postingAuth,tenant:"synthetic-fifo-v1",items:{STOCK:{wholeUnit:true,stock:true,warehouse:"Stores",valuationMethod:"FIFO"}}};
       const version=this.db.rows("SELECT version FROM p_schema_version WHERE slot=1")[0]?.version;
-      check(version===11,"missing posting schema migration");
+      check(version===12,"missing posting schema migration");
       const snapshots=this.db.rows("SELECT COUNT(*) AS n FROM p_fifo WHERE tenant=?",auth.tenant)[0].n;
       const before=this.db.rows("SELECT COUNT(*) AS n FROM p_doc WHERE tenant=?",auth.tenant)[0].n;
       check(snapshots===4&&before===4,"historic FIFO data missing");

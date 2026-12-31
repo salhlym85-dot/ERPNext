@@ -14,7 +14,7 @@ function plan(direction,party,date,requested,getDocument){
  const allocations=requested.map(r=>{
   ok(strict(r,['invoice','amountMinor'])&&id(r.invoice)&&amount(r.amountMinor)&&!seen.has(r.invoice),'Invalid payment allocation');seen.add(r.invoice);
   const doc=getDocument(r.invoice);
-  ok(doc&&doc.kind===(direction==='Receive'?'Sales Invoice':'Purchase Invoice')&&doc.party===party&&iso(doc.date)&&doc.date<=date,'Invalid invoice party, type or date');
+  ok(doc&&(direction==='Receive'?['Sales Invoice','Sales Debit Note']:['Purchase Invoice','Purchase Debit Note']).includes(doc.kind)&&doc.party===party&&iso(doc.date)&&doc.date<=date,'Invalid invoice party, type or date');
   ok(Number.isSafeInteger(doc.outstanding)&&doc.outstanding>=r.amountMinor,'Payment exceeds outstanding');
   total+=r.amountMinor;ok(amount(total),'Payment allocation amount limit');
   return {invoice:r.invoice,amountMinor:r.amountMinor};
@@ -27,7 +27,7 @@ export function planPaymentAllocation(direction,party,date,paidMinor,requested,g
 }
 export function planCreditAllocation(direction,party,date,credit,requested,getDocument){
  ok(id(credit),'Invalid credit note');const note=getDocument(credit);
- ok(note&&(direction==='Receive'?['Sales Return','Customer Advance']:['Purchase Return','Supplier Advance']).includes(note.kind)&&note.party===party&&iso(note.date)&&note.date<=date&&Number.isSafeInteger(note.outstanding)&&note.outstanding<0,'Invalid credit party, type or date');
+ ok(note&&(direction==='Receive'?['Sales Return','Customer Advance','Sales Credit Note']:['Purchase Return','Supplier Advance','Purchase Credit Note']).includes(note.kind)&&note.party===party&&iso(note.date)&&note.date<=date&&Number.isSafeInteger(note.outstanding)&&note.outstanding<0,'Invalid credit party, type or date');
  const p=plan(direction,party,date,requested,getDocument);
  ok(p.total<=-note.outstanding,'Allocation exceeds available credit');
  return {credit,...p};
@@ -41,7 +41,7 @@ export function planCreditRefund(direction,party,date,paidMinor,requested,getDoc
  let total=0;const seen=new Set(),allocations=requested.map(r=>{
   ok(strict(r,['credit','amountMinor'])&&id(r.credit)&&amount(r.amountMinor)&&!seen.has(r.credit),'Invalid refund allocation');seen.add(r.credit);
   const note=getDocument(r.credit);
-  ok(note&&(direction==='Pay'?['Sales Return','Customer Advance']:['Purchase Return','Supplier Advance']).includes(note.kind)&&note.party===party&&iso(note.date)&&note.date<=date,'Invalid refund credit party, type or date');
+  ok(note&&(direction==='Pay'?['Sales Return','Customer Advance','Sales Credit Note']:['Purchase Return','Supplier Advance','Purchase Credit Note']).includes(note.kind)&&note.party===party&&iso(note.date)&&note.date<=date,'Invalid refund credit party, type or date');
   ok(Number.isSafeInteger(note.outstanding)&&note.outstanding<0&&r.amountMinor<=-note.outstanding,'Refund exceeds available credit');
   total+=r.amountMinor;ok(amount(total),'Refund allocation amount limit');
   return {credit:r.credit,amountMinor:r.amountMinor};
