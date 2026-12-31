@@ -3,6 +3,7 @@
 // delegate to the same transactional portable engine verified against native
 // ERPNext. Actor/file namespaces and row tenant keys both isolate data.
 import {initializePosting,postReferenceInvoice,postReferenceReceipt,postReferenceSupplierPayment,postReferenceReturn,invoiceOutstanding,referenceReturnBalance} from '../src/reference-posting.mjs';
+import {initializeAccounting,seedAccountingChart,addAccountingAccount,postGeneralJournal,readJournal,CORE_CHART} from './accounting-engine.mjs';
 import {calculateReferenceInvoice} from '../src/exact-invoice-calculation.mjs';
 import {renderReferencePrintPreview,renderReferencePaymentVoucher} from '../src/reference-print-preview.mjs';
 const ok=(v,msg)=>{if(!v)throw Error(msg);};
@@ -13,8 +14,8 @@ const exact=(v,keys)=>v&&typeof v==='object'&&!Array.isArray(v)&&Object.keys(v).
 const iso=v=>{ok(typeof v==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(v)&&Number.isFinite(Date.parse(v))&&new Date(v).toISOString().slice(0,10)===v,'Invalid date');return v;};
 const taxId=v=>{v=optional(v,15);ok(!v||/^3\d{13}3$/.test(v),'Invalid VAT number format');return v;};
 const ACCOUNTS={receivable:'1101 - ذمم العملاء',payable:'2101 - ذمم الموردين',cash:'1102 - الصندوق',revenue:'4101 - إيرادات المبيعات',expense:'5101 - تكلفة المبيعات والمشتريات',outputTax:'2102 - ضريبة المخرجات',inputTax:'1104 - ضريبة المدخلات',inventory:'1103 - المخزون'};
-const ALL=['profile','master','sales','purchasing','accounting','receipt','supplierPayment','return','backup','team'];
-const CAP={owner:ALL,accountant:['sales','purchasing','accounting','receipt','supplierPayment','return'],sales:['sales'],purchasing:['purchasing'],viewer:[]};
+const ALL=['profile','master','sales','purchasing','accounting','receipt','supplierPayment','return','chartAdmin','journal','backup','team'];
+const CAP={owner:ALL,accountant:['sales','purchasing','accounting','receipt','supplierPayment','return','journal'],sales:['sales'],purchasing:['purchasing'],viewer:[]};
 const isoNow=()=>new Date().toISOString();
 const can=(a,c)=>CAP[a?.role]?.includes(c)===true;
 function actor(a){ok(a&&typeof a.login==='string'&&/^WS-[a-f0-9-]{36}$/.test(a.tenant)&&Object.hasOwn(CAP,a.role),'Permission denied');return a;}
@@ -38,7 +39,14 @@ const s=[
   "CREATE TRIGGER IF NOT EXISTS "+t+"_update BEFORE UPDATE ON "+t+" BEGIN SELECT RAISE(ABORT,'Immutable workspace record'); END",
   "CREATE TRIGGER IF NOT EXISTS "+t+"_delete BEFORE DELETE ON "+t+" BEGIN SELECT RAISE(ABORT,'Immutable workspace record'); END"])
 ];
-export function initializeWorkspace(db){initializePosting(db);db.transaction(()=>{for(const q of s)db.run(q);});}
+export function initializeWorkspace(db){
+ initializePosting(db);initializeAccounting(db);
+ db.transaction(()=>{for(const q of s)db.run(q);
+  // Add chart only for previously configured workspaces on migration.
+  // The static source-document account labels/rows remain unmodified.
+  for(const row of db.rows('SELECT tenant FROM w_company c WHERE NOT EXISTS(SELECT 1 FROM g_account g WHERE g.tenant=c.tenant)'))seedAccountingChart(nested(db),{tenant:row.tenant,login:'system-migration',capabilities:['chart:admin']});
+ });
+}
 function audit(db,a,action,entity){const seq=(db.rows('SELECT MAX(seq) n FROM w_audit WHERE tenant=?',a.tenant)[0]?.n??0)+1;db.run('INSERT INTO w_audit VALUES(?,?,?,?,?,?)',a.tenant,seq,a.login,action,entity,isoNow());}
 function company(db,a,required=true){const c=db.rows('SELECT * FROM w_company WHERE tenant=?',a.tenant)[0];if(required)ok(c,'Complete company setup first');return c??null;}
 export function saveCompany(db,a,v){
@@ -46,10 +54,10 @@ export function saveCompany(db,a,v){
  const name=text(v.name),legal=text(v.legalName),vat=taxId(v.vat),city=optional(v.city),from=iso(v.openFrom),to=iso(v.openTo);
  ok(from<=to&&[0,1500].includes(v.taxRateBps),'Invalid accounting policy');
  return db.transaction(()=>{
-  const prior=company(db,a,false),posted=db.rows('SELECT COUNT(*) n FROM p_doc WHERE tenant=?',a.tenant)[0].n;
+  const prior=company(db,a,false),posted=db.rows('SELECT COUNT(*) n FROM p_doc WHERE tenant=?',a.tenant)[0].n+db.rows('SELECT COUNT(*) n FROM g_journal WHERE tenant=?',a.tenant)[0].n;
   if(posted)ok(prior&&prior.open_from===from&&prior.open_to===to&&prior.tax_bps===v.taxRateBps,'Posting period and tax policy are locked after documents');
   db.run('INSERT INTO w_company VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(tenant) DO UPDATE SET name=excluded.name,legal_name=excluded.legal_name,vat=excluded.vat,city=excluded.city,open_from=excluded.open_from,open_to=excluded.open_to,tax_bps=excluded.tax_bps',a.tenant,name,legal,vat,city,'SAR',from,to,v.taxRateBps);
-  db.run("INSERT OR IGNORE INTO w_warehouse VALUES(?,'MAIN','المستودع الرئيسي')",a.tenant);audit(db,a,prior?'company.update':'company.create',name);
+  db.run("INSERT OR IGNORE INTO w_warehouse VALUES(?,'MAIN','المستودع الرئيسي')",a.tenant);seedAccountingChart(nested(db),{tenant:a.tenant,login:a.login,capabilities:['chart:admin']});audit(db,a,prior?'company.update':'company.create',name);
   return company(db,a);
  });
 }
@@ -216,13 +224,27 @@ function docs(db,a,c){
   return {id:r.id,kind:r.kind,date:r.date,party:JSON.parse(r.party_json),lines:JSON.parse(r.lines_json),calculation:result.calculation??null,outstanding:invoice?invoiceOutstanding(db,auth,r.id):note?referenceReturnBalance(db,auth,r.id):null,original:result.original??result.ple?.invoice??null,gl:financial(a)?result.gl:[],stocks:financial(a)?result.stocks??(result.stock?[result.stock]:[]):[],amountMinor:r.kind==='Payment Entry'?Math.abs(result.ple.amountMinor):null,paymentType:r.kind==='Payment Entry'?(result.paymentType??'Receive'):null,commercialReference:r.order_id,returnedLines:result.returnLink?.lines??[]};
  });
 }
+function accountingAuthority(a,c){
+ return {tenant:a.tenant,login:a.login,capabilities:[...(can(a,'chartAdmin')?['chart:admin']:[]),...(can(a,'journal')?['journal:post']:[])],currency:c.currency,openFrom:c.open_from,openTo:c.open_to,hasSourcePostings:(db,t)=>!!db.rows('SELECT 1 FROM p_doc WHERE tenant=? LIMIT 1',t).length};
+}
+export function createWorkspaceAccount(db,a,v){
+ need(a,'chartAdmin');return db.transaction(()=>{const result=addAccountingAccount(nested(db),accountingAuthority(a,company(db,a)),v);audit(db,a,'account.create',result);return result;});
+}
+export function postWorkspaceJournal(db,a,v){
+ need(a,'journal');return db.transaction(()=>{const j=postGeneralJournal(nested(db),accountingAuthority(a,company(db,a)),v);if(!j.replayed)audit(db,a,'journal.post',j.id);return j;});
+}
+function workspaceLedger(db,a){
+ return db.rows("SELECT account,SUM(debit) debit,SUM(credit) credit FROM (SELECT account,debit,credit FROM p_gl WHERE tenant=? UNION ALL SELECT x.code||' - '||x.name account,l.debit,l.credit FROM g_line l JOIN g_account x ON x.tenant=l.tenant AND x.code=l.account JOIN g_journal j ON j.tenant=l.tenant AND j.id=l.id WHERE l.tenant=? AND j.sealed=1) GROUP BY account ORDER BY account",a.tenant,a.tenant);
+}
 export function workspaceState(db,a){
  actor(a);const c=company(db,a,false);
  const items=itemRows(db,a).map(r=>({code:r.code,name:r.name,stock:!!r.stock,wholeUnit:!!r.whole,warehouse:r.warehouse}));
  const parties=db.rows('SELECT code,kind,name,vat,city FROM w_party WHERE tenant=? ORDER BY kind,code',a.tenant).filter(r=>financial(a)||a.role==='sales'&&r.kind==='Customer'||a.role==='purchasing'&&r.kind==='Supplier');
- const ledger=financial(a)?db.rows('SELECT account,SUM(debit) debit,SUM(credit) credit FROM p_gl WHERE tenant=? GROUP BY account ORDER BY account',a.tenant):[];
+ const ledger=financial(a)?workspaceLedger(db,a):[];
+ const chart=financial(a)?db.rows('SELECT code,name,root,control,active FROM g_account WHERE tenant=? ORDER BY code',a.tenant):[];
+ const journals=financial(a)?db.rows('SELECT id FROM g_journal WHERE tenant=? AND sealed=1 ORDER BY rowid DESC',a.tenant).map(r=>readJournal(db,a,r.id)):[];
  const stocks=db.rows('SELECT s.item,s.warehouse,s.balance_qty qty,s.balance_value value,s.rate FROM p_stock s WHERE s.tenant=? AND s.seq=(SELECT MAX(x.seq) FROM p_stock x WHERE x.tenant=s.tenant AND x.item=s.item AND x.warehouse=s.warehouse) ORDER BY s.item,s.warehouse',a.tenant).map(r=>financial(a)?r:{item:r.item,warehouse:r.warehouse,qty:r.qty,value:null,rate:null});
- return {ok:true,user:{login:a.login,role:a.role},capabilities:CAP[a.role],company:c,items,parties,warehouses:db.rows('SELECT code,name FROM w_warehouse WHERE tenant=? ORDER BY code',a.tenant),documents:c?docs(db,a,c):[],commercial:c?tradeState(db,a):[],ledger,stocks,accounts:financial(a)?Object.values(ACCOUNTS):[]};
+ return {ok:true,user:{login:a.login,role:a.role},capabilities:CAP[a.role],company:c,items,parties,warehouses:db.rows('SELECT code,name FROM w_warehouse WHERE tenant=? ORDER BY code',a.tenant),documents:c?docs(db,a,c):[],commercial:c?tradeState(db,a):[],ledger,stocks,chart,journals,accounts:financial(a)?(chart.length?chart.map(x=>x.code+' - '+x.name):Object.values(ACCOUNTS)):[]};
 }
 export function workspacePrint(db,a,id){
  actor(a);code(id);
@@ -242,7 +264,7 @@ export function workspacePrint(db,a,id){
 export function workspaceExport(db,a){
  need(a,'backup');
  const tables=RESTORE_TABLES;
- return db.transaction(()=>({format:'NEXT-workspace-export-v1',schemaVersion:4,tenant:a.tenant,exportedAt:isoNow(),data:Object.fromEntries(tables.map(t=>[t,db.rows('SELECT * FROM '+t+' WHERE tenant=?',a.tenant)]))}));
+ return db.transaction(()=>({format:'NEXT-workspace-export-v1',schemaVersion:5,tenant:a.tenant,exportedAt:isoNow(),data:Object.fromEntries(tables.map(t=>[t,db.rows('SELECT * FROM '+t+' WHERE tenant=?',a.tenant)]))}));
 }
 
 // Restore only into a completely empty, independently authenticated owner
@@ -250,7 +272,9 @@ export function workspaceExport(db,a){
 // using the native-parity engine; never trust imported ledger/stock totals.
 const BASE_RESTORE_TABLES=['w_company','w_warehouse','w_party','w_item','p_doc','p_gl','p_ple','p_stock','p_fifo','p_return','p_return_line','w_request','w_meta','w_seq','w_audit'];
 const TRADE_TABLES=['w_trade','w_trade_seq','w_trade_link'];
-const RESTORE_TABLES=[...BASE_RESTORE_TABLES,...TRADE_TABLES];
+const ACCOUNTING_TABLES=['g_account','g_journal','g_line','g_sequence'];
+const V4_RESTORE_TABLES=[...BASE_RESTORE_TABLES,...TRADE_TABLES];
+const RESTORE_TABLES=[...V4_RESTORE_TABLES,...ACCOUNTING_TABLES];
 const FINANCIAL_TABLES=['p_doc','p_gl','p_ple','p_stock','p_fifo','p_return','p_return_line','w_seq'];
 const same=(a,b)=>canonical(a)===canonical(b);
 const allKeys=(v,keys)=>exact(v,keys)&&Object.keys(v).length===keys.length;
@@ -272,8 +296,8 @@ function insertRow(db,table,row){
 }
 export function restoreWorkspace(db,a,archive){
  need(a,'backup');
- ok(allKeys(archive,['format','schemaVersion','tenant','exportedAt','data'])&&archive.format==='NEXT-workspace-export-v1'&&[3,4].includes(archive.schemaVersion)&&/^WS-[a-f0-9-]{36}$/.test(archive.tenant)&&validTime(archive.exportedAt)&&allKeys(archive.data,archive.schemaVersion===3?BASE_RESTORE_TABLES:RESTORE_TABLES),'Invalid workspace archive');
- const src=archive.tenant,data=archive.schemaVersion===3?{...archive.data,w_trade:[],w_trade_seq:[],w_trade_link:[]}:archive.data;
+ ok(allKeys(archive,['format','schemaVersion','tenant','exportedAt','data'])&&archive.format==='NEXT-workspace-export-v1'&&[3,4,5].includes(archive.schemaVersion)&&/^WS-[a-f0-9-]{36}$/.test(archive.tenant)&&validTime(archive.exportedAt)&&allKeys(archive.data,archive.schemaVersion===3?BASE_RESTORE_TABLES:archive.schemaVersion===4?V4_RESTORE_TABLES:RESTORE_TABLES),'Invalid workspace archive');
+ const src=archive.tenant,data={...(archive.schemaVersion<5?{g_account:[],g_journal:[],g_line:[],g_sequence:[]}:{}),...(archive.schemaVersion===3?{w_trade:[],w_trade_seq:[],w_trade_link:[]}:{}),...archive.data};
  ok(data.w_company.length===1&&data.p_doc.length<=1000,'Invalid archive workspace size');
  for(const t of RESTORE_TABLES){
   const rows=data[t];ok(Array.isArray(rows)&&rows.length<=100000&&rows.every(r=>r&&typeof r==='object'&&!Array.isArray(r)&&r.tenant===src),'Invalid archive tenant or table');
@@ -293,11 +317,32 @@ export function restoreWorkspace(db,a,archive){
    insertRow(db,'w_item',mapped(r));
   }
   const auditRows=data.w_audit.slice().sort((x,y)=>x.seq-y.seq);
-  const actions=['company.create','company.update','warehouse.save','party.save','item.save','invoice.post','receipt.post','supplier.payment','return.post','backup.restore','trade.create','trade.invoice'];
+  const actions=['company.create','company.update','warehouse.save','party.save','item.save','invoice.post','receipt.post','supplier.payment','return.post','backup.restore','trade.create','trade.invoice','account.create','journal.post'];
   ok(auditRows.length>0&&auditRows[0].action==='company.create','Invalid archive audit history');
   for(let i=0;i<auditRows.length;i++){const r=auditRows[i];ok(r.seq===i+1&&actions.includes(r.action)&&typeof r.actor==='string'&&r.actor.length>0&&r.actor.length<=120&&typeof r.entity==='string'&&r.entity.length>0&&r.entity.length<=256&&validTime(r.created),'Invalid archive audit sequence');}
   const events=auditRows.filter(r=>['invoice.post','receipt.post','supplier.payment','return.post'].includes(r.action));
   ok(events.length===data.p_doc.length&&data.w_meta.length===events.length&&data.w_request.length===events.length&&new Set(events.map(r=>r.entity)).size===events.length,'Invalid archive document history');
+  const chartAuthority={...accountingAuthority(a,mapped(c)),capabilities:['chart:admin','journal:post']};
+  seedAccountingChart(nested(db),chartAuthority);
+  const customEvents=auditRows.filter(r=>r.action==='account.create'),journalEvents=auditRows.filter(r=>r.action==='journal.post');
+  const coreCodes=new Set(CORE_CHART.map(x=>x[0]));
+  const custom=data.g_account.filter(r=>!coreCodes.has(r.code));
+  ok(customEvents.length===custom.length&&new Set(customEvents.map(e=>e.entity)).size===custom.length,'Invalid account archive audit history');
+  for(const e of customEvents){
+   const row=custom.find(r=>r.code===e.entity);ok(row&&row.active===1,'Invalid custom account archive');
+   addAccountingAccount(nested(db),chartAuthority,{code:row.code,name:row.name,root:row.root,control:row.control});
+  }
+  if(archive.schemaVersion===5)ok(sameRows(db.rows('SELECT * FROM g_account WHERE tenant=?',a.tenant),data.g_account.map(mapped)),'Invalid archived chart');
+  ok(journalEvents.length===data.g_journal.length&&journalEvents.length<=1000&&new Set(journalEvents.map(e=>e.entity)).size===journalEvents.length,'Invalid journal archive audit history');
+  for(const e of journalEvents){
+   const row=data.g_journal.find(r=>r.id===e.entity);ok(row&&row.sealed===1&&row.actor===e.actor&&validTime(row.created),'Invalid archived journal');
+   const v=JSON.parse(row.payload);
+   if(v.kind==='Opening Balance')ok(!events.some(x=>x.seq<e.seq),'Invalid archived opening chronology');
+   const j=postGeneralJournal(nested(db),{...chartAuthority,login:row.actor},v,row.created);
+   ok(j.id===row.id&&!j.replayed,'Invalid archived journal number');
+   for(const l of j.lines){const customEvent=customEvents.find(x=>x.entity===l.account);ok(!customEvent||customEvent.seq<e.seq,'Invalid archived account chronology');}
+  }
+  for(const t of ['g_journal','g_line','g_sequence'])ok(sameRows(db.rows('SELECT * FROM '+t+' WHERE tenant=?',a.tenant),data[t].map(mapped)),'Invalid accounting archive parity: '+t);
   const sourceDocs=new Map(data.p_doc.map(r=>[r.id,r])),requests=new Map(data.w_request.map(r=>[r.doc,r])),metas=new Map(data.w_meta.map(r=>[r.id,r]));
   ok(sourceDocs.size===events.length&&requests.size===events.length&&metas.size===events.length,'Duplicate archive document metadata');
   const auth=authority(db,a,mapped(c));

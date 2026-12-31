@@ -44,3 +44,13 @@ test('reject all altered financial tables, inconsistent request/audit and foreig
   assert.throws(()=>restoreWorkspace(db,b,archive),/must be empty/);
  }finally{db.close();}
 });
+
+test('prior v4 archive is restored with an additive core chart and unchanged financial history',()=>{
+ const db=nodeStore();try{
+  const archive=setup(db,2),old=structuredClone(archive);old.schemaVersion=4;
+  for(const t of ['g_account','g_journal','g_line','g_sequence'])delete old.data[t];
+  const before=workspaceState(db,a);
+  assert.equal(restoreWorkspace(db,b,old).restored,5);
+  const restored=workspaceState(db,b);assert.deepEqual(restored.ledger,before.ledger);assert.deepEqual(restored.chart,before.chart);assert.deepEqual(restored.journals,[]);
+ }finally{db.close();}
+});

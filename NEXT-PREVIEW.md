@@ -100,3 +100,24 @@ representations and immutable references. Archive schema 4 adds
 commercial rows and links, while recovery accepts older v3 archives without
 commercial rows. Recovered quote/order/invoice links and numbering are
 verified; old financial rows are replayed with the same engine.
+
+### Unified general accounting engine (engine-first phase)
+The native-source document ledger remains unchanged. An additive scoped
+chart and append-only balanced SAR journal support manual entries, one
+opening entry before any source or general posting, cash/bank transfers,
+and linked full reversals (not opening/reversal entries). Account names,
+codes and classifications are immutable; owners can add ordinary, cash
+or bank accounts, while accountants may post journals. Direct general
+journaling to receivable/payable, inventory and VAT control accounts is
+blocked, so their existing source subledgers cannot be bypassed. Existing
+workspaces receive only the static chart definitions; the unified trial
+balance uses both source GL and sealed general rows, grouped by the same
+stable account identity. The exact balanced payload is enforced on seal.
+Archive schema 5 includes chart and journal tables, replays the requests,
+compares all lines, numbering and immutable metadata, and supports older
+v3/v4 without changing source amounts. The public engine routes are
+authenticated and role-checked; no incomplete screen was activated.
+This is not yet a complete chart hierarchy, financial close/opening
+subledger import, bank reconciliation, expense workflow, currency or tax
+engine. Native Journal Entry source rules were inspected; a fresh submitted
+ERPNext native fixture for these journal types remains outstanding.
