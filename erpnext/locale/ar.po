@@ -3549,7 +3549,7 @@ msgstr ""
 
 #: erpnext/accounts/doctype/account/account_tree.js:273
 msgid "Add Account"
-msgstr ""
+msgstr "إضافة حساب"
 
 #: erpnext/selling/page/point_of_sale/pos_item_details.js:215
 #: erpnext/selling/page/point_of_sale/pos_item_details.js:228
@@ -6155,7 +6155,7 @@ msgstr ""
 #: islands/src/project_costing/components/BillingCard.vue:188
 #: islands/src/project_costing/components/BillingCard.vue:248
 msgid "Amount"
-msgstr "كمية"
+msgstr "المبلغ"
 
 #: erpnext/regional/report/uae_vat_201/uae_vat_201.py:48
 msgid "Amount (AED)"
@@ -11718,32 +11718,32 @@ msgstr "تاريخ الإلغاء"
 #: erpnext/assets/doctype/asset_repair/asset_repair_list.js:9
 msgctxt "Asset Repair"
 msgid "Cancelled"
-msgstr "ألغيت"
+msgstr "ملغى"
 
 #: erpnext/accounts/doctype/bank_transaction/bank_transaction_list.js:8
 msgctxt "Bank Transaction"
 msgid "Cancelled"
-msgstr "ألغيت"
+msgstr "ملغى"
 
 #: erpnext/accounts/doctype/invoice_discounting/invoice_discounting_list.js:13
 msgctxt "Invoice Discounting"
 msgid "Cancelled"
-msgstr "ألغيت"
+msgstr "ملغى"
 
 #: erpnext/stock/doctype/serial_and_batch_bundle/serial_and_batch_bundle_list.js:8
 msgctxt "Serial and Batch Bundle"
 msgid "Cancelled"
-msgstr "ألغيت"
+msgstr "ملغى"
 
 #: erpnext/stock/doctype/stock_entry/stock_entry_list.js:38
 msgctxt "Stock Entry"
 msgid "Cancelled"
-msgstr "ألغيت"
+msgstr "ملغى"
 
 #: erpnext/accounts/doctype/subscription/subscription_list.js:14
 msgctxt "Subscription"
 msgid "Cancelled"
-msgstr "ألغيت"
+msgstr "ملغى"
 
 #: erpnext/manufacturing/doctype/job_card/job_card.py:2283
 msgid "Cancelled Job Card cannot be processed."
@@ -21339,22 +21339,22 @@ msgstr "دكتور/كريم"
 #: erpnext/assets/doctype/asset/asset_list.js:28
 msgctxt "Asset"
 msgid "Draft"
-msgstr "مشروع"
+msgstr "مسودة"
 
 #: erpnext/setup/doctype/transaction_deletion_record/transaction_deletion_record.py:710
 msgctxt "Cancelled"
 msgid "Draft"
-msgstr "مشروع"
+msgstr "مسودة"
 
 #: erpnext/accounts/doctype/invoice_discounting/invoice_discounting_list.js:5
 msgctxt "Invoice Discounting"
 msgid "Draft"
-msgstr "مشروع"
+msgstr "مسودة"
 
 #: erpnext/stock/doctype/stock_entry/stock_entry_list.js:20
 msgctxt "Stock Entry"
 msgid "Draft"
-msgstr "مشروع"
+msgstr "مسودة"
 
 #. Name of a list layout for Journal Entry
 #. Name of a list layout for Payment Entry
@@ -43469,12 +43469,12 @@ msgstr "إيقاف مؤقت لحالة SLA"
 #. Option for the 'Payment Type' (Select) field in DocType 'Payment Entry'
 #: erpnext/accounts/doctype/payment_entry/payment_entry.json:129
 msgid "Pay"
-msgstr "دفع"
+msgstr "صرف"
 
 #: erpnext/templates/pages/order.html:51
 msgctxt "Amount"
 msgid "Pay"
-msgstr "دفع"
+msgstr "صرف"
 
 #. Label of the pay_to_recd_from (Data) field in DocType 'Journal Entry'
 #: erpnext/accounts/doctype/journal_entry/journal_entry.json:411
@@ -47775,7 +47775,7 @@ msgstr "تفضيلات الطباعة"
 
 #: erpnext/selling/page/point_of_sale/pos_past_order_summary.js:64
 msgid "Print Preview"
-msgstr ""
+msgstr "معاينة الطباعة"
 
 #: erpnext/selling/page/point_of_sale/pos_past_order_summary.js:63
 #: erpnext/selling/page/point_of_sale/pos_past_order_summary.js:275
@@ -64243,17 +64243,17 @@ msgstr "أرسل عرض الأسعار الخاص بك"
 #: erpnext/assets/doctype/asset/asset_list.js:26
 msgctxt "Asset"
 msgid "Submitted"
-msgstr "مسجلة"
+msgstr "معتمد"
 
 #: erpnext/stock/doctype/stock_entry/stock_entry_list.js:40
 msgctxt "Stock Entry"
 msgid "Submitted"
-msgstr "مسجلة"
+msgstr "معتمد"
 
 #: erpnext/buying/doctype/supplier_quotation/supplier_quotation_list.js:5
 msgctxt "Supplier Quotation"
 msgid "Submitted"
-msgstr "مسجلة"
+msgstr "معتمد"
 
 #: erpnext/manufacturing/doctype/job_card/job_card.py:2286
 msgid "Submitted Job Card cannot be processed."
@@ -78087,3 +78087,30 @@ msgstr "هل نسيت كلمة المرور؟"
 
 msgid "Support"
 msgstr "الدعم الفني"
+
+msgid "Company"
+msgstr "الشركة"
+
+msgid "ID"
+msgstr "المعرّف"
+
+msgid "Receive"
+msgstr "قبض"
+
+msgid "Access"
+msgstr "الصلاحيات"
+
+msgid "Module Settings"
+msgstr "إعدادات الوحدات"
+
+msgid "Last Edited By You"
+msgstr "آخر تعديل أجريته"
+
+msgid "Preview"
+msgstr "معاينة"
+
+msgid "Print"
+msgstr "طباعة"
+
+msgid "Submit"
+msgstr "اعتماد"

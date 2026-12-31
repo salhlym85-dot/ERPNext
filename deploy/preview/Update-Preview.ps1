@@ -79,6 +79,8 @@ foreach($line in $changes) {
         'erpnext/hooks.py',
         'erpnext/patches.txt',
         'erpnext/public/js/sumou_native_desk.js',
+        'erpnext/public/js/next_internal_desk.js',
+        'erpnext/public/css/next_internal_desk.css',
         'erpnext/public/css/sumou_native_desk.css',
         'erpnext/public/css/next_login.css',
         'erpnext/locale/ar.po',
@@ -163,7 +165,18 @@ try {
 } finally { Remove-Item -LiteralPath $context -Recurse -Force }
 $candidate=Join-Path $DockerDirectory "sumou-preview-$commit.yml"
 $backup=Join-Path $DockerDirectory ("sumou-preview-before-"+$oldImage.Split(':')[1]+".yml")
-[IO.File]::WriteAllText($candidate,$yaml.Replace($oldImage,$image),$utf8)
+$candidateYaml=$yaml.Replace($oldImage,$image)
+# Frappe v16 resolves chromium_path from common_site_config.json. Use the
+# Chromium package already baked and smoke-tested in the candidate image,
+# not an unpinned browser download during a customer's first print.
+$chromeLine='        bench set-config -g chromium_path /usr/bin/chromium-headless-shell;'
+if($candidateYaml -notmatch '(?m)^\s*bench set-config -g chromium_path /usr/bin/chromium-headless-shell;\s*$'){
+    $anchor='        bench set-config -gp socketio_port $$SOCKETIO_PORT;'
+    $matches=[regex]::Matches($candidateYaml,[regex]::Escape($anchor))
+    if($matches.Count -ne 1){throw 'Unexpected configurator command; Chromium configuration not applied.'}
+    $candidateYaml=$candidateYaml.Replace($anchor,$anchor+[Environment]::NewLine+$chromeLine)
+}
+[IO.File]::WriteAllText($candidate,$candidateYaml,$utf8)
 $null=Get-NextResolvedCompose -Project $project -Compose $candidate -AppImage $image
 $null=Get-NextResolvedCompose -Project $project -Compose $compose -AppImage $oldImage
 Assert-NextDockerOwnership -Project $project
@@ -223,7 +236,7 @@ docker compose -p $project -f $candidate run --rm --no-deps backend bench --site
 Assert-Native 'Verify preview PDF renderer'
 # Verify or copy reviewed NEXT presentation assets into the shared assets directory.
 # Fixed Linux paths have no spaces; avoid embedded quotes in Windows PowerShell 5.1 native arguments.
-$assetSync='set -e; for p in js/sumou_native_desk.js css/sumou_native_desk.css css/next_login.css images/next-theme/next-mark.svg images/next-theme/dunes.svg images/next-theme/reference-icon0.svg images/next-theme/reference-icon1.svg images/next-theme/reference-icon2.svg images/next-theme/reference-icon3.svg images/next-theme/reference-icon4.svg images/next-theme/reference-icon5.svg images/next-theme/reference-icon6.svg images/next-theme/reference-icon7.svg images/next-theme/reference-icon8.svg images/next-theme/reference-icon9.svg images/next-theme/reference-icon10.svg images/next-theme/reference-icon11.svg images/next-theme/NotoSansArabic-Regular.ttf images/next-theme/NotoSansArabic-Bold.ttf images/next-theme/fonts.txt; do src=apps/erpnext/erpnext/public/$p; dst=sites/assets/erpnext/$p; test -f $src; mkdir -p $(dirname $dst); if ! test $src -ef $dst; then cp $src $dst; fi; test -s $dst; done'
+$assetSync='set -e; for p in js/sumou_native_desk.js js/next_internal_desk.js css/sumou_native_desk.css css/next_internal_desk.css css/next_login.css images/next-theme/next-mark.svg images/next-theme/dunes.svg images/next-theme/reference-icon0.svg images/next-theme/reference-icon1.svg images/next-theme/reference-icon2.svg images/next-theme/reference-icon3.svg images/next-theme/reference-icon4.svg images/next-theme/reference-icon5.svg images/next-theme/reference-icon6.svg images/next-theme/reference-icon7.svg images/next-theme/reference-icon8.svg images/next-theme/reference-icon9.svg images/next-theme/reference-icon10.svg images/next-theme/reference-icon11.svg images/next-theme/NotoSansArabic-Regular.ttf images/next-theme/NotoSansArabic-Bold.ttf images/next-theme/fonts.txt; do src=apps/erpnext/erpnext/public/$p; dst=sites/assets/erpnext/$p; test -f $src; mkdir -p $(dirname $dst); if ! test $src -ef $dst; then cp $src $dst; fi; test -s $dst; done'
 docker compose -p $project -f $candidate run --rm --no-deps backend bash -c $assetSync
 Assert-Native 'Verify native Desk assets in shared site volume'
 Copy-Item -LiteralPath $candidate -Destination $compose -Force

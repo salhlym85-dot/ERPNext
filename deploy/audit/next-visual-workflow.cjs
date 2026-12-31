@@ -49,7 +49,7 @@ async function save(){
 }
 async function submit(){
  await page.locator('.page-container:visible .primary-action:visible').last().click();
- const confirm=page.locator('.modal.show .btn-primary:visible').last();
+ const confirm=page.locator('.modal:visible').getByRole('button',{name:/^(Yes|نعم)$/});
  if(await confirm.waitFor({state:'visible',timeout:5000}).then(()=>true).catch(()=>false))await confirm.click();
  await page.waitForFunction(()=>cur_frm.doc.docstatus===1,{},{timeout:40000});
  return page.evaluate(()=>({doctype:cur_frm.doctype,name:cur_frm.doc.name,total:cur_frm.doc.grand_total,docstatus:cur_frm.doc.docstatus}));
@@ -84,6 +84,43 @@ async function nativeDoc(doctype,name){
     assert.equal(doc.docstatus,1);assert.equal(doc.grand_total,1000);
     assert.equal(doc.items[0].qty,2);
     await page.screenshot({path:path.join(out,'quotation-submitted.png')});
+  });
+
+  await check('quotation-list-preview-open-history-print', async()=>{
+    await page.evaluate(()=>frappe.set_route('List','Quotation'));
+    await page.waitForFunction(()=>window.cur_list?.doctype==='Quotation'&&cur_list.page?.main?.is(':visible'),{},{timeout:30000});
+    const checkbox=page.locator('.page-container:visible .list-row-checkbox').filter({visible:true});
+    await page.waitForFunction(name=>[...document.querySelectorAll('.list-row-checkbox[data-name]')].some(x=>x.dataset.name===name&&x.getClientRects().length),quote.name);
+    const target=page.locator('.page-container:visible .list-row-checkbox[data-name="'+quote.name+'"]');
+    await target.check();
+    const preview=page.locator('.next-record-preview:visible');
+    await preview.click();
+    const dialog=page.locator('.next-record-preview-dialog:visible');
+    await dialog.locator('.next-preview-heading h3').waitFor({timeout:30000});
+    assert.equal(await dialog.locator('.next-preview-heading h3').innerText(),quote.name);
+    assert.match(await dialog.locator('.next-preview-grid').innerText(),/1[,.]?000/);
+    assert.equal(await dialog.locator('.next-preview-items tbody tr').count(),1);
+    await page.screenshot({path:path.join(out,'quotation-record-preview.png')});
+    await dialog.locator('.next-preview-actions .btn-primary').click();
+    await page.waitForFunction(name=>frappe.get_route()[0]==='Form'&&cur_frm?.doc?.name===name,quote.name,{timeout:30000});
+    const linked=page.locator('[data-next-form-action=waypoints]:visible');
+    await linked.click();
+    await page.waitForFunction(()=>cur_frm.layout.tabs.some(t=>String(t.label||t.df?.label||'').toLowerCase()==='connections'&&t.is_active()),{},{timeout:20000});
+    await page.screenshot({path:path.join(out,'quotation-linked.png')});
+    await page.locator('[data-next-form-action=clock]:visible').click();
+    await page.waitForFunction(()=>{const el=cur_frm.timeline.timeline_wrapper[0];const r=el.getBoundingClientRect();return r.top<innerHeight&&r.bottom>0;});
+    await page.screenshot({path:path.join(out,'quotation-history.png')});
+    await page.locator('[data-next-form-action=printer]:visible').click();
+    await page.waitForFunction(()=>String(frappe.get_route()[0]).toLowerCase()==='print',{},{timeout:30000});
+    for(const format of ['Standard','Quotation Classic']){
+      const params={doctype:'Quotation',name:quote.name,format,no_letterhead:1,...(format==='Quotation Classic'?{pdf_generator:'chrome',language:'ar'}:{})};
+      const res=await page.request.get(base+'/api/method/frappe.utils.print_format.download_pdf',{params,timeout:90000});
+      assert.equal(res.status(),200);
+      const bytes=await res.body();
+      assert.equal(bytes.subarray(0,4).toString(),'%PDF');
+      assert.ok(bytes.length>10000);
+      fs.writeFileSync(path.join(out,'quotation-'+format.replaceAll(' ','-')+'.pdf'),bytes);
+    }
   });
   await check('sales-invoice-save-submit-ledger',async()=>{
     await newForm('Sales Invoice');
