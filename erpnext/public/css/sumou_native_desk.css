@@ -193,3 +193,6 @@ body.sumou-native-desk .desktop-container:has(>.next-module-launcher)>.icons-con
 }
 body.sumou-native-desk .next-module-grid {grid-template-columns:repeat(auto-fit,minmax(min(190px,100%),1fr));}
 @media(max-width:575px){body.sumou-native-desk .next-module-grid {grid-template-columns:repeat(2,minmax(0,1fr));}}
+body.sumou-native-desk .page-head .primary-action-menu {background:var(--next-accent);border-color:var(--next-accent);color:white;}
+body.sumou-native-desk .page-head .primary-action-menu:hover {background:var(--next-accent-hover);}
+html[data-theme="dark"] body.sumou-native-desk .page-head .primary-action-menu {color:#2c1f17;}

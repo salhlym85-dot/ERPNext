@@ -78084,3 +78084,6 @@ msgstr "مرحبًا بك! سجّل الدخول للمتابعة."
 
 msgid "Forgot password?"
 msgstr "هل نسيت كلمة المرور؟"
+
+msgid "Support"
+msgstr "الدعم الفني"

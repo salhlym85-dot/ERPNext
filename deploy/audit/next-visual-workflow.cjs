@@ -23,7 +23,9 @@ async function check(name,action){
  finally{fs.writeFileSync(path.join(out,'results.json'),JSON.stringify(results,null,2));}
 }
 async function newForm(dt){
- await page.evaluate(d=>frappe.new_doc(d),dt);
+ await page.evaluate(d=>frappe.set_route('List',d),dt);
+ await page.waitForFunction(d=>frappe.get_route()[0]==='List'&&window.cur_list?.doctype===d&&cur_list.page?.main?.is(':visible'),dt,{timeout:40000});
+ await page.locator('.page-container:visible .primary-action:visible').last().click();
  await page.waitForFunction(d=>window.cur_frm?.doctype===d&&cur_frm.doc?.__islocal,dt,{timeout:40000});
 }
 async function setFields(values){
@@ -48,7 +50,7 @@ async function save(){
 async function submit(){
  await page.locator('.page-container:visible .primary-action:visible').last().click();
  const confirm=page.locator('.modal.show .btn-primary:visible').last();
- if(await confirm.isVisible())await confirm.click();
+ if(await confirm.waitFor({state:'visible',timeout:5000}).then(()=>true).catch(()=>false))await confirm.click();
  await page.waitForFunction(()=>cur_frm.doc.docstatus===1,{},{timeout:40000});
  return page.evaluate(()=>({doctype:cur_frm.doctype,name:cur_frm.doc.name,total:cur_frm.doc.grand_total,docstatus:cur_frm.doc.docstatus}));
 }

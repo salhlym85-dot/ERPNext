@@ -56,7 +56,7 @@ async function routeList(page,dt) {
   }
   await page.waitForFunction(()=>!frappe.request?.ajax_count,{},{timeout:15000});
   const fixture={'Customer':'NEXT Visual Test Customer','Supplier':'NEXT Visual Test Supplier','Item':'NEXT-VISUAL-SERVICE'};
-  if(fixture[dt]) await page.getByText(fixture[dt],{exact:true}).first().waitFor({timeout:15000});
+  if(fixture[dt]) {const label=dt==='Item'&&page.viewportSize()?.width<576?'NEXT Visual Test Service':fixture[dt];await page.getByText(label,{exact:true}).filter({visible:true}).first().waitFor({timeout:15000});}
   await page.locator('.page-container:visible .page-head:visible').last().waitFor({timeout:10000});
   assert.equal(await page.locator('.sumou-native-flow:visible').count()<=1,true,'Duplicate workflow navigation');
 }
