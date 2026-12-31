@@ -1,3 +1,29 @@
+import nativeRead from "../native-read-reference.json";
+import printManifest from "../print-fixtures/manifest-verified.json";
+import salesPdf from "../print-fixtures/sales.pdf";
+import purchasePdf from "../print-fixtures/purchase.pdf";
+import quotationPdf from "../print-fixtures/quotation.pdf";
+import {openReferenceReadModel} from "../../src/reference-read.mjs";
+import {readVerifiedNativePrint} from "../../src/native-print-archive.mjs";
+const knownPdf={"sales.pdf":salesPdf,"purchase.pdf":purchasePdf,"quotation.pdf":quotationPdf};
+const canonical=value=>Array.isArray(value)?value.map(canonical):value&&typeof value==="object"?Object.fromEntries(Object.keys(value).sort().map(k=>[k,canonical(value[k])])):value;
+const same=(a,b)=>JSON.stringify(canonical(a))===JSON.stringify(canonical(b));
+async function readProof(path){
+  const {expected,...source}=nativeRead;
+  const model=openReferenceReadModel(source,source.tenant);
+  if(path==="/read-proof"){
+    check(same(model.generalLedger(source.dateFrom,source.dateTo),expected.generalLedger),"GL parity failed");
+    check(same(model.trialBalance(source.dateFrom,source.dateTo),expected.trialBalance),"Trial balance parity failed");
+    for(const type of ["Receivable","Payable"])check(same(model.balances(type,source.dateTo),expected.balances[type]),"Balance parity failed");
+    for(const doc of source.documents)check(same(model.document(doc.type,doc.id),doc),"Document parity failed");
+    return Response.json({state:"PASS",reports:4,documents:3});
+  }
+  const slug=path.split("/").at(-1);
+  const entry=printManifest.find(x=>x.file===slug+".pdf");
+  if(!entry)return new Response("Not found",{status:404});
+  const result=await readVerifiedNativePrint({authorizedTenant:source.tenant,model,type:entry.type,id:entry.id,manifest:printManifest,loadBytes:file=>new Uint8Array(knownPdf[file])});
+  return new Response(result.bytes,{headers:{"content-type":result.contentType,"x-reference-sha256":result.sha256,"cache-control":"no-store"}});
+}
 import { DurableObject } from "cloudflare:workers";
 import { durableStore } from "../../src/do-store.mjs";
 import { initialize, postReferenceJournal, readReferenceJournal } from "../../src/ledger.mjs";
@@ -54,6 +80,7 @@ export default {async fetch(request,env){
   const url=new URL(request.url);
   // Deliberately local-only test harness. Never publish this test worker.
   if(url.hostname!=="127.0.0.1" || env.LOCAL_PROOF!=="local-synthetic-only")return new Response("Not found",{status:404});
+  if(url.pathname==="/read-proof"||/^\/print-proof\/(sales|purchase|quotation)$/.test(url.pathname))return readProof(url.pathname);
   if(!["/proof","/parallel","/parallel-summary"].includes(url.pathname))return new Response("Not found",{status:404});
   return env.REFERENCE.getByName("fixed-synthetic-proof").fetch(request);
 }};

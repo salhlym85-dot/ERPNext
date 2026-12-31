@@ -22,5 +22,14 @@
   ],
   "vars": {
     "LOCAL_PROOF": "local-synthetic-only"
-  }
+  },
+  "rules": [
+    {
+      "type": "Data",
+      "globs": [
+        "**/*.pdf"
+      ],
+      "fallthrough": true
+    }
+  ]
 }

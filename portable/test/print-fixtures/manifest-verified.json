@@ -1,0 +1,38 @@
+[
+  {
+    "type": "Sales Invoice",
+    "id": "ACC-SINV-2026-00001",
+    "format": "Standard",
+    "file": "sales.pdf",
+    "bytes": 75623,
+    "sha256": "2d1b7ab1516793d03d551576dbfcaf92cb5ed0f8e8978330d0710c1ceeff7a32",
+    "tenant": "reference-synthetic",
+    "totalMinor": 100000,
+    "pages": 1,
+    "nativeExtractVerified": true
+  },
+  {
+    "type": "Purchase Invoice",
+    "id": "ACC-PINV-2026-00001",
+    "format": "Standard",
+    "file": "purchase.pdf",
+    "bytes": 66458,
+    "sha256": "224a891dfbf4e5806e9a7b29847e474b509ba92c02cef2dca470ea2f2363875d",
+    "tenant": "reference-synthetic",
+    "totalMinor": 20000,
+    "pages": 1,
+    "nativeExtractVerified": true
+  },
+  {
+    "type": "Quotation",
+    "id": "SAL-QTN-2026-00001",
+    "format": "Standard",
+    "file": "quotation.pdf",
+    "bytes": 70924,
+    "sha256": "5d1f99add4892d1c2ab9f8e43a380adf8bca7c5339a85d119445b7c6bae20b2e",
+    "tenant": "reference-synthetic",
+    "totalMinor": 100000,
+    "pages": 1,
+    "nativeExtractVerified": true
+  }
+]

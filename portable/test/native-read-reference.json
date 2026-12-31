@@ -1,0 +1,1094 @@
+{
+  "source": "6728cdf253f547742f09a40c1e6166d7900a9cb9",
+  "tenant": "reference-synthetic",
+  "company": "NEXT Visual Test Company",
+  "dateFrom": "2026-01-01",
+  "dateTo": "2026-12-31",
+  "chart": [
+    {
+      "name": "Application of Funds (Assets) - NVT",
+      "lft": 1,
+      "rgt": 60,
+      "parent_account": null,
+      "root_type": "Asset",
+      "account_type": "",
+      "is_group": 1
+    },
+    {
+      "name": "Current Assets - NVT",
+      "lft": 2,
+      "rgt": 33,
+      "parent_account": "Application of Funds (Assets) - NVT",
+      "root_type": "Asset",
+      "account_type": "",
+      "is_group": 1
+    },
+    {
+      "name": "Accounts Receivable - NVT",
+      "lft": 3,
+      "rgt": 6,
+      "parent_account": "Current Assets - NVT",
+      "root_type": "Asset",
+      "account_type": "",
+      "is_group": 1
+    },
+    {
+      "name": "Debtors - NVT",
+      "lft": 4,
+      "rgt": 5,
+      "parent_account": "Accounts Receivable - NVT",
+      "root_type": "Asset",
+      "account_type": "Receivable",
+      "is_group": 0
+    },
+    {
+      "name": "Bank Accounts - NVT",
+      "lft": 7,
+      "rgt": 10,
+      "parent_account": "Current Assets - NVT",
+      "root_type": "Asset",
+      "account_type": "Bank",
+      "is_group": 1
+    },
+    {
+      "name": "NEXT Test Bank - NVT",
+      "lft": 8,
+      "rgt": 9,
+      "parent_account": "Bank Accounts - NVT",
+      "root_type": "Asset",
+      "account_type": "Bank",
+      "is_group": 0
+    },
+    {
+      "name": "Cash In Hand - NVT",
+      "lft": 11,
+      "rgt": 14,
+      "parent_account": "Current Assets - NVT",
+      "root_type": "Asset",
+      "account_type": "Cash",
+      "is_group": 1
+    },
+    {
+      "name": "Cash - NVT",
+      "lft": 12,
+      "rgt": 13,
+      "parent_account": "Cash In Hand - NVT",
+      "root_type": "Asset",
+      "account_type": "Cash",
+      "is_group": 0
+    },
+    {
+      "name": "Loans and Advances (Assets) - NVT",
+      "lft": 15,
+      "rgt": 18,
+      "parent_account": "Current Assets - NVT",
+      "root_type": "Asset",
+      "account_type": "",
+      "is_group": 1
+    },
+    {
+      "name": "Employee Advances - NVT",
+      "lft": 16,
+      "rgt": 17,
+      "parent_account": "Loans and Advances (Assets) - NVT",
+      "root_type": "Asset",
+      "account_type": "Payable",
+      "is_group": 0
+    },
+    {
+      "name": "Prepaid Expenses - NVT",
+      "lft": 19,
+      "rgt": 20,
+      "parent_account": "Current Assets - NVT",
+      "root_type": "Asset",
+      "account_type": "",
+      "is_group": 0
+    },
+    {
+      "name": "Securities and Deposits - NVT",
+      "lft": 21,
+      "rgt": 24,
+      "parent_account": "Current Assets - NVT",
+      "root_type": "Asset",
+      "account_type": "",
+      "is_group": 1
+    },
+    {
+      "name": "Earnest Money - NVT",
+      "lft": 22,
+      "rgt": 23,
+      "parent_account": "Securities and Deposits - NVT",
+      "root_type": "Asset",
+      "account_type": "",
+      "is_group": 0
+    },
+    {
+      "name": "Short-term Investments - NVT",
+      "lft": 25,
+      "rgt": 26,
+      "parent_account": "Current Assets - NVT",
+      "root_type": "Asset",
+      "account_type": "",
+      "is_group": 0
+    },
+    {
+      "name": "Stock Assets - NVT",
+      "lft": 27,
+      "rgt": 30,
+      "parent_account": "Current Assets - NVT",
+      "root_type": "Asset",
+      "account_type": "Stock",
+      "is_group": 1
+    },
+    {
+      "name": "Stock In Hand - NVT",
+      "lft": 28,
+      "rgt": 29,
+      "parent_account": "Stock Assets - NVT",
+      "root_type": "Asset",
+      "account_type": "Stock",
+      "is_group": 0
+    },
+    {
+      "name": "Tax Assets - NVT",
+      "lft": 31,
+      "rgt": 32,
+      "parent_account": "Current Assets - NVT",
+      "root_type": "Asset",
+      "account_type": "",
+      "is_group": 1
+    },
+    {
+      "name": "Fixed Assets - NVT",
+      "lft": 34,
+      "rgt": 53,
+      "parent_account": "Application of Funds (Assets) - NVT",
+      "root_type": "Asset",
+      "account_type": "",
+      "is_group": 1
+    },
+    {
+      "name": "Accumulated Depreciation - NVT",
+      "lft": 35,
+      "rgt": 36,
+      "parent_account": "Fixed Assets - NVT",
+      "root_type": "Asset",
+      "account_type": "Accumulated Depreciation",
+      "is_group": 0
+    },
+    {
+      "name": "Buildings - NVT",
+      "lft": 37,
+      "rgt": 38,
+      "parent_account": "Fixed Assets - NVT",
+      "root_type": "Asset",
+      "account_type": "Fixed Asset",
+      "is_group": 0
+    },
+    {
+      "name": "Capital Equipment - NVT",
+      "lft": 39,
+      "rgt": 40,
+      "parent_account": "Fixed Assets - NVT",
+      "root_type": "Asset",
+      "account_type": "Fixed Asset",
+      "is_group": 0
+    },
+    {
+      "name": "CWIP Account - NVT",
+      "lft": 41,
+      "rgt": 42,
+      "parent_account": "Fixed Assets - NVT",
+      "root_type": "Asset",
+      "account_type": "Capital Work in Progress",
+      "is_group": 0
+    },
+    {
+      "name": "Electronic Equipment - NVT",
+      "lft": 43,
+      "rgt": 44,
+      "parent_account": "Fixed Assets - NVT",
+      "root_type": "Asset",
+      "account_type": "Fixed Asset",
+      "is_group": 0
+    },
+    {
+      "name": "Furniture and Fixtures - NVT",
+      "lft": 45,
+      "rgt": 46,
+      "parent_account": "Fixed Assets - NVT",
+      "root_type": "Asset",
+      "account_type": "Fixed Asset",
+      "is_group": 0
+    },
+    {
+      "name": "Office Equipment - NVT",
+      "lft": 47,
+      "rgt": 48,
+      "parent_account": "Fixed Assets - NVT",
+      "root_type": "Asset",
+      "account_type": "Fixed Asset",
+      "is_group": 0
+    },
+    {
+      "name": "Plants and Machineries - NVT",
+      "lft": 49,
+      "rgt": 50,
+      "parent_account": "Fixed Assets - NVT",
+      "root_type": "Asset",
+      "account_type": "Fixed Asset",
+      "is_group": 0
+    },
+    {
+      "name": "Software - NVT",
+      "lft": 51,
+      "rgt": 52,
+      "parent_account": "Fixed Assets - NVT",
+      "root_type": "Asset",
+      "account_type": "Fixed Asset",
+      "is_group": 0
+    },
+    {
+      "name": "Investments - NVT",
+      "lft": 54,
+      "rgt": 55,
+      "parent_account": "Application of Funds (Assets) - NVT",
+      "root_type": "Asset",
+      "account_type": "",
+      "is_group": 1
+    },
+    {
+      "name": "Temporary Accounts - NVT",
+      "lft": 56,
+      "rgt": 59,
+      "parent_account": "Application of Funds (Assets) - NVT",
+      "root_type": "Asset",
+      "account_type": "",
+      "is_group": 1
+    },
+    {
+      "name": "Temporary Opening - NVT",
+      "lft": 57,
+      "rgt": 58,
+      "parent_account": "Temporary Accounts - NVT",
+      "root_type": "Asset",
+      "account_type": "Temporary",
+      "is_group": 0
+    },
+    {
+      "name": "Equity - NVT",
+      "lft": 61,
+      "rgt": 72,
+      "parent_account": null,
+      "root_type": "Equity",
+      "account_type": "",
+      "is_group": 1
+    },
+    {
+      "name": "Capital Stock - NVT",
+      "lft": 62,
+      "rgt": 63,
+      "parent_account": "Equity - NVT",
+      "root_type": "Equity",
+      "account_type": "Equity",
+      "is_group": 0
+    },
+    {
+      "name": "Dividends Paid - NVT",
+      "lft": 64,
+      "rgt": 65,
+      "parent_account": "Equity - NVT",
+      "root_type": "Equity",
+      "account_type": "Equity",
+      "is_group": 0
+    },
+    {
+      "name": "Opening Balance Equity - NVT",
+      "lft": 66,
+      "rgt": 67,
+      "parent_account": "Equity - NVT",
+      "root_type": "Equity",
+      "account_type": "Equity",
+      "is_group": 0
+    },
+    {
+      "name": "Retained Earnings - NVT",
+      "lft": 68,
+      "rgt": 69,
+      "parent_account": "Equity - NVT",
+      "root_type": "Equity",
+      "account_type": "Equity",
+      "is_group": 0
+    },
+    {
+      "name": "Revaluation Surplus - NVT",
+      "lft": 70,
+      "rgt": 71,
+      "parent_account": "Equity - NVT",
+      "root_type": "Equity",
+      "account_type": "Equity",
+      "is_group": 0
+    },
+    {
+      "name": "Expenses - NVT",
+      "lft": 73,
+      "rgt": 138,
+      "parent_account": null,
+      "root_type": "Expense",
+      "account_type": "",
+      "is_group": 1
+    },
+    {
+      "name": "Direct Expenses - NVT",
+      "lft": 74,
+      "rgt": 85,
+      "parent_account": "Expenses - NVT",
+      "root_type": "Expense",
+      "account_type": "",
+      "is_group": 1
+    },
+    {
+      "name": "Stock Expenses - NVT",
+      "lft": 75,
+      "rgt": 84,
+      "parent_account": "Direct Expenses - NVT",
+      "root_type": "Expense",
+      "account_type": "",
+      "is_group": 1
+    },
+    {
+      "name": "Cost of Goods Sold - NVT",
+      "lft": 76,
+      "rgt": 77,
+      "parent_account": "Stock Expenses - NVT",
+      "root_type": "Expense",
+      "account_type": "Cost of Goods Sold",
+      "is_group": 0
+    },
+    {
+      "name": "Expenses Included In Asset Valuation - NVT",
+      "lft": 78,
+      "rgt": 79,
+      "parent_account": "Stock Expenses - NVT",
+      "root_type": "Expense",
+      "account_type": "Expenses Included In Asset Valuation",
+      "is_group": 0
+    },
+    {
+      "name": "Expenses Included In Valuation - NVT",
+      "lft": 80,
+      "rgt": 81,
+      "parent_account": "Stock Expenses - NVT",
+      "root_type": "Expense",
+      "account_type": "Expenses Included In Valuation",
+      "is_group": 0
+    },
+    {
+      "name": "Stock Adjustment - NVT",
+      "lft": 82,
+      "rgt": 83,
+      "parent_account": "Stock Expenses - NVT",
+      "root_type": "Expense",
+      "account_type": "Stock Adjustment",
+      "is_group": 0
+    },
+    {
+      "name": "Indirect Expenses - NVT",
+      "lft": 86,
+      "rgt": 137,
+      "parent_account": "Expenses - NVT",
+      "root_type": "Expense",
+      "account_type": "",
+      "is_group": 1
+    },
+    {
+      "name": "Administrative Expenses - NVT",
+      "lft": 87,
+      "rgt": 88,
+      "parent_account": "Indirect Expenses - NVT",
+      "root_type": "Expense",
+      "account_type": "",
+      "is_group": 0
+    },
+    {
+      "name": "Bank Charges - NVT",
+      "lft": 89,
+      "rgt": 90,
+      "parent_account": "Indirect Expenses - NVT",
+      "root_type": "Expense",
+      "account_type": "",
+      "is_group": 0
+    },
+    {
+      "name": "Commission on Sales - NVT",
+      "lft": 91,
+      "rgt": 92,
+      "parent_account": "Indirect Expenses - NVT",
+      "root_type": "Expense",
+      "account_type": "",
+      "is_group": 0
+    },
+    {
+      "name": "Depreciation - NVT",
+      "lft": 93,
+      "rgt": 94,
+      "parent_account": "Indirect Expenses - NVT",
+      "root_type": "Expense",
+      "account_type": "Depreciation",
+      "is_group": 0
+    },
+    {
+      "name": "Entertainment Expenses - NVT",
+      "lft": 95,
+      "rgt": 96,
+      "parent_account": "Indirect Expenses - NVT",
+      "root_type": "Expense",
+      "account_type": "",
+      "is_group": 0
+    },
+    {
+      "name": "Exchange Gain/Loss - NVT",
+      "lft": 97,
+      "rgt": 98,
+      "parent_account": "Indirect Expenses - NVT",
+      "root_type": "Expense",
+      "account_type": "",
+      "is_group": 0
+    },
+    {
+      "name": "Freight and Forwarding Charges - NVT",
+      "lft": 99,
+      "rgt": 100,
+      "parent_account": "Indirect Expenses - NVT",
+      "root_type": "Expense",
+      "account_type": "Chargeable",
+      "is_group": 0
+    },
+    {
+      "name": "Gain/Loss on Asset Disposal - NVT",
+      "lft": 101,
+      "rgt": 102,
+      "parent_account": "Indirect Expenses - NVT",
+      "root_type": "Expense",
+      "account_type": "",
+      "is_group": 0
+    },
+    {
+      "name": "Impairment - NVT",
+      "lft": 103,
+      "rgt": 104,
+      "parent_account": "Indirect Expenses - NVT",
+      "root_type": "Expense",
+      "account_type": "",
+      "is_group": 0
+    },
+    {
+      "name": "Interest Expense - NVT",
+      "lft": 105,
+      "rgt": 106,
+      "parent_account": "Indirect Expenses - NVT",
+      "root_type": "Expense",
+      "account_type": "",
+      "is_group": 0
+    },
+    {
+      "name": "Legal Expenses - NVT",
+      "lft": 107,
+      "rgt": 108,
+      "parent_account": "Indirect Expenses - NVT",
+      "root_type": "Expense",
+      "account_type": "",
+      "is_group": 0
+    },
+    {
+      "name": "Marketing Expenses - NVT",
+      "lft": 109,
+      "rgt": 110,
+      "parent_account": "Indirect Expenses - NVT",
+      "root_type": "Expense",
+      "account_type": "Chargeable",
+      "is_group": 0
+    },
+    {
+      "name": "Miscellaneous Expenses - NVT",
+      "lft": 111,
+      "rgt": 112,
+      "parent_account": "Indirect Expenses - NVT",
+      "root_type": "Expense",
+      "account_type": "Chargeable",
+      "is_group": 0
+    },
+    {
+      "name": "Office Maintenance Expenses - NVT",
+      "lft": 113,
+      "rgt": 114,
+      "parent_account": "Indirect Expenses - NVT",
+      "root_type": "Expense",
+      "account_type": "",
+      "is_group": 0
+    },
+    {
+      "name": "Office Rent - NVT",
+      "lft": 115,
+      "rgt": 116,
+      "parent_account": "Indirect Expenses - NVT",
+      "root_type": "Expense",
+      "account_type": "",
+      "is_group": 0
+    },
+    {
+      "name": "Postal Expenses - NVT",
+      "lft": 117,
+      "rgt": 118,
+      "parent_account": "Indirect Expenses - NVT",
+      "root_type": "Expense",
+      "account_type": "",
+      "is_group": 0
+    },
+    {
+      "name": "Print and Stationery - NVT",
+      "lft": 119,
+      "rgt": 120,
+      "parent_account": "Indirect Expenses - NVT",
+      "root_type": "Expense",
+      "account_type": "",
+      "is_group": 0
+    },
+    {
+      "name": "Round Off - NVT",
+      "lft": 121,
+      "rgt": 122,
+      "parent_account": "Indirect Expenses - NVT",
+      "root_type": "Expense",
+      "account_type": "Round Off",
+      "is_group": 0
+    },
+    {
+      "name": "Salary - NVT",
+      "lft": 123,
+      "rgt": 124,
+      "parent_account": "Indirect Expenses - NVT",
+      "root_type": "Expense",
+      "account_type": "",
+      "is_group": 0
+    },
+    {
+      "name": "Sales Expenses - NVT",
+      "lft": 125,
+      "rgt": 126,
+      "parent_account": "Indirect Expenses - NVT",
+      "root_type": "Expense",
+      "account_type": "",
+      "is_group": 0
+    },
+    {
+      "name": "Tax Expense - NVT",
+      "lft": 127,
+      "rgt": 128,
+      "parent_account": "Indirect Expenses - NVT",
+      "root_type": "Expense",
+      "account_type": "",
+      "is_group": 0
+    },
+    {
+      "name": "Telephone Expenses - NVT",
+      "lft": 129,
+      "rgt": 130,
+      "parent_account": "Indirect Expenses - NVT",
+      "root_type": "Expense",
+      "account_type": "",
+      "is_group": 0
+    },
+    {
+      "name": "Travel Expenses - NVT",
+      "lft": 131,
+      "rgt": 132,
+      "parent_account": "Indirect Expenses - NVT",
+      "root_type": "Expense",
+      "account_type": "",
+      "is_group": 0
+    },
+    {
+      "name": "Utility Expenses - NVT",
+      "lft": 133,
+      "rgt": 134,
+      "parent_account": "Indirect Expenses - NVT",
+      "root_type": "Expense",
+      "account_type": "",
+      "is_group": 0
+    },
+    {
+      "name": "Write Off - NVT",
+      "lft": 135,
+      "rgt": 136,
+      "parent_account": "Indirect Expenses - NVT",
+      "root_type": "Expense",
+      "account_type": "",
+      "is_group": 0
+    },
+    {
+      "name": "Income - NVT",
+      "lft": 139,
+      "rgt": 152,
+      "parent_account": null,
+      "root_type": "Income",
+      "account_type": "",
+      "is_group": 1
+    },
+    {
+      "name": "Direct Income - NVT",
+      "lft": 140,
+      "rgt": 145,
+      "parent_account": "Income - NVT",
+      "root_type": "Income",
+      "account_type": "",
+      "is_group": 1
+    },
+    {
+      "name": "Sales - NVT",
+      "lft": 141,
+      "rgt": 142,
+      "parent_account": "Direct Income - NVT",
+      "root_type": "Income",
+      "account_type": "",
+      "is_group": 0
+    },
+    {
+      "name": "Service - NVT",
+      "lft": 143,
+      "rgt": 144,
+      "parent_account": "Direct Income - NVT",
+      "root_type": "Income",
+      "account_type": "",
+      "is_group": 0
+    },
+    {
+      "name": "Indirect Income - NVT",
+      "lft": 146,
+      "rgt": 151,
+      "parent_account": "Income - NVT",
+      "root_type": "Income",
+      "account_type": "",
+      "is_group": 1
+    },
+    {
+      "name": "Interest Income - NVT",
+      "lft": 147,
+      "rgt": 148,
+      "parent_account": "Indirect Income - NVT",
+      "root_type": "Income",
+      "account_type": "",
+      "is_group": 0
+    },
+    {
+      "name": "Interest on Fixed Deposits - NVT",
+      "lft": 149,
+      "rgt": 150,
+      "parent_account": "Indirect Income - NVT",
+      "root_type": "Income",
+      "account_type": "",
+      "is_group": 0
+    },
+    {
+      "name": "Source of Funds (Liabilities) - NVT",
+      "lft": 153,
+      "rgt": 190,
+      "parent_account": null,
+      "root_type": "Liability",
+      "account_type": "",
+      "is_group": 1
+    },
+    {
+      "name": "Current Liabilities - NVT",
+      "lft": 154,
+      "rgt": 183,
+      "parent_account": "Source of Funds (Liabilities) - NVT",
+      "root_type": "Liability",
+      "account_type": "",
+      "is_group": 1
+    },
+    {
+      "name": "Accounts Payable - NVT",
+      "lft": 155,
+      "rgt": 160,
+      "parent_account": "Current Liabilities - NVT",
+      "root_type": "Liability",
+      "account_type": "",
+      "is_group": 1
+    },
+    {
+      "name": "Creditors - NVT",
+      "lft": 156,
+      "rgt": 157,
+      "parent_account": "Accounts Payable - NVT",
+      "root_type": "Liability",
+      "account_type": "Payable",
+      "is_group": 0
+    },
+    {
+      "name": "Payroll Payable - NVT",
+      "lft": 158,
+      "rgt": 159,
+      "parent_account": "Accounts Payable - NVT",
+      "root_type": "Liability",
+      "account_type": "",
+      "is_group": 0
+    },
+    {
+      "name": "Accrued Expenses - NVT",
+      "lft": 161,
+      "rgt": 162,
+      "parent_account": "Current Liabilities - NVT",
+      "root_type": "Liability",
+      "account_type": "",
+      "is_group": 0
+    },
+    {
+      "name": "Customer Advances - NVT",
+      "lft": 163,
+      "rgt": 164,
+      "parent_account": "Current Liabilities - NVT",
+      "root_type": "Liability",
+      "account_type": "",
+      "is_group": 0
+    },
+    {
+      "name": "Duties and Taxes - NVT",
+      "lft": 165,
+      "rgt": 166,
+      "parent_account": "Current Liabilities - NVT",
+      "root_type": "Liability",
+      "account_type": "Tax",
+      "is_group": 1
+    },
+    {
+      "name": "Loans (Liabilities) - NVT",
+      "lft": 167,
+      "rgt": 174,
+      "parent_account": "Current Liabilities - NVT",
+      "root_type": "Liability",
+      "account_type": "",
+      "is_group": 1
+    },
+    {
+      "name": "Bank Overdraft Account - NVT",
+      "lft": 168,
+      "rgt": 169,
+      "parent_account": "Loans (Liabilities) - NVT",
+      "root_type": "Liability",
+      "account_type": "",
+      "is_group": 0
+    },
+    {
+      "name": "Secured Loans - NVT",
+      "lft": 170,
+      "rgt": 171,
+      "parent_account": "Loans (Liabilities) - NVT",
+      "root_type": "Liability",
+      "account_type": "",
+      "is_group": 0
+    },
+    {
+      "name": "Unsecured Loans - NVT",
+      "lft": 172,
+      "rgt": 173,
+      "parent_account": "Loans (Liabilities) - NVT",
+      "root_type": "Liability",
+      "account_type": "",
+      "is_group": 0
+    },
+    {
+      "name": "Short-term Provisions - NVT",
+      "lft": 175,
+      "rgt": 176,
+      "parent_account": "Current Liabilities - NVT",
+      "root_type": "Liability",
+      "account_type": "",
+      "is_group": 0
+    },
+    {
+      "name": "Stock Liabilities - NVT",
+      "lft": 177,
+      "rgt": 182,
+      "parent_account": "Current Liabilities - NVT",
+      "root_type": "Liability",
+      "account_type": "",
+      "is_group": 1
+    },
+    {
+      "name": "Asset Received But Not Billed - NVT",
+      "lft": 178,
+      "rgt": 179,
+      "parent_account": "Stock Liabilities - NVT",
+      "root_type": "Liability",
+      "account_type": "Asset Received But Not Billed",
+      "is_group": 0
+    },
+    {
+      "name": "Stock Received But Not Billed - NVT",
+      "lft": 180,
+      "rgt": 181,
+      "parent_account": "Stock Liabilities - NVT",
+      "root_type": "Liability",
+      "account_type": "Stock Received But Not Billed",
+      "is_group": 0
+    },
+    {
+      "name": "Non-Current Liabilities - NVT",
+      "lft": 184,
+      "rgt": 189,
+      "parent_account": "Source of Funds (Liabilities) - NVT",
+      "root_type": "Liability",
+      "account_type": "",
+      "is_group": 1
+    },
+    {
+      "name": "Employee Benefits Obligation - NVT",
+      "lft": 185,
+      "rgt": 186,
+      "parent_account": "Non-Current Liabilities - NVT",
+      "root_type": "Liability",
+      "account_type": "",
+      "is_group": 0
+    },
+    {
+      "name": "Long-term Provisions - NVT",
+      "lft": 187,
+      "rgt": 188,
+      "parent_account": "Non-Current Liabilities - NVT",
+      "root_type": "Liability",
+      "account_type": "",
+      "is_group": 0
+    }
+  ],
+  "documents": [
+    {
+      "type": "Sales Invoice",
+      "id": "ACC-SINV-2026-00001",
+      "docstatus": 1,
+      "currency": "SAR",
+      "date": "2026-12-31",
+      "dueDate": "2026-12-31",
+      "netMinor": 100000,
+      "totalMinor": 100000,
+      "lines": [
+        {
+          "item": "NEXT Visual Test Service",
+          "qty": "2.0",
+          "unitMinor": 50000,
+          "amountMinor": 100000,
+          "netMinor": 100000
+        }
+      ]
+    },
+    {
+      "type": "Purchase Invoice",
+      "id": "ACC-PINV-2026-00001",
+      "docstatus": 1,
+      "currency": "SAR",
+      "date": "2026-12-31",
+      "dueDate": "2026-12-31",
+      "netMinor": 20000,
+      "totalMinor": 20000,
+      "lines": [
+        {
+          "item": "NEXT Visual Test Service",
+          "qty": "1.0",
+          "unitMinor": 20000,
+          "amountMinor": 20000,
+          "netMinor": 20000
+        }
+      ]
+    },
+    {
+      "type": "Quotation",
+      "id": "SAL-QTN-2026-00001",
+      "docstatus": 1,
+      "currency": "SAR",
+      "date": "2026-12-31",
+      "dueDate": null,
+      "netMinor": 100000,
+      "totalMinor": 100000,
+      "lines": [
+        {
+          "item": "NEXT Visual Test Service",
+          "qty": "2.0",
+          "unitMinor": 50000,
+          "amountMinor": 100000,
+          "netMinor": 100000
+        }
+      ]
+    }
+  ],
+  "ledger": [
+    {
+      "type": "Purchase Invoice",
+      "id": "ACC-PINV-2026-00001",
+      "account": "Cost of Goods Sold - NVT",
+      "date": "2026-12-31",
+      "debit": 20000,
+      "credit": 0
+    },
+    {
+      "type": "Purchase Invoice",
+      "id": "ACC-PINV-2026-00001",
+      "account": "Creditors - NVT",
+      "date": "2026-12-31",
+      "debit": 0,
+      "credit": 20000
+    },
+    {
+      "type": "Sales Invoice",
+      "id": "ACC-SINV-2026-00001",
+      "account": "Debtors - NVT",
+      "date": "2026-12-31",
+      "debit": 100000,
+      "credit": 0
+    },
+    {
+      "type": "Sales Invoice",
+      "id": "ACC-SINV-2026-00001",
+      "account": "Sales - NVT",
+      "date": "2026-12-31",
+      "debit": 0,
+      "credit": 100000
+    }
+  ],
+  "paymentLedger": [
+    {
+      "accountType": "Payable",
+      "type": "Purchase Invoice",
+      "id": "ACC-PINV-2026-00001",
+      "againstType": "Purchase Invoice",
+      "againstId": "ACC-PINV-2026-00001",
+      "date": "2026-12-31",
+      "dueDate": "2026-12-31",
+      "amountMinor": 20000,
+      "currency": "SAR",
+      "delinked": false
+    },
+    {
+      "accountType": "Receivable",
+      "type": "Sales Invoice",
+      "id": "ACC-SINV-2026-00001",
+      "againstType": "Sales Invoice",
+      "againstId": "ACC-SINV-2026-00001",
+      "date": "2026-12-31",
+      "dueDate": "2026-12-31",
+      "amountMinor": 100000,
+      "currency": "SAR",
+      "delinked": false
+    }
+  ],
+  "expected": {
+    "trialBalance": [
+      {
+        "account": "Debtors - NVT",
+        "openingDebit": 0,
+        "openingCredit": 0,
+        "debit": 100000,
+        "credit": 0,
+        "closingDebit": 100000,
+        "closingCredit": 0
+      },
+      {
+        "account": "Creditors - NVT",
+        "openingDebit": 0,
+        "openingCredit": 0,
+        "debit": 0,
+        "credit": 20000,
+        "closingDebit": 0,
+        "closingCredit": 20000
+      },
+      {
+        "account": "Sales - NVT",
+        "openingDebit": 0,
+        "openingCredit": 0,
+        "debit": 0,
+        "credit": 100000,
+        "closingDebit": 0,
+        "closingCredit": 100000
+      },
+      {
+        "account": "Cost of Goods Sold - NVT",
+        "openingDebit": 0,
+        "openingCredit": 0,
+        "debit": 20000,
+        "credit": 0,
+        "closingDebit": 20000,
+        "closingCredit": 0
+      },
+      {
+        "account": "'Total'",
+        "openingDebit": 0,
+        "openingCredit": 0,
+        "debit": 120000,
+        "credit": 120000,
+        "closingDebit": 120000,
+        "closingCredit": 120000
+      }
+    ],
+    "generalLedger": [
+      {
+        "type": "Purchase Invoice",
+        "id": "ACC-PINV-2026-00001",
+        "account": "Cost of Goods Sold - NVT",
+        "date": "2026-12-31",
+        "debit": 20000,
+        "credit": 0
+      },
+      {
+        "type": "Purchase Invoice",
+        "id": "ACC-PINV-2026-00001",
+        "account": "Creditors - NVT",
+        "date": "2026-12-31",
+        "debit": 0,
+        "credit": 20000
+      },
+      {
+        "type": "Sales Invoice",
+        "id": "ACC-SINV-2026-00001",
+        "account": "Debtors - NVT",
+        "date": "2026-12-31",
+        "debit": 100000,
+        "credit": 0
+      },
+      {
+        "type": "Sales Invoice",
+        "id": "ACC-SINV-2026-00001",
+        "account": "Sales - NVT",
+        "date": "2026-12-31",
+        "debit": 0,
+        "credit": 100000
+      }
+    ],
+    "balances": {
+      "Receivable": [
+        {
+          "type": "Sales Invoice",
+          "id": "ACC-SINV-2026-00001",
+          "invoicedMinor": 100000,
+          "paidMinor": 0,
+          "creditMinor": 0,
+          "outstandingMinor": 100000,
+          "currency": "SAR",
+          "date": "2026-12-31",
+          "dueDate": "2026-12-31"
+        }
+      ],
+      "Payable": [
+        {
+          "type": "Purchase Invoice",
+          "id": "ACC-PINV-2026-00001",
+          "invoicedMinor": 20000,
+          "paidMinor": 0,
+          "creditMinor": 0,
+          "outstandingMinor": 20000,
+          "currency": "SAR",
+          "date": "2026-12-31",
+          "dueDate": "2026-12-31"
+        }
+      ]
+    }
+  }
+}

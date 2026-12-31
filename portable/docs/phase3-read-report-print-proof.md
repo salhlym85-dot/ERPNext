@@ -1,0 +1,13 @@
+# Phase 3 — read/report/print initial parity (2026-12-31)
+
+Scope: synthetic company NEXT Visual Test Company only; native reference at 6728cdf253. No production access, actual data migration, writes, legal invoice issuance or document redesign. New report filters, tax/stock/currency/returns/payment allocations and new print generation remain to be ported; unsupported inputs fail closed. The original native print engine still owns original document rendering.
+
+## Actual evidence
+- Exported real native Sales Invoice SAR 1,000, Purchase Invoice SAR 200 and Quotation SAR 1,000 with all current line fields, 95 chart accounts, 4 GL entries and 2 Payment Ledger Entries. Native report functions executed independently to obtain goldens. Native GL, trial balance, A/R and A/P match exact rows/amounts/order (TB debits = credits = SAR 1,200; receivable SAR 1,000; payable SAR 200; quote excluded).
+- Initial read parity tests found native trial balance report ordering differs from raw nested-set index. Fixed from actual native `financial_statements.filter_accounts`/root ordering, not expected-result hardcoding; re-ran exact row order. Coverage guard message also corrected; all 14 read tests PASS.
+- Real native Standard PDFs obtained via authenticated native HTTP for sales, purchase and quotation. Independent pypdf verification: each one page, native ID and totals, unit price, Arabic text and synthetic marker, exact SHA. The portable archive adapter returns those precise bytes, refuses unknown/cross-tenant or tampered bytes and incompatible doc totals. This is archive/read fidelity, **not new PDF generation, PDF/A or ZATCA compliance**.
+- Full portable Node suite: **38/38 PASS** = 16 journal + 14 read + 8 native print archive tests.
+- Actual local workerd now independently runs the four read report comparisons and returns three real PDFs. Client re-downloads each as PDF and verifies every byte against authoritative native files. Existing test journal remains one balanced record. No hosted Cloudflare testing, production activation or paid service was performed. 
+- Run Node tests `node --test test/ledger.test.mjs test/reference-read.test.mjs test/native-print.test.mjs`. Native export reproducible only using guarded synthetic native environment via `tools/export-native-read-fixture.py`. Start workerd as in phase2, then `node check-read.mjs` within test/workerd.
+
+Next: build out report and document reading, actual print generation parity and core fiscal/stock/financial workflows; start with new native golden cases for VAT, discounts, partial payment allocation, stock and returns. Never infer full feature parity from these bounded cases.

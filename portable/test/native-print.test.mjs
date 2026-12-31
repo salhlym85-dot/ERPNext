@@ -1,0 +1,22 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {openReferenceReadModel} from '../src/reference-read.mjs';
+import {readVerifiedNativePrint} from '../src/native-print-archive.mjs';
+const fixture=JSON.parse(readFileSync(new URL('./native-read-reference.json',import.meta.url)));
+const manifest=JSON.parse(readFileSync(new URL('./print-fixtures/manifest-verified.json',import.meta.url)));
+const {expected,...source}=fixture;
+const model=openReferenceReadModel(source,fixture.tenant);
+const loadBytes=(file)=>new Uint8Array(readFileSync(new URL('./print-fixtures/'+file,import.meta.url)));
+const input=(entry)=>({authorizedTenant:fixture.tenant,model,type:entry.type,id:entry.id,manifest,loadBytes});
+for(const entry of manifest)test('preserve exact native PDF '+entry.type,async()=>{
+ const output=await readVerifiedNativePrint(input(entry));
+ assert.equal(output.sha256,entry.sha256);
+ assert.deepEqual(output.bytes,loadBytes(entry.file));
+ assert.equal(output.contentType,'application/pdf');
+});
+test('wrong tenant cannot read a print artifact',async()=>assert.rejects(readVerifiedNativePrint({...input(manifest[0]),authorizedTenant:'different'}),/denied/));
+test('tampered native PDF refuses delivery',async()=>assert.rejects(readVerifiedNativePrint({...input(manifest[0]),loadBytes:file=>{const b=loadBytes(file);b[b.length-10]^=1;return b;}}),/integrity/));
+test('manifest amount inconsistent with authoritative document refuses delivery',async()=>assert.rejects(readVerifiedNativePrint({...input(manifest[0]),manifest:[{...manifest[0],totalMinor:1}]}),/metadata/));
+test('wrong document ID fails',async()=>assert.rejects(readVerifiedNativePrint({...input(manifest[0]),id:'unknown'}),/not found/));
+test('caller mutations cannot alter original source buffer',async()=>{const stored=loadBytes(manifest[0].file);const out=await readVerifiedNativePrint({...input(manifest[0]),loadBytes:()=>stored});out.bytes[0]=0;assert.equal(stored[0],37)});
