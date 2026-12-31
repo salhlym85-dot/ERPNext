@@ -184,7 +184,7 @@ function tradeList(){
     }else save('trade-invoice',{order:d.id,date:v.date,requestId},()=>{detail=null;view=purchase?'purchases':'sales';});
    },label)));
   }
-  if(!q&&!d.linkedInvoice){if(!purchase&&d.lines.some(l=>state.items.find(i=>i.code===l.item)?.stock===false))serviceProgressPanel(d);if(d.lines.some(l=>state.items.find(i=>i.code===l.item)?.stock===true))orderExecutionPanel(d);}
+  if(!q&&!d.linkedInvoice){if(d.lines.some(l=>state.items.find(i=>i.code===l.item)?.stock===false))serviceProgressPanel(d);if(d.lines.some(l=>state.items.find(i=>i.code===l.item)?.stock===true))orderExecutionPanel(d);}
   return;
  }
  if(tradeUI[view]){
@@ -205,11 +205,11 @@ function tradeList(){
  find.oninput=update;update();root.append(section('السجل',find,box));
 }
 function serviceProgressPanel(d){
- const progress=d.progress??[],services=d.lines.map((l,i)=>({l,i})).filter(({l})=>state.items.find(x=>x.code===l.item)?.stock===false),remaining=progress.at(-1)?.result.remaining??d.calculation.lines.map((l,i)=>services.some(x=>x.i===i)?l.netMinor:0);
- const panel=section('المستخلصات وفوترة الخدمات المرحلية',E('p','فوترة جزء من قيمة أمر الخدمة حسب المستخلص أو المرحلة المعتمدة، دون حركة مخزون. الضريبة تُحسب على كل فاتورة مستقلة.','field-note'),table(['البند','صافي العقد','المفوّتَر','المتبقي'],services.map(({l,i})=>[l.name,money(d.calculation.lines[i].netMinor),money(d.calculation.lines[i].netMinor-remaining[i]),money(remaining[i])])));if(progress.length)panel.append(table(['المستخلص','التاريخ','رقم الفاتورة','الصافي',''],progress.map(p=>[p.reference,p.date,p.invoice,money(p.result.netMinor),btn('فتح الفاتورة',()=>void go('sales',p.invoice))])));
- if(can('sales')&&operation('service-progress')&&remaining.some(n=>n>0)){
+ const purchase=d.kind==='Purchase Order',path=purchase?'purchase-progress':'service-progress';const progress=d.progress??[],services=d.lines.map((l,i)=>({l,i})).filter(({l})=>state.items.find(x=>x.code===l.item)?.stock===false),remaining=progress.at(-1)?.result.remaining??d.calculation.lines.map((l,i)=>services.some(x=>x.i===i)?l.netMinor:0);
+ const panel=section('المستخلصات وفوترة الخدمات المرحلية',E('p','فوترة جزء من قيمة أمر الخدمة حسب المستخلص أو المرحلة المعتمدة، دون حركة مخزون. الضريبة تُحسب على كل فاتورة مستقلة.','field-note'),table(['البند','صافي العقد','المفوّتَر','المتبقي'],services.map(({l,i})=>[l.name,money(d.calculation.lines[i].netMinor),money(d.calculation.lines[i].netMinor-remaining[i]),money(remaining[i])])));if(progress.length)panel.append(table(['المستخلص','التاريخ','رقم الفاتورة','الصافي',''],progress.map(p=>[p.reference,p.date,p.invoice,money(p.result.netMinor),btn('فتح الفاتورة',()=>void go(purchase?'purchases':'sales',p.invoice))])));
+ if(can(purchase?'purchasing':'sales')&&operation(path)&&remaining.some(n=>n>0)){
   const inputs=d.lines.map((l,i)=>remaining[i]>0?field('amount'+i,l.name+' · المتبقي '+money(remaining[i]),'0'):null).filter(Boolean);
-  const formEl=form([field('date','تاريخ الفاتورة',date(),'date'),field('reference','مرجع المستخلص / المرحلة'),...inputs],v=>{try{const lines=d.lines.map((_,i)=>({lineIndex:i,netMinor:v['amount'+i]===undefined?0:parseNoteMoney(v['amount'+i])})).filter(x=>x.netMinor>0);if(!lines.length||lines.some(l=>l.netMinor>remaining[l.lineIndex]))throw Error('أدخل قيمة مستخلص ضمن المتبقي.');if(!confirm('ترحيل فاتورة المستخلص؟'))return;save('service-progress',{requestId:'REQ-'+crypto.randomUUID(),order:d.id,date:v.date,reference:v.reference.trim(),lines});}catch(e){$('status').textContent=e.message;}},'ترحيل فاتورة المستخلص');formEl.elements.reference.maxLength=120;panel.append(formEl);
+  const formEl=form([field('date','تاريخ الفاتورة',date(),'date'),field('reference','مرجع المستخلص / المرحلة'),...inputs],v=>{try{const lines=d.lines.map((_,i)=>({lineIndex:i,netMinor:v['amount'+i]===undefined?0:parseNoteMoney(v['amount'+i])})).filter(x=>x.netMinor>0);if(!lines.length||lines.some(l=>l.netMinor>remaining[l.lineIndex]))throw Error('أدخل قيمة مستخلص ضمن المتبقي.');if(!confirm('ترحيل فاتورة المستخلص؟'))return;save(path,{requestId:'REQ-'+crypto.randomUUID(),order:d.id,date:v.date,reference:v.reference.trim(),lines});}catch(e){$('status').textContent=e.message;}},'ترحيل فاتورة المستخلص');formEl.elements.reference.maxLength=120;panel.append(formEl);
  }
  root.append(panel);
 }
@@ -226,7 +226,7 @@ function orderExecutionPanel(d){
   const f=form([field('date','التاريخ',date(),'date'),...ixs.map(v=>field('qty'+v.i,lines[v.i].name+' · المتاح '+v.available,'0'))],v=>{try{const selected=ixs.map(x=>({lineIndex:x.i,quantity:Number(v['qty'+x.i])})).filter(x=>x.quantity>0);if(!selected.length||!selected.every(l=>Number.isSafeInteger(l.quantity)&&l.quantity<=available(counts[l.lineIndex])))throw Error('حدد كمية صحيحة ضمن المتاح.');if(!confirm('تأكيد '+label+'؟'))return;save(path,{requestId:'REQ-'+crypto.randomUUID(),order:d.id,date:v.date,event,lines:selected});}catch(e){$('status').textContent=e.message;}},label);panel.append(f);
  };
  if(!purchase&&can('sales')&&operation('reservation')){make('حجز الكميات','Reserve',x=>x.ordered-x.fulfilled-x.reserved,'reservation');make('تحرير الحجز','Release',x=>x.reserved,'reservation');}
- if(eligible&&can(purchase?'purchasing':'sales')&&operation('fulfillment')){if(purchase&&(d.command.included||d.calculation.discountMinor>0||counts.some(x=>!x.stock))){panel.append(E('p','هذه الطلبية تحتاج الفوترة المباشرة حتى تكتمل معالجة الاستلام المنفصل للخصومات والخدمات.','field-note'));}else{make(purchase?'ترحيل إذن استلام جزئي':'ترحيل إذن تسليم جزئي',purchase?'Receive':'Deliver',x=>x.ordered-x.fulfilled,'fulfillment');make(purchase?'فوترة الكميات المستلمة':'فوترة الكميات المسلّمة','Bill',x=>x.fulfilled-x.billed,'fulfillment');}}
+ if(eligible&&can(purchase?'purchasing':'sales')&&operation('fulfillment')){if(purchase&&counts.some((x,i)=>x.stock&&(d.calculation.lines[i].netMinor<=0||d.calculation.lines[i].netMinor%x.ordered!==0))){panel.append(E('p','الاستلام المنفصل لهذه الطلبية يتطلب معالجة تكلفة كسر الهللة. لا تُرحّل حركة غير متوازنة.','field-note'));}else{make(purchase?'ترحيل إذن استلام جزئي':'ترحيل إذن تسليم جزئي',purchase?'Receive':'Deliver',x=>x.ordered-x.fulfilled,'fulfillment');make(purchase?'فوترة الكميات المستلمة':'فوترة الكميات المسلّمة','Bill',x=>x.fulfilled-x.billed,'fulfillment');}}
  else if(!eligible)panel.append(E('p','التسليم الجزئي المنفصل يتطلب كميات مخزنية صحيحة.','field-note'));
  root.append(panel);
 }

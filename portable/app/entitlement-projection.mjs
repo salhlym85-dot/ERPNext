@@ -7,7 +7,7 @@ const lineMoney=['amountMinor','netMinor','netRateMinor','unitMinor'];
 const stockKeys=['item','warehouse','seq','quantity','balanceQty','lineIndex','date'];
 const allocationKeys=['invoice','amountMinor','credit'];
 const docKeys=['id','kind','nativeType','date','original','order','billingOrder','creditMode','creditOrder','reason','priceAdjustment','allocatedConsideration','purpose','direction','party','credit','amountMinor','paymentType','replayed'];
-export const DOCUMENT_MUTATIONS=Object.freeze(['invoice','trade','trade-invoice','service-progress','receipt','supplier-payment','return','price-note','fulfillment','fulfillment-credit','physical-return','allocated-payment','credit-allocation','credit-refund','advance','stock-entry']);
+export const DOCUMENT_MUTATIONS=Object.freeze(['invoice','trade','trade-invoice','service-progress','purchase-progress','receipt','supplier-payment','return','price-note','fulfillment','fulfillment-credit','physical-return','allocated-payment','credit-allocation','credit-refund','advance','stock-entry']);
 function calculation(c){return c?{...pick(c,moneyKeys),...(Array.isArray(c.lines)?{lines:c.lines.map(x=>pick(x,lineMoney))}:{})}:c;}
 function allocation(v){return {...pick(v,['lineIndex','orderLineIndex','originalLineIndex','quantity','quantityMicros','amountMinor']),...(Array.isArray(v.links)?{links:v.links.map(x=>pick(x,['doc','quantity','lineIndex','amountMinor']))}:{})};}
 export function projectDocumentMutation(a,path,result,hasModule){

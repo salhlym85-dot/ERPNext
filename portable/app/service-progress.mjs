@@ -4,7 +4,7 @@ const ok=(v,m)=>{if(!v)throw Error(m);};
 const minor=n=>Number.isSafeInteger(n)&&n>=0&&n<=1e12;
 const toPrice=n=>String(Math.floor(n/100))+'.'+String(n%100).padStart(2,'0');
 export function planServiceProgress(order,requested,history,getItem){
- ok(order?.kind==='Sales Order'&&Array.isArray(order.lines)&&order.lines.length>0&&Array.isArray(order.calculation?.lines)&&order.calculation.lines.length===order.lines.length,'Invalid service order');
+ ok(['Sales Order','Purchase Order'].includes(order?.kind)&&Array.isArray(order.lines)&&order.lines.length>0&&Array.isArray(order.calculation?.lines)&&order.calculation.lines.length===order.lines.length,'Invalid service order');
  const service=order.lines.map(l=>{const item=getItem(l.item);ok(item&&typeof item.stock==='boolean','Unknown original item policy');return !item.stock;});
  ok(service.some(Boolean),'No service lines eligible for milestone billing');
  const limit=order.calculation.lines.map((l,i)=>{ok(minor(l.netMinor),'Invalid original consideration');return service[i]?l.netMinor:0;});

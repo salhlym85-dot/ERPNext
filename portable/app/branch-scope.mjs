@@ -121,7 +121,7 @@ export function enforceBranchScope(db,a,path,v){
  if(['invoice','trade','stock-entry','stock-count'].includes(path)){
   branches=branchesForWarehouseInput(db,a,v);
   if(path==='trade'&&v?.original)branches=combine([branches,tradeBranches(db,a,v.original)]);
- }else if(['reservation','fulfillment','trade-invoice','service-progress'].includes(path))branches=tradeBranches(db,a,v?.order);
+ }else if(['reservation','fulfillment','trade-invoice','service-progress','purchase-progress'].includes(path))branches=tradeBranches(db,a,v?.order);
  else if(['return','price-note','physical-return','fulfillment-credit'].includes(path))branches=businessDocumentBranches(db,a,v?.original);
  else if(['receipt','supplier-payment'].includes(path))branches=businessDocumentBranches(db,a,v?.invoice);
  else if(path==='allocated-payment'||path==='credit-allocation'||path==='credit-refund'){
@@ -189,4 +189,4 @@ export function projectBranchCarts(db,a,state){
  return {...state,carts,kitchens:state.kitchens.filter(k=>ids.has(k.cart)),tables:state.tables.filter(t=>terminals.has(t.terminal))};
 }
 
-export const BRANCH_SCOPE_ROUTES=Object.freeze(['state','branches','branch-stock','settings-read','settings-save','settings-history','message-recipients','messages','message-send','message-mark','notes','note-create','note-revise','notifications','notification-mark','pos-read','pos-carts','invoice','trade','stock-entry','stock-count','reservation','fulfillment','trade-invoice','service-progress','return','price-note','physical-return','fulfillment-credit','receipt','supplier-payment','allocated-payment','credit-allocation','credit-refund','advance','print','pos-price','pos-open','pos-table','pos-sale','pos-drawer','pos-close','pos-cart','pos-refund','pos-cart-revise','pos-cart-checkout','pos-cart-cancel','pos-kitchen']);
+export const BRANCH_SCOPE_ROUTES=Object.freeze(['state','branches','branch-stock','settings-read','settings-save','settings-history','message-recipients','messages','message-send','message-mark','notes','note-create','note-revise','notifications','notification-mark','pos-read','pos-carts','invoice','trade','stock-entry','stock-count','reservation','fulfillment','trade-invoice','service-progress','purchase-progress','return','price-note','physical-return','fulfillment-credit','receipt','supplier-payment','allocated-payment','credit-allocation','credit-refund','advance','print','pos-price','pos-open','pos-table','pos-sale','pos-drawer','pos-close','pos-cart','pos-refund','pos-cart-revise','pos-cart-checkout','pos-cart-cancel','pos-kitchen']);

@@ -16,7 +16,7 @@ const scopes={
  pos:['pos-terminal','pos-price','pos-open','pos-sale','pos-refund','pos-drawer','pos-close','pos-read','pos-table','pos-cart','pos-cart-revise','pos-cart-checkout','pos-cart-cancel','pos-kitchen','pos-carts'],
  inventory:['stock-entry','stock-count','branch-stock'],
  sales:['receipt','reservation','service-progress'],
- purchasing:['supplier-payment']
+ purchasing:['supplier-payment','purchase-progress']
 };
 const fixed=new Map(Object.entries(scopes).flatMap(([module,routes])=>routes.map(route=>[route,module])));
 const common=new Set(['state','company','settings-read','settings-save','settings-history','message-send','message-mark','messages','note-create','note-revise','notes','notifications','notification-mark','confirmation-list','confirmation-create','confirmation-response','restore','export','branches','branch-create','branch-revise','branch-warehouse']);
