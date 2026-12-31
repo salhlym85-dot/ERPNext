@@ -1,0 +1,7 @@
+# NEXT portable runtime — isolated first parity slice
+
+This directory is additive to the preserved native engine. It is not a deployable ERP, not a production invoice path, and not a ZATCA implementation. No production data or accounts are used. The source of truth for parity is native ERPNext commit 6728cdf253f547742f09a40c1e6166d7900a9cb9; reference outcomes were read from the actual isolated native V8 test database after real invoice submission. This first slice reproduces the exact two **no-tax, non-stock SAR synthetic posting** cases only. Other scenarios fail closed. It establishes a platform-neutral transaction boundary, immutable balanced journal, exact integer minor units, idempotency, and tenant partitioning; no HTTP endpoints or production configuration.
+
+Run locally: node --test test/ledger.test.mjs (Node with built-in SQLite). The Durable Object storage adapter has the same narrow contract; real workerd verification is a separate required step. Authentication, comprehensive fiscal and stock logic, complete migration/backup, invoice and UI integration, cloud runtime and free-tier performance gates are outstanding. Do not merge or publish as a replacement until tested against actual native workflows, not just this slice.
+
+Preserved ERPNext native tracked tree remains unchanged; verify git diff against the reference, limited to this new directory. Cloudflare Workers Free has finite CPU/storage quotas; all deployment adapters must retain correct behavior and fail safely under quota pressure. No payment activation.

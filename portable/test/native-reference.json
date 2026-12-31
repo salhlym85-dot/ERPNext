@@ -1,0 +1,38 @@
+{
+  "source": "6728cdf253f547742f09a40c1e6166d7900a9cb9",
+  "environment": "native isolated synthetic V8/ERPNext-MariaDB",
+  "cases": [
+    {
+      "type": "Sales Invoice",
+      "currency": "SAR",
+      "netMinor": 100000,
+      "totalMinor": 100000,
+      "byAccountType": {
+        "Income": [
+          0,
+          100000
+        ],
+        "Receivable": [
+          100000,
+          0
+        ]
+      }
+    },
+    {
+      "type": "Purchase Invoice",
+      "currency": "SAR",
+      "netMinor": 20000,
+      "totalMinor": 20000,
+      "byAccountType": {
+        "Cost of Goods Sold": [
+          20000,
+          0
+        ],
+        "Payable": [
+          0,
+          20000
+        ]
+      }
+    }
+  ]
+}
