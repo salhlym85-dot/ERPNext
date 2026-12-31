@@ -1,0 +1,61 @@
+// Operational tasks and time evidence. Integer minute intervals and
+// cross-project employee overlap protection. Billable estimates are not
+// invoices, revenue or duplicated payroll cost.
+import {employeeAt} from './hr-engine.mjs';
+const ok=(v,m)=>{if(!v)throw Error(m);};
+const key=v=>typeof v==='string'&&/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,95}$/.test(v);
+const txt=(v,max=120)=>typeof v==='string'&&v.trim()===v&&v.length>0&&v.length<=max&&!/[\u0000-\u001f\u007f]/.test(v);
+const date=v=>typeof v==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(v)&&Number.isFinite(Date.parse(v))&&new Date(v).toISOString().slice(0,10)===v;
+const money=v=>Number.isSafeInteger(v)&&v>=0&&v<=1e12;
+const exact=(v,k)=>v&&typeof v==='object'&&!Array.isArray(v)&&Object.keys(v).length===k.length&&k.every(x=>Object.hasOwn(v,x));
+const canonical=v=>JSON.stringify(Array.isArray(v)?v.map(x=>JSON.parse(canonical(x))):v&&typeof v==='object'?Object.fromEntries(Object.keys(v).sort().map(k=>[k,JSON.parse(canonical(v[k]))])):v);
+const schema=[
+ "CREATE TABLE IF NOT EXISTS x_task(tenant TEXT NOT NULL,id TEXT NOT NULL,project TEXT NOT NULL,request TEXT NOT NULL,input TEXT NOT NULL,actor TEXT NOT NULL,created TEXT NOT NULL,PRIMARY KEY(tenant,id),UNIQUE(tenant,request),FOREIGN KEY(tenant,project) REFERENCES x_project(tenant,id)) STRICT",
+ "CREATE TABLE IF NOT EXISTS x_task_status(tenant TEXT NOT NULL,id TEXT NOT NULL,task TEXT NOT NULL,request TEXT NOT NULL,input TEXT NOT NULL,actor TEXT NOT NULL,created TEXT NOT NULL,PRIMARY KEY(tenant,id),UNIQUE(tenant,request),FOREIGN KEY(tenant,task) REFERENCES x_task(tenant,id)) STRICT",
+ "CREATE TABLE IF NOT EXISTS x_time(tenant TEXT NOT NULL,id TEXT NOT NULL,project TEXT NOT NULL,task TEXT NOT NULL,employee TEXT NOT NULL,date TEXT NOT NULL,start_min INTEGER NOT NULL CHECK(start_min BETWEEN 0 AND 1439),end_min INTEGER NOT NULL CHECK(end_min BETWEEN 1 AND 1440 AND end_min>start_min),request TEXT NOT NULL,input TEXT NOT NULL,result TEXT NOT NULL,actor TEXT NOT NULL,created TEXT NOT NULL,PRIMARY KEY(tenant,id),UNIQUE(tenant,request),FOREIGN KEY(tenant,project) REFERENCES x_project(tenant,id),FOREIGN KEY(tenant,task) REFERENCES x_task(tenant,id),FOREIGN KEY(tenant,employee) REFERENCES h_employee(tenant,id)) STRICT",
+ "CREATE INDEX IF NOT EXISTS x_time_overlap ON x_time(tenant,employee,date,start_min,end_min)",
+ "CREATE TABLE IF NOT EXISTS x_time_void(tenant TEXT NOT NULL,id TEXT NOT NULL,original TEXT NOT NULL,request TEXT NOT NULL,input TEXT NOT NULL,actor TEXT NOT NULL,created TEXT NOT NULL,PRIMARY KEY(tenant,id),UNIQUE(tenant,original),UNIQUE(tenant,request),FOREIGN KEY(tenant,original) REFERENCES x_time(tenant,id)) STRICT",
+ ...['x_task','x_task_status','x_time','x_time_void'].flatMap(t=>["CREATE TRIGGER IF NOT EXISTS "+t+"_update BEFORE UPDATE ON "+t+" BEGIN SELECT RAISE(ABORT,'Immutable project time evidence'); END","CREATE TRIGGER IF NOT EXISTS "+t+"_delete BEFORE DELETE ON "+t+" BEGIN SELECT RAISE(ABORT,'Immutable project time evidence'); END"]),
+ "CREATE TRIGGER IF NOT EXISTS x_time_no_overlap BEFORE INSERT ON x_time WHEN EXISTS(SELECT 1 FROM x_time t WHERE t.tenant=NEW.tenant AND t.employee=NEW.employee AND t.date=NEW.date AND t.start_min<NEW.end_min AND t.end_min>NEW.start_min AND NOT EXISTS(SELECT 1 FROM x_time_void v WHERE v.tenant=t.tenant AND v.original=t.id)) BEGIN SELECT RAISE(ABORT,'Employee time overlaps'); END"
+];
+export function initializeProjectTime(db){db.transaction(()=>{for(const q of schema)db.run(q);});}
+function auth(a,cap){ok(a&&key(a.tenant)&&key(a.login)&&a.capabilities?.includes(cap),'Permission denied');}
+const read=(db,a,t,k,id)=>db.rows('SELECT * FROM '+t+' WHERE tenant=? AND '+k+'=?',a.tenant,id)[0];
+function replay(db,a,t,v){const old=read(db,a,t,'request',v.requestId);if(old){ok(old.input===canonical(v),'Project time request conflict');return {...old,replayed:true};}return null;}
+function next(db,a,t,prefix,max){const n=db.rows('SELECT COUNT(*) n FROM '+t+' WHERE tenant=?',a.tenant)[0].n+1;ok(n<=max,'Project time capacity reached');return prefix+String(n).padStart(8,'0');}
+function pState(db,a,id){const p=read(db,a,'x_project','id',id);if(!p)return null;const s=db.rows('SELECT input FROM x_project_status WHERE tenant=? AND project=? ORDER BY id DESC LIMIT 1',a.tenant,id)[0];return {...p,details:JSON.parse(p.input),status:s?JSON.parse(s.input).status:'Open'};}
+function tState(db,a,id){const t=read(db,a,'x_task','id',id);if(!t)return null;const s=db.rows('SELECT input FROM x_task_status WHERE tenant=? AND task=? ORDER BY id DESC LIMIT 1',a.tenant,id)[0];return {...t,details:JSON.parse(t.input),status:s?JSON.parse(s.input).status:'Open'};}
+export function createProjectTask(db,a,v,created=new Date().toISOString()){
+ auth(a,'project:post');ok(exact(v,['requestId','project','name','dueDate','estimateMinutes'])&&key(v.requestId)&&key(v.project)&&txt(v.name)&&date(v.dueDate)&&Number.isSafeInteger(v.estimateMinutes)&&v.estimateMinutes>=0&&v.estimateMinutes<=1e7,'Invalid project task');
+ return db.transaction(()=>{const old=replay(db,a,'x_task',v);if(old)return old;const p=pState(db,a,v.project);ok(p?.status==='Open'&&v.dueDate>=p.details.start,'Invalid task project or date');const id=next(db,a,'x_task','PT-',5000);db.run('INSERT INTO x_task VALUES(?,?,?,?,?,?,?)',a.tenant,id,v.project,v.requestId,canonical(v),a.login,created);return {...read(db,a,'x_task','id',id),replayed:false};});
+}
+export function setTaskStatus(db,a,v,created=new Date().toISOString()){
+ auth(a,'project:post');ok(exact(v,['requestId','task','status','reason'])&&key(v.requestId)&&key(v.task)&&['Open','In Progress','Complete'].includes(v.status)&&txt(v.reason,256),'Invalid task status');
+ return db.transaction(()=>{const old=replay(db,a,'x_task_status',v);if(old)return old;const t=tState(db,a,v.task);ok(t&&pState(db,a,t.project)?.status==='Open'&&t.status!==v.status,'Invalid task state');const id=next(db,a,'x_task_status','TS-',5000);db.run('INSERT INTO x_task_status VALUES(?,?,?,?,?,?,?)',a.tenant,id,v.task,v.requestId,canonical(v),a.login,created);return {...read(db,a,'x_task_status','id',id),replayed:false};});
+}
+const minute=v=>Number.isSafeInteger(v)&&v>=0&&v<=1440;
+export function recordProjectTime(db,a,v,created=new Date().toISOString(),historicalActive=null){
+ auth(a,'project:time');ok(exact(v,['requestId','project','task','employee','date','startMinute','endMinute','billableMinutes','billingHourlyMinor','memo'])&&key(v.requestId)&&key(v.project)&&key(v.task)&&key(v.employee)&&date(v.date)&&minute(v.startMinute)&&minute(v.endMinute)&&v.endMinute>v.startMinute&&minute(v.billableMinutes)&&v.billableMinutes<=v.endMinute-v.startMinute&&money(v.billingHourlyMinor)&&(v.billableMinutes===0||v.billingHourlyMinor>0)&&txt(v.memo,256),'Invalid timesheet');
+ return db.transaction(()=>{
+  const old=replay(db,a,'x_time',v);if(old)return old;
+  const p=pState(db,a,v.project),t=tState(db,a,v.task),hr={...a,capabilities:[...a.capabilities,'hr:read']};
+  ok(p?.status==='Open'&&v.date>=p.details.start&&t?.project===v.project&&t.status!=='Complete','Project/task unavailable for time');
+  ok(historicalActive===true||historicalActive===null&&employeeAt(db,hr,v.employee,v.date)?.status==='Active','Employee not active on time date');
+  const id=next(db,a,'x_time','TM-',10000),amount=Number((BigInt(v.billableMinutes)*BigInt(v.billingHourlyMinor)+30n)/60n);
+  ok(money(amount),'Time amount limit');
+  const result=canonical({minutes:v.endMinute-v.startMinute,billableMinutes:v.billableMinutes,estimatedBillableMinor:amount});
+  db.run('INSERT INTO x_time VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)',a.tenant,id,v.project,v.task,v.employee,v.date,v.startMinute,v.endMinute,v.requestId,canonical(v),result,a.login,created);
+  return {...read(db,a,'x_time','id',id),replayed:false};
+ });
+}
+export function voidProjectTime(db,a,v,created=new Date().toISOString()){
+ auth(a,'project:time');ok(exact(v,['requestId','original','reason'])&&key(v.requestId)&&key(v.original)&&txt(v.reason,256),'Invalid time void');
+ return db.transaction(()=>{const old=replay(db,a,'x_time_void',v);if(old)return old;const t=read(db,a,'x_time','id',v.original);ok(t&&!read(db,a,'x_time_void','original',t.id)&&pState(db,a,t.project)?.status==='Open','Unknown or locked time log');const id=next(db,a,'x_time_void','TV-',10000);db.run('INSERT INTO x_time_void VALUES(?,?,?,?,?,?,?)',a.tenant,id,t.id,v.requestId,canonical(v),a.login,created);return {...read(db,a,'x_time_void','id',id),replayed:false};});
+}
+export function projectTasks(db,a,id){auth(a,'project:read');ok(key(id)&&pState(db,a,id),'Unknown project');return db.rows('SELECT id FROM x_task WHERE tenant=? AND project=? ORDER BY id',a.tenant,id).map(r=>tState(db,a,r.id));}
+export function projectTimes(db,a,v){
+ auth(a,'project:time');ok(exact(v,['project','from','to'])&&key(v.project)&&date(v.from)&&date(v.to)&&v.from<=v.to&&pState(db,a,v.project),'Invalid project timesheet query');
+ const rows=db.rows('SELECT t.*,z.id void_id FROM x_time t LEFT JOIN x_time_void z ON z.tenant=t.tenant AND z.original=t.id WHERE t.tenant=? AND t.project=? AND t.date BETWEEN ? AND ? ORDER BY t.date,t.start_min,t.id',a.tenant,v.project,v.from,v.to).map(r=>({...r,details:JSON.parse(r.input),calculation:JSON.parse(r.result)}));
+ const totals=rows.filter(r=>!r.void_id).reduce((n,r)=>({minutes:n.minutes+r.calculation.minutes,billableMinutes:n.billableMinutes+r.calculation.billableMinutes,estimatedBillableMinor:n.estimatedBillableMinor+r.calculation.estimatedBillableMinor}),{minutes:0,billableMinutes:0,estimatedBillableMinor:0});
+ ok(Object.values(totals).every(Number.isSafeInteger),'Project time total limit');return {rows,totals};
+}

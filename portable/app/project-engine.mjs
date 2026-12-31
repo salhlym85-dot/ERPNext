@@ -37,7 +37,7 @@ export function createProject(db,a,v,created=new Date().toISOString()){
 }
 export function setProjectStatus(db,a,v,created=new Date().toISOString()){
  auth(a);ok(exact(v,['requestId','project','status','reason'])&&key(v.requestId)&&key(v.project)&&['Open','Closed'].includes(v.status)&&txt(v.reason,256),'Invalid project status');
- return db.transaction(()=>{const old=replay(db,a,'x_project_status',v);if(old)return old;const p=project(db,a,v.project);ok(p&&p.status!==v.status,'Project already in status or unknown');const id=next(db,a,'x_project_status','PS-');db.run('INSERT INTO x_project_status VALUES(?,?,?,?,?,?,?)',a.tenant,id,v.project,v.requestId,canonical(v),a.login,created);return {...read(db,a,'x_project_status','id',id),replayed:false};});
+ return db.transaction(()=>{const old=replay(db,a,'x_project_status',v);if(old)return old;const p=project(db,a,v.project);ok(p&&p.status!==v.status,'Project already in status or unknown');if(v.status==='Closed'&&db.rows("SELECT 1 FROM sqlite_master WHERE type='table' AND name='x_task'").length)ok(!db.rows("SELECT 1 FROM x_task t WHERE t.tenant=? AND t.project=? AND COALESCE((SELECT json_extract(s.input,'$.status') FROM x_task_status s WHERE s.tenant=t.tenant AND s.task=t.id ORDER BY s.id DESC LIMIT 1),'Open')<>'Complete' LIMIT 1",a.tenant,v.project).length,'Finish project tasks before closing');const id=next(db,a,'x_project_status','PS-');db.run('INSERT INTO x_project_status VALUES(?,?,?,?,?,?,?)',a.tenant,id,v.project,v.requestId,canonical(v),a.login,created);return {...read(db,a,'x_project_status','id',id),replayed:false};});
 }
 // Resolve source ledger evidence through the actual immutable row and
 // canonical chart. GL index is stable; no amount or root from client.
