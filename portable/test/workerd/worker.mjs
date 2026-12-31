@@ -1,3 +1,15 @@
+import nativeCalculations from "../native-calculation-draft-reference.json";
+import {calculateReferenceInvoice} from "../../src/exact-invoice-calculation.mjs";
+import {initializePosting,postReferenceInvoice,postReferenceReceipt,invoiceOutstanding} from "../../src/reference-posting.mjs";
+const postingAuth={tenant:"synthetic-posting-workerd",capabilities:["invoice:post","payment:post","invoice:read"],currency:"SAR",openFrom:"2026-01-01",openTo:"2026-12-31",taxRateBps:1500,accounts:{receivable:"Debtors - NVT",payable:"Creditors - NVT",cash:"Cash - NVT",revenue:"Sales - NVT",expense:"Cost of Goods Sold - NVT",outputTax:"NEXT Fixture Output VAT - NVT",inputTax:"NEXT Fixture Input VAT - NVT",inventory:"Stock In Hand - NVT"},items:{SERVICE:{wholeUnit:true,stock:false},STOCK:{wholeUnit:true,stock:true,warehouse:"Stores"}}};
+const postingCases=[
+ {id:"ACC-SINV-2026-00002",kind:"Sales Invoice",item:"SERVICE",quantity:"1",unitPrice:"85000.00",discount:"0"},
+ {id:"ACC-PINV-2026-00002",kind:"Purchase Invoice",item:"SERVICE",quantity:"1",unitPrice:"1000.00",discount:"0"},
+ {id:"ACC-SINV-2026-00003",kind:"Sales Invoice",item:"SERVICE",quantity:"2",unitPrice:"500.00",discount:"100"},
+ {id:"ACC-PINV-2026-00003",kind:"Purchase Invoice",item:"STOCK",quantity:"10",unitPrice:"50.00",discount:"0"},
+ {id:"ACC-SINV-2026-00004",kind:"Sales Invoice",item:"STOCK",quantity:"3",unitPrice:"100.00",discount:"0"}
+].map(x=>({...x,date:"2026-12-31"}));
+const postingReceipt={id:"ACC-PAY-2026-00001",invoice:"ACC-SINV-2026-00003",date:"2026-12-31",amountMinor:30000};
 import nativePrintData from "../native-print-data.json";
 import {renderReferencePrintPreview} from "../../src/reference-print-preview.mjs";
 import nativePeople from "../native-hrms-reference.json";
@@ -44,9 +56,38 @@ const testCases=[
 const check=(condition,message)=>{if(!condition)throw new Error(message);};
 const command=(c,id)=>({id,type:c.type,currency:"SAR",netMinor:c.netMinor,totalMinor:c.netMinor,taxMinor:0,discountMinor:0,updateStock:false,isReturn:false});
 export class ReferenceProof extends DurableObject {
-  constructor(ctx,env){super(ctx,env);this.db=durableStore(ctx.storage);this.db.transaction(()=>{initialize(this.db);initializeCatalog(this.db);});}
+  constructor(ctx,env){super(ctx,env);this.db=durableStore(ctx.storage);this.db.transaction(()=>{initialize(this.db);initializeCatalog(this.db);initializePosting(this.db);});}
   async fetch(request){
     const path=new URL(request.url).pathname;
+    if(path==="/posting-proof"){
+      const beforehand=this.db.rows("SELECT COUNT(*) AS n FROM p_doc WHERE tenant=?",postingAuth.tenant)[0].n;
+      if(beforehand===0){
+        const wrapper={...this.db,run:(sql,...args)=>{if(sql.startsWith("INSERT INTO p_stock"))throw new Error("Injected stock failure");return this.db.run(sql,...args);}};
+        let caught=false;try{postReferenceInvoice(wrapper,postingAuth,postingCases[3]);}catch(error){caught=error.message==="Injected stock failure";}
+        check(caught,"Injected failure did not occur");
+        for(const t of ["p_doc","p_gl","p_ple","p_stock"])check(this.db.rows("SELECT COUNT(*) AS n FROM "+t+" WHERE tenant=?",postingAuth.tenant)[0].n===0,"Partial transaction survived");
+      }
+      const sorted=rows=>[...rows].sort((a,b)=>a.account.localeCompare(b.account));
+      for(const c of postingCases){
+        const expected=nativeFinancial.documents.find(d=>d.id===c.id),r=postReferenceInvoice(this.db,postingAuth,c);
+        check(r.calculation.netMinor===expected.netMinor&&r.calculation.taxMinor===expected.taxMinor&&r.calculation.totalMinor===expected.totalMinor,"Portable monetary parity failed");
+        const gl=nativeFinancial.ledger.filter(l=>l.id===c.id).map(({account,debit,credit})=>({account,debit,credit}));
+        check(same(sorted(r.gl),sorted(gl)),"Portable GL parity failed");
+        if(r.stock){const s=nativeFinancial.stock.find(x=>x.id===c.id);check(r.stock.balanceQty===s.balanceQty&&r.stock.balanceValueMinor===s.valueMinor&&r.stock.valueDiffMinor===s.valueDiffMinor&&r.stock.rateMinor===s.rateMinor,"Portable stock parity failed");}
+      }
+      const pay=postReferenceReceipt(this.db,postingAuth,postingReceipt);
+      check(same(sorted(pay.gl),sorted(nativeFinancial.ledger.filter(l=>l.id===postingReceipt.id).map(({account,debit,credit})=>({account,debit,credit})))),"Portable payment GL parity failed");
+      check(invoiceOutstanding(this.db,postingAuth,postingReceipt.invoice)===73500,"Portable outstanding mismatch");
+      const n=this.db.rows("SELECT COUNT(*) AS n FROM p_doc WHERE tenant=? AND sealed=1",postingAuth.tenant)[0].n;
+      const countGL=this.db.rows("SELECT COUNT(*) AS n FROM p_gl WHERE tenant=?",postingAuth.tenant)[0].n;
+      const countSLE=this.db.rows("SELECT COUNT(*) AS n FROM p_stock WHERE tenant=?",postingAuth.tenant)[0].n;
+      check(n===6&&countGL===19&&countSLE===2,"Unexpected duplicate posting");
+      return Response.json({state:"PASS",posted:5,receipts:1,journals:n,gl:countGL,stock:countSLE,outstanding:73500,atomicRollbackProof:true});
+    }
+    if(path==="/posting-replay"){
+      const r=postReferenceReceipt(this.db,postingAuth,postingReceipt);
+      return Response.json({replayed:r.replayed});
+    }
     if(path.startsWith("/catalog/")){
       const tenant=catalogReference.tenant,version="native-catalog-v1";
       try{
@@ -107,6 +148,16 @@ export default {async fetch(request,env){
   const url=new URL(request.url);
   // Deliberately local-only test harness. Never publish this test worker.
   if(url.hostname!=="127.0.0.1" || env.LOCAL_PROOF!=="local-synthetic-only")return new Response("Not found",{status:404});
+  if(url.pathname==="/posting-proof"||url.pathname==="/posting-replay")return env.REFERENCE.getByName("fixed-synthetic-posting").fetch(request);
+  if(url.pathname==="/calculation-proof"){
+    const minor=v=>Math.round(Number(v)*100);let passed=0;
+    for(const r of nativeCalculations){const f=r.input,c={lines:f.lines.map(([quantity,unitPrice])=>({quantity,unitPrice})),wholeUnit:f.uom==="Nos",taxRateBps:1500,discount:String(f.discount),included:f.included};
+      if(r.error){let denied=false;try{calculateReferenceInvoice(c);}catch(e){denied=e.message.includes("whole unit");}check(denied,"Wrong unit error");}
+      else {const a=calculateReferenceInvoice(c);check(a.subtotalMinor===minor(r.total)&&a.netMinor===minor(r.net_total)&&a.taxMinor===minor(r.tax)&&a.totalMinor===minor(r.grand)&&same(a.lines,r.items.map(i=>({amountMinor:minor(i.amount),netMinor:minor(i.net_amount),netRateMinor:minor(i.net_rate),unitMinor:minor(i.rate)}))),"Portable draft calculation mismatch");}
+      passed++;
+    }
+    return Response.json({state:"PASS",nativeDraftCases:passed});
+  }
   if(url.pathname.startsWith("/preview-proof/")){
     const id=decodeURIComponent(url.pathname.slice("/preview-proof/".length));
     const d=nativePrintData.find(row=>row.id===id);

@@ -1,0 +1,194 @@
+[
+  {
+    "input": {
+      "label": "fractional-two-lines",
+      "uom": "Hour",
+      "lines": [
+        [
+          "2.5",
+          "33.37"
+        ],
+        [
+          "3.75",
+          "17.89"
+        ]
+      ],
+      "discount": 0,
+      "included": false
+    },
+    "total": "150.52",
+    "net_total": "150.52",
+    "tax": "22.58",
+    "grand": "173.1",
+    "items": [
+      {
+        "amount": "83.43",
+        "net_amount": "83.43",
+        "net_rate": "33.37",
+        "rate": "33.37",
+        "qty": "2.5"
+      },
+      {
+        "amount": "67.09",
+        "net_amount": "67.09",
+        "net_rate": "17.89",
+        "rate": "17.89",
+        "qty": "3.75"
+      }
+    ],
+    "tax_rows": [
+      {
+        "amount": "22.58",
+        "after_discount": "22.58"
+      }
+    ]
+  },
+  {
+    "input": {
+      "label": "fractional-doc-discount",
+      "uom": "Hour",
+      "lines": [
+        [
+          "2.5",
+          "33.37"
+        ],
+        [
+          "3.75",
+          "17.89"
+        ]
+      ],
+      "discount": 11.23,
+      "included": false
+    },
+    "total": "150.52",
+    "net_total": "139.29",
+    "tax": "20.89",
+    "grand": "160.18",
+    "items": [
+      {
+        "amount": "83.43",
+        "net_amount": "77.21",
+        "net_rate": "30.88",
+        "rate": "33.37",
+        "qty": "2.5"
+      },
+      {
+        "amount": "67.09",
+        "net_amount": "62.08",
+        "net_rate": "16.55",
+        "rate": "17.89",
+        "qty": "3.75"
+      }
+    ],
+    "tax_rows": [
+      {
+        "amount": "20.89",
+        "after_discount": "20.89"
+      }
+    ]
+  },
+  {
+    "input": {
+      "label": "tax-inclusive-price",
+      "uom": "Hour",
+      "lines": [
+        [
+          "1",
+          "115.00"
+        ],
+        [
+          "2.5",
+          "46.00"
+        ]
+      ],
+      "discount": 0,
+      "included": true
+    },
+    "total": "230.0",
+    "net_total": "200.0",
+    "tax": "30.0",
+    "grand": "230.0",
+    "items": [
+      {
+        "amount": "115.0",
+        "net_amount": "100.0",
+        "net_rate": "100.0",
+        "rate": "115.0",
+        "qty": "1.0"
+      },
+      {
+        "amount": "115.0",
+        "net_amount": "100.0",
+        "net_rate": "40.0",
+        "rate": "46.0",
+        "qty": "2.5"
+      }
+    ],
+    "tax_rows": [
+      {
+        "amount": "30.0",
+        "after_discount": "30.0"
+      }
+    ]
+  },
+  {
+    "input": {
+      "label": "two-lines-short-cent",
+      "uom": "Nos",
+      "lines": [
+        [
+          "1",
+          "0.03"
+        ],
+        [
+          "1",
+          "0.03"
+        ]
+      ],
+      "discount": 0,
+      "included": false
+    },
+    "total": "0.06",
+    "net_total": "0.06",
+    "tax": "0.01",
+    "grand": "0.07",
+    "items": [
+      {
+        "amount": "0.03",
+        "net_amount": "0.03",
+        "net_rate": "0.03",
+        "rate": "0.03",
+        "qty": "1.0"
+      },
+      {
+        "amount": "0.03",
+        "net_amount": "0.03",
+        "net_rate": "0.03",
+        "rate": "0.03",
+        "qty": "1.0"
+      }
+    ],
+    "tax_rows": [
+      {
+        "amount": "0.01",
+        "after_discount": "0.01"
+      }
+    ]
+  },
+  {
+    "input": {
+      "label": "whole-unit-fraction-denial",
+      "uom": "Nos",
+      "lines": [
+        [
+          "2.5",
+          "33.37"
+        ]
+      ],
+      "discount": 0,
+      "included": false
+    },
+    "error": "UOMMustBeIntegerError",
+    "message": "Row 1: Quantity (2.5) cannot be a fraction. To allow this, disable '<strong>Must be Whole Number</strong>' in UOM <strong>Nos</strong>."
+  }
+]
