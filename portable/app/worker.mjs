@@ -2,7 +2,7 @@ import {verifyArchivePayload} from './web/archive-crypto.mjs';
 import {DurableObject} from 'cloudflare:workers';
 import {durableStore} from '../src/do-store.mjs';
 import {registerWorkspace,signInWorkspace,authenticateWorkspace,signOutWorkspace,createWorkspaceMember,listWorkspaceMembers,deactivateWorkspaceMember} from './directory.mjs';
-import {initializeWorkspace,workspaceState,saveCompany,saveWarehouse,saveParty,saveItem,issueInvoice,issueReceipt,issueSupplierPayment,issueReturn,issueTrade,invoiceTrade,createWorkspaceAccount,postWorkspaceJournal,issueStockEntry,issueStockCount,issueReservation,issueFulfillment,issueFulfillmentCredit,issuePhysicalReturn,issueAllocatedPayment,issueCreditAllocation,issueCreditRefund,issueAdvance,issueWorkspaceExpense,reverseWorkspaceExpense,readWorkspaceExpenses,hireWorkspaceEmployee,updateWorkspaceEmployment,setWorkspaceCompensation,readWorkspaceHR,importWorkspaceBank,allocateWorkspaceBank,releaseWorkspaceBank,readWorkspaceBank,workspacePrint,workspaceExport,restoreWorkspace} from './workspace.mjs';
+import {initializeWorkspace,workspaceState,saveCompany,saveWarehouse,saveParty,saveItem,issueInvoice,issueReceipt,issueSupplierPayment,issueReturn,issueTrade,invoiceTrade,createWorkspaceAccount,postWorkspaceJournal,issueStockEntry,issueStockCount,issueReservation,issueFulfillment,issueFulfillmentCredit,issuePhysicalReturn,issueAllocatedPayment,issueCreditAllocation,issueCreditRefund,issueAdvance,issueWorkspaceExpense,reverseWorkspaceExpense,readWorkspaceExpenses,hireWorkspaceEmployee,updateWorkspaceEmployment,setWorkspaceCompensation,readWorkspaceHR,recordWorkspaceAttendance,batchWorkspaceAttendance,readWorkspaceAttendance,importWorkspaceBank,allocateWorkspaceBank,releaseWorkspaceBank,readWorkspaceBank,workspacePrint,workspaceExport,restoreWorkspace} from './workspace.mjs';
 // Preserve already deployed preview classes without using their expiring
 // demo storage for actual workspace documents.
 export {DemoGate,DemoSession} from '../preview/worker.mjs';
@@ -80,6 +80,9 @@ export class OperationalWorkspace extends DurableObject{
    if(path==='/hr-profile')return js({ok:true,result:updateWorkspaceEmployment(db,actor,input)});
    if(path==='/hr-compensation')return js({ok:true,result:setWorkspaceCompensation(db,actor,input)});
    if(path==='/hr-read')return js(readWorkspaceHR(db,actor,input));
+   if(path==='/attendance')return js({ok:true,result:recordWorkspaceAttendance(db,actor,input)});
+   if(path==='/attendance-batch')return js({ok:true,result:batchWorkspaceAttendance(db,actor,input)});
+   if(path==='/attendance-read')return js(readWorkspaceAttendance(db,actor,input));
    if(path==='/bank-state')return js(readWorkspaceBank(db,actor));
    if(path==='/bank-import')return js({ok:true,result:importWorkspaceBank(db,actor,input)});
    if(path==='/bank-allocate')return js({ok:true,result:allocateWorkspaceBank(db,actor,input)});
@@ -137,7 +140,7 @@ export default {async fetch(r,env){
   if(path==='/api/restore'&&method==='POST'){if(actor.role!=='owner')return err('Permission denied',403);return internal(workspace,'/restore',{actor,input:await body(r,RESTORE_MAX)});}
   if(path==='/api/export'&&method==='GET')return internal(workspace,'/export',{actor});
   if(path.startsWith('/api/print/')&&method==='GET')return internal(workspace,'/print',{actor,input:{id:decodeURIComponent(path.slice('/api/print/'.length))}});
-  if(method==='POST'&&['/api/company','/api/warehouse','/api/party','/api/item','/api/invoice','/api/receipt','/api/supplier-payment','/api/return','/api/trade','/api/trade-invoice','/api/account','/api/journal','/api/stock-entry','/api/stock-count','/api/reservation','/api/fulfillment','/api/fulfillment-credit','/api/physical-return','/api/allocated-payment','/api/credit-allocation','/api/credit-refund','/api/advance','/api/expense','/api/expense-reverse','/api/hr-hire','/api/hr-profile','/api/hr-compensation','/api/hr-read','/api/bank-import','/api/bank-allocate','/api/bank-release'].includes(path))return internal(workspace,path.slice(4),{actor,input:await body(r)});
+  if(method==='POST'&&['/api/company','/api/warehouse','/api/party','/api/item','/api/invoice','/api/receipt','/api/supplier-payment','/api/return','/api/trade','/api/trade-invoice','/api/account','/api/journal','/api/stock-entry','/api/stock-count','/api/reservation','/api/fulfillment','/api/fulfillment-credit','/api/physical-return','/api/allocated-payment','/api/credit-allocation','/api/credit-refund','/api/advance','/api/expense','/api/expense-reverse','/api/hr-hire','/api/hr-profile','/api/hr-compensation','/api/hr-read','/api/attendance','/api/attendance-batch','/api/attendance-read','/api/bank-import','/api/bank-allocate','/api/bank-release'].includes(path))return internal(workspace,path.slice(4),{actor,input:await body(r)});
   return notFound();
  }catch(e){return fail(e);}
 }};

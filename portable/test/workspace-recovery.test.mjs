@@ -47,7 +47,7 @@ test('reject all altered financial tables, inconsistent request/audit and foreig
 
 test('prior v4 archive is restored with an additive core chart and unchanged financial history',()=>{
  const db=nodeStore();try{
-  const archive=setup(db,2),old=structuredClone(archive);old.schemaVersion=4;for(const t of ['h_employee','h_profile','h_compensation'])delete old.data[t];for(const t of ['e_expense','e_reversal'])delete old.data[t];for(const t of ['b_statement','b_event','b_line'])delete old.data[t];
+  const archive=setup(db,2),old=structuredClone(archive);old.schemaVersion=4;delete old.data.h_day;for(const t of ['h_employee','h_profile','h_compensation'])delete old.data[t];for(const t of ['e_expense','e_reversal'])delete old.data[t];for(const t of ['b_statement','b_event','b_line'])delete old.data[t];
   for(const t of ['g_account','g_journal','g_line','g_sequence','w_count','w_reservation','w_fulfillment','w_fulfillment_credit','w_fulfillment_return'])delete old.data[t];
   const before=workspaceState(db,a);
   assert.equal(restoreWorkspace(db,b,old).restored,5);
@@ -56,44 +56,48 @@ test('prior v4 archive is restored with an additive core chart and unchanged fin
 });
 
 test('v5 chart archive remains readable before stock entry support',()=>{
- const db=nodeStore();try{const archive=setup(db,2);archive.schemaVersion=5;for(const t of ['h_employee','h_profile','h_compensation'])delete archive.data[t];for(const t of ['e_expense','e_reversal'])delete archive.data[t];for(const t of ['b_statement','b_event','b_line'])delete archive.data[t];delete archive.data.w_count;delete archive.data.w_reservation;delete archive.data.w_fulfillment;delete archive.data.w_fulfillment_credit;delete archive.data.w_fulfillment_return;const before=workspaceState(db,a);assert.equal(restoreWorkspace(db,b,archive).restored,5);assert.deepEqual(workspaceState(db,b).ledger,before.ledger);assert.deepEqual(workspaceState(db,b).chart,before.chart);}finally{db.close();}
+ const db=nodeStore();try{const archive=setup(db,2);archive.schemaVersion=5;delete archive.data.h_day;for(const t of ['h_employee','h_profile','h_compensation'])delete archive.data[t];for(const t of ['e_expense','e_reversal'])delete archive.data[t];for(const t of ['b_statement','b_event','b_line'])delete archive.data[t];delete archive.data.w_count;delete archive.data.w_reservation;delete archive.data.w_fulfillment;delete archive.data.w_fulfillment_credit;delete archive.data.w_fulfillment_return;const before=workspaceState(db,a);assert.equal(restoreWorkspace(db,b,archive).restored,5);assert.deepEqual(workspaceState(db,b).ledger,before.ledger);assert.deepEqual(workspaceState(db,b).chart,before.chart);}finally{db.close();}
 });
 test('prior v7 archive before count engine is restored without fabricated count records',()=>{
  const db=nodeStore();try{
-  const archive=setup(db,2),old=structuredClone(archive);old.schemaVersion=7;for(const t of ['h_employee','h_profile','h_compensation'])delete old.data[t];for(const t of ['e_expense','e_reversal'])delete old.data[t];for(const t of ['b_statement','b_event','b_line'])delete old.data[t];delete old.data.w_count;delete old.data.w_reservation;delete old.data.w_fulfillment;delete old.data.w_fulfillment_credit;delete old.data.w_fulfillment_return;
+  const archive=setup(db,2),old=structuredClone(archive);old.schemaVersion=7;delete old.data.h_day;for(const t of ['h_employee','h_profile','h_compensation'])delete old.data[t];for(const t of ['e_expense','e_reversal'])delete old.data[t];for(const t of ['b_statement','b_event','b_line'])delete old.data[t];delete old.data.w_count;delete old.data.w_reservation;delete old.data.w_fulfillment;delete old.data.w_fulfillment_credit;delete old.data.w_fulfillment_return;
   const before=workspaceState(db,a);assert.equal(restoreWorkspace(db,b,old).restored,5);
   const restored=workspaceState(db,b);assert.deepEqual(restored.ledger,before.ledger);assert.deepEqual(restored.stocks,before.stocks);assert.deepEqual(restored.inventoryCounts,[]);
  }finally{db.close();}
 });
 
 test('v9 archive without fulfillment records remains readable',()=>{
- const db=nodeStore();try{const archive=setup(db,2);archive.schemaVersion=9;for(const t of ['h_employee','h_profile','h_compensation'])delete archive.data[t];for(const t of ['e_expense','e_reversal'])delete archive.data[t];for(const t of ['b_statement','b_event','b_line'])delete archive.data[t];delete archive.data.w_fulfillment;delete archive.data.w_fulfillment_credit;delete archive.data.w_fulfillment_return;const before=workspaceState(db,a);assert.equal(restoreWorkspace(db,b,archive).restored,5);assert.deepEqual(workspaceState(db,b).ledger,before.ledger);assert.deepEqual(workspaceState(db,b).stocks,before.stocks);}finally{db.close();}
+ const db=nodeStore();try{const archive=setup(db,2);archive.schemaVersion=9;delete archive.data.h_day;for(const t of ['h_employee','h_profile','h_compensation'])delete archive.data[t];for(const t of ['e_expense','e_reversal'])delete archive.data[t];for(const t of ['b_statement','b_event','b_line'])delete archive.data[t];delete archive.data.w_fulfillment;delete archive.data.w_fulfillment_credit;delete archive.data.w_fulfillment_return;const before=workspaceState(db,a);assert.equal(restoreWorkspace(db,b,archive).restored,5);assert.deepEqual(workspaceState(db,b).ledger,before.ledger);assert.deepEqual(workspaceState(db,b).stocks,before.stocks);}finally{db.close();}
 });
 
 test('v11 archive without physical returns remains readable',()=>{
- const db=nodeStore();try{const archive=setup(db,2);archive.schemaVersion=11;for(const t of ['h_employee','h_profile','h_compensation'])delete archive.data[t];for(const t of ['e_expense','e_reversal'])delete archive.data[t];for(const t of ['b_statement','b_event','b_line'])delete archive.data[t];delete archive.data.w_fulfillment_return;const before=workspaceState(db,a);assert.equal(restoreWorkspace(db,b,archive).restored,5);assert.deepEqual(workspaceState(db,b).ledger,before.ledger);assert.deepEqual(workspaceState(db,b).stocks,before.stocks);}finally{db.close();}
+ const db=nodeStore();try{const archive=setup(db,2);archive.schemaVersion=11;delete archive.data.h_day;for(const t of ['h_employee','h_profile','h_compensation'])delete archive.data[t];for(const t of ['e_expense','e_reversal'])delete archive.data[t];for(const t of ['b_statement','b_event','b_line'])delete archive.data[t];delete archive.data.w_fulfillment_return;const before=workspaceState(db,a);assert.equal(restoreWorkspace(db,b,archive).restored,5);assert.deepEqual(workspaceState(db,b).ledger,before.ledger);assert.deepEqual(workspaceState(db,b).stocks,before.stocks);}finally{db.close();}
 });
 
 test('v12 archive predating allocated payments remains readable',()=>{
- const db=nodeStore();try{const archive=setup(db,2);archive.schemaVersion=12;for(const t of ['h_employee','h_profile','h_compensation'])delete archive.data[t];for(const t of ['e_expense','e_reversal'])delete archive.data[t];for(const t of ['b_statement','b_event','b_line'])delete archive.data[t];const before=workspaceState(db,a);assert.equal(restoreWorkspace(db,b,archive).restored,5);assert.deepEqual(workspaceState(db,b).ledger,before.ledger);assert.deepEqual(workspaceState(db,b).stocks,before.stocks);}finally{db.close();}
+ const db=nodeStore();try{const archive=setup(db,2);archive.schemaVersion=12;delete archive.data.h_day;for(const t of ['h_employee','h_profile','h_compensation'])delete archive.data[t];for(const t of ['e_expense','e_reversal'])delete archive.data[t];for(const t of ['b_statement','b_event','b_line'])delete archive.data[t];const before=workspaceState(db,a);assert.equal(restoreWorkspace(db,b,archive).restored,5);assert.deepEqual(workspaceState(db,b).ledger,before.ledger);assert.deepEqual(workspaceState(db,b).stocks,before.stocks);}finally{db.close();}
 });
 
 test('v13 archive predating bank engine remains readable with empty bank history',()=>{
- const db=nodeStore();try{const archive=setup(db,2);archive.schemaVersion=13;for(const t of ['h_employee','h_profile','h_compensation'])delete archive.data[t];for(const t of ['e_expense','e_reversal'])delete archive.data[t];for(const t of ['b_statement','b_event','b_line'])delete archive.data[t];const before=workspaceState(db,a);assert.equal(restoreWorkspace(db,b,archive).restored,5);assert.deepEqual(workspaceState(db,b).ledger,before.ledger);assert.equal(db.rows('SELECT COUNT(*) n FROM b_statement WHERE tenant=?',b.tenant)[0].n,0);}finally{db.close();}
+ const db=nodeStore();try{const archive=setup(db,2);archive.schemaVersion=13;delete archive.data.h_day;for(const t of ['h_employee','h_profile','h_compensation'])delete archive.data[t];for(const t of ['e_expense','e_reversal'])delete archive.data[t];for(const t of ['b_statement','b_event','b_line'])delete archive.data[t];const before=workspaceState(db,a);assert.equal(restoreWorkspace(db,b,archive).restored,5);assert.deepEqual(workspaceState(db,b).ledger,before.ledger);assert.equal(db.rows('SELECT COUNT(*) n FROM b_statement WHERE tenant=?',b.tenant)[0].n,0);}finally{db.close();}
 });
 
 test('v14 archive predating credit refunds remains readable',()=>{
- const db=nodeStore();try{const archive=setup(db,2);archive.schemaVersion=14;for(const t of ['h_employee','h_profile','h_compensation'])delete archive.data[t];for(const t of ['e_expense','e_reversal'])delete archive.data[t];const before=workspaceState(db,a);assert.equal(restoreWorkspace(db,b,archive).restored,5);assert.deepEqual(workspaceState(db,b).ledger,before.ledger);}finally{db.close();}
+ const db=nodeStore();try{const archive=setup(db,2);archive.schemaVersion=14;delete archive.data.h_day;for(const t of ['h_employee','h_profile','h_compensation'])delete archive.data[t];for(const t of ['e_expense','e_reversal'])delete archive.data[t];const before=workspaceState(db,a);assert.equal(restoreWorkspace(db,b,archive).restored,5);assert.deepEqual(workspaceState(db,b).ledger,before.ledger);}finally{db.close();}
 });
 
 test('v15 archive predating advances stays compatible without invented records',()=>{
- const db=nodeStore();try{const archive=setup(db,2);archive.schemaVersion=15;for(const t of ['h_employee','h_profile','h_compensation'])delete archive.data[t];for(const t of ['e_expense','e_reversal'])delete archive.data[t];const before=workspaceState(db,a);assert.equal(restoreWorkspace(db,b,archive).restored,5);assert.deepEqual(workspaceState(db,b).ledger,before.ledger);}finally{db.close();}
+ const db=nodeStore();try{const archive=setup(db,2);archive.schemaVersion=15;delete archive.data.h_day;for(const t of ['h_employee','h_profile','h_compensation'])delete archive.data[t];for(const t of ['e_expense','e_reversal'])delete archive.data[t];const before=workspaceState(db,a);assert.equal(restoreWorkspace(db,b,archive).restored,5);assert.deepEqual(workspaceState(db,b).ledger,before.ledger);}finally{db.close();}
 });
 
 test('v16 archive predating direct expenses remains readable and preserves all journals',()=>{
- const db=nodeStore();try{const archive=setup(db,2);archive.schemaVersion=16;for(const t of ['h_employee','h_profile','h_compensation'])delete archive.data[t];for(const t of ['e_expense','e_reversal'])delete archive.data[t];const before=workspaceState(db,a);assert.equal(restoreWorkspace(db,b,archive).restored,5);assert.deepEqual(workspaceState(db,b).ledger,before.ledger);}finally{db.close();}
+ const db=nodeStore();try{const archive=setup(db,2);archive.schemaVersion=16;delete archive.data.h_day;for(const t of ['h_employee','h_profile','h_compensation'])delete archive.data[t];for(const t of ['e_expense','e_reversal'])delete archive.data[t];const before=workspaceState(db,a);assert.equal(restoreWorkspace(db,b,archive).restored,5);assert.deepEqual(workspaceState(db,b).ledger,before.ledger);}finally{db.close();}
 });
 
 test('v17 archive predating HR restores without invented employee records',()=>{
- const db=nodeStore();try{const archive=setup(db,2);archive.schemaVersion=17;for(const t of ['h_employee','h_profile','h_compensation'])delete archive.data[t];const before=workspaceState(db,a);assert.equal(restoreWorkspace(db,b,archive).restored,5);assert.deepEqual(workspaceState(db,b).ledger,before.ledger);}finally{db.close();}
+ const db=nodeStore();try{const archive=setup(db,2);archive.schemaVersion=17;delete archive.data.h_day;for(const t of ['h_employee','h_profile','h_compensation'])delete archive.data[t];const before=workspaceState(db,a);assert.equal(restoreWorkspace(db,b,archive).restored,5);assert.deepEqual(workspaceState(db,b).ledger,before.ledger);}finally{db.close();}
+});
+
+test('v18 archive predating attendance remains readable without manufactured time records',()=>{
+ const db=nodeStore();try{const archive=setup(db,2);archive.schemaVersion=18;delete archive.data.h_day;const before=workspaceState(db,a);assert.equal(restoreWorkspace(db,b,archive).restored,5);assert.deepEqual(workspaceState(db,b).ledger,before.ledger);}finally{db.close();}
 });
