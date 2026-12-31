@@ -1,0 +1,13 @@
+# Dedicated disposable tests only. Caller supplies an explicitly verified
+# Docker Official Images Python 3.14 slim-trixie image digest (no mutable tag).
+ARG PYTHON_BASE
+FROM ${PYTHON_BASE}
+RUN apt-get update && apt-get install -y --no-install-recommends postgresql-17 postgresql-client-17 libpq5 && rm -rf /var/lib/apt/lists/*
+WORKDIR /opt/next-control-tests
+COPY requirements-test.txt .
+RUN pip install --disable-pip-version-check --no-cache-dir --only-binary=:all: --no-deps --require-hashes -r requirements-test.txt
+COPY schema.sql .
+COPY next_control next_control
+COPY tests tests
+USER postgres
+ENTRYPOINT ["bash", "tests/run_local_pg.sh"]
