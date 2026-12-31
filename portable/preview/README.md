@@ -89,3 +89,14 @@ actual Chromium 156 passed purchase → sale → stock → payment → print →
 balanced ledger, reload, 390px mobile layout and zero page errors. The
 preview-specific transition handler retains the approved visual Vertical
 Cut and handles browsers that abort a navigation transition.
+
+## Preview deployment verification
+
+A clean snapshot of the branch at `a8b507c` built successfully with the
+configured Cloudflare CI commands, including immutable Yarn v10 lockfile
+installation and Wrangler dry-run. The subsequent tested commit `f26e100`
+adds signed native return-rounding proof (151 passing Node tests) without
+changing the deployment configuration. The linked Worker must enable both
+Builds for Preview branches and Preview URLs; do not deploy `main` as an
+alternative. After a new branch build succeeds, verify its actual commit via
+`/api/version` on the Preview URL. The production Worker is unchanged.
