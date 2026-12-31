@@ -392,3 +392,27 @@ integration follow separately; no incomplete screen is activated.
   implementation work. Existing members are unchanged unless explicitly
   assigned a role profile. The role administration UI is deferred until the
   engine-first development sequence reaches its screen.
+
+### Branch registry, warehouse ownership and stock attribution (archive v31)
+- Existing tenant/company and financial documents are unchanged. Every legacy
+  warehouse belongs to the implicit MAIN branch; new branch warehouses are
+  created and linked atomically. Historical warehouses cannot be reassigned.
+  Branch labels are revisioned; an unused branch can be archived/reactivated
+  subject to quota. Branches with warehouse history cannot yet be archived.
+- Plans accept an optional `maxBranches` including MAIN, with existing plans
+  defaulting to the preview hard cap (20 active branches). Downgrades preserve
+  past branches and block new creation/reactivation above quota. Owner is
+  responsible for branch setup; inventory report authorization and cost
+  visibility still respect plan and role controls.
+- The branch stock report uses real latest FIFO balances per item and warehouse;
+  cross-branch transfer changes branch valuation distribution, not the combined
+  company GL. It does not invent transfers or duplicate inventory posting.
+  The full encrypted business archive v31 carries branch registry, revisions
+  and warehouse assignment; historical replay verifies creation chronology,
+  prior stock/commercial/terminal evidence and source rows. Older archives
+  retain the original implicit MAIN behavior.
+- This is branch master/warehouse attribution, **not yet complete branch-level
+  isolation**: customer/supplier documents, journals, services, payroll,
+  project and other multi-branch dimensions and branch-specific user grants
+  need explicit posting attribution and authorization before production.
+  No claim that a branch user is isolated to a branch yet.

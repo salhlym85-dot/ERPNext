@@ -42,7 +42,7 @@ test('rental invoice posts actual service once, exact VAT and project revenue; a
  setWorkspaceProjectStatus(db,owner,{requestId:'close',project:p.id,status:'Closed',reason:'Completed'});
  assert.throws(()=>issueReturn(db,owner,{requestId:'closed-credit',original:inv.id,date:'2026-12-10',lines:[{originalLineIndex:0,quantity:'1'}]}),/Invalid project/);assert.equal(db.rows('SELECT COUNT(*) n FROM p_doc')[0].n,2);
  assert.equal(readWorkspaceRentals(db,owner).contracts[0].invoice,inv.id);assert.equal(readWorkspaceRentals(db,owner2).contracts.length,0);
- const archive=workspaceExport(db,owner);assert.equal(archive.schemaVersion,30);restoreWorkspace(target,owner2,archive);
+ const archive=workspaceExport(db,owner);assert.equal(archive.schemaVersion,31);restoreWorkspace(target,owner2,archive);
  assert.equal(readWorkspaceRentals(target,owner2).contracts[0].invoice,inv.id);
  const tamper=structuredClone(archive);tamper.data.r_invoice[0].result=JSON.stringify({...res,totalMinor:1});
  assert.throws(()=>restoreWorkspace(bad,owner2,tamper),/rental archive event parity/);assert.equal(bad.rows('SELECT COUNT(*) n FROM p_doc')[0].n,0);

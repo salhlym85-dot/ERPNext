@@ -40,7 +40,7 @@ test('fixed asset API authorization and chronological archive exact journal/rece
   const dep=depreciateWorkspaceAsset(db,owner,{requestId:'dep1',asset:asset.id,period:1,date:'2026-01-31'});assert.match(workspacePrint(db,owner,dep.id),/SAR 166.67/);
   const disposal=disposeWorkspaceAsset(db,owner,{requestId:'dispose',asset:asset.id,date:'2026-01-31',proceedsMinor:1300000,paymentAccount:'1105',gainAccount:'4301',lossAccount:'5302',reason:'Sale',taxTreatment:'internal-book-only'});assert.match(workspacePrint(db,owner,disposal.id),/SAR 1,166.67/);
   assert.equal(readWorkspaceAssets(db,owner)[0].bookMinor,0);assert.equal(readWorkspaceAssets(db,owner)[0].bookBeforeDisposalMinor,1183333);
-  const archive=workspaceExport(db,owner);assert.equal(archive.schemaVersion,30);
+  const archive=workspaceExport(db,owner);assert.equal(archive.schemaVersion,31);
   const bad=structuredClone(archive);bad.data.a_asset_event[0].result='{}';assert.throws(()=>restoreWorkspace(db,target,bad),/Invalid asset archive event parity/);assert.equal(workspaceState(db,target).company,null);
   assert.equal(restoreWorkspace(db,target,archive).restored,0);assert.deepEqual(workspaceState(db,target).ledger,workspaceState(db,owner).ledger);assert.equal(readWorkspaceAssets(db,target)[0].bookMinor,0);assert.equal(workspacePrint(db,target,asset.id),registration);
  }finally{db.close();}

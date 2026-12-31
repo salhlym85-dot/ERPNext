@@ -1,3 +1,4 @@
+import {initializeBranches,registerBranch,reviseBranch,createBranchWarehouse,branchDirectory,HARD_BRANCH_LIMIT} from './branch-engine.mjs';
 import {hasModule,permittedDocument} from './entitlement-policy.mjs';
 import {initializeAlerts,alertConditionKey,activeAlertEpisodes,recordAlertEvent} from './alert-engine.mjs';
 // Operational workspace. The trusted actor is resolved by the server-side
@@ -80,7 +81,7 @@ export function initializeWorkspace(db){
   // Add chart only for previously configured workspaces on migration.
   // The static source-document account labels/rows remain unmodified.
   for(const row of db.rows('SELECT tenant FROM w_company c WHERE NOT EXISTS(SELECT 1 FROM g_account g WHERE g.tenant=c.tenant)'))seedAccountingChart(nested(db),{tenant:row.tenant,login:'system-migration',capabilities:['chart:admin']});
- });
+ });initializeBranches(db);
 }
 function audit(db,a,action,entity){const seq=(db.rows('SELECT MAX(seq) n FROM w_audit WHERE tenant=?',a.tenant)[0]?.n??0)+1;db.run('INSERT INTO w_audit VALUES(?,?,?,?,?,?)',a.tenant,seq,a.login,action,entity,isoNow());}
 function company(db,a,required=true){const c=db.rows('SELECT * FROM w_company WHERE tenant=?',a.tenant)[0];if(required)ok(c,'Complete company setup first');return c??null;}
@@ -99,6 +100,30 @@ export function saveCompany(db,a,v){
 export function saveWarehouse(db,a,v){
  need(a,'master');company(db,a);ok(exact(v,['code','name']),'Invalid warehouse input');const id=code(v.code),name=text(v.name);
  return db.transaction(()=>{db.run('INSERT INTO w_warehouse VALUES(?,?,?) ON CONFLICT(tenant,code) DO UPDATE SET name=excluded.name',a.tenant,id,name);audit(db,a,'warehouse.save',id);return {code:id,name};});
+}
+function branchAuthority(a,write=false){
+ actor(a);if(write)need(a,'profile');else ok(a.role==='owner'||can(a,'accounting'),'Permission denied');
+ return {...a,capabilities:['branch:read',...(write?['branch:manage']:[])],maxBranches:a.entitlement?.maxBranches??HARD_BRANCH_LIMIT};
+}
+export function createWorkspaceBranch(db,a,v){
+ const auth=branchAuthority(a,true);company(db,a);
+ return db.transaction(()=>{const r=registerBranch(nested(db),auth,v);if(!r.replayed)audit(db,a,'branch.create',r.code);return r;});
+}
+export function reviseWorkspaceBranch(db,a,v){
+ const auth=branchAuthority(a,true);company(db,a);
+ return db.transaction(()=>{const r=reviseBranch(nested(db),auth,v);if(!r.replayed)audit(db,a,'branch.revise',r.id);return r;});
+}
+export function createWorkspaceBranchWarehouse(db,a,v){
+ const auth=branchAuthority(a,true);company(db,a);
+ return db.transaction(()=>{const r=createBranchWarehouse(nested(db),auth,v,cmd=>saveWarehouse(nested(db),a,cmd));if(!r.replayed)audit(db,a,'branch.warehouse',r.id);return r;});
+}
+export function readWorkspaceBranches(db,a,v){
+ ok(allKeys(v,[]),'Invalid branch query');return branchDirectory(db,branchAuthority(a));
+}
+export function reportWorkspaceBranchStock(db,a,v){
+ ok(allKeys(v,[])&&hasModule(a,'inventory'),'Permission denied');const auth=branchAuthority(a),directory=branchDirectory(db,auth),costs=a.roleProfile?.costs!==false;
+ const rows=db.rows("SELECT COALESCE(b.branch,'MAIN') branch,s.warehouse,s.item,s.balance_qty quantity,s.balance_value valueMinor,s.seq FROM p_stock s LEFT JOIN w_branch_warehouse b ON b.tenant=s.tenant AND b.warehouse=s.warehouse WHERE s.tenant=? AND s.seq=(SELECT MAX(x.seq) FROM p_stock x WHERE x.tenant=s.tenant AND x.item=s.item AND x.warehouse=s.warehouse) ORDER BY branch,s.warehouse,s.item",a.tenant).map(r=>({...r,valueMinor:costs?r.valueMinor:null}));
+ return {rows,branches:directory.branches.map(b=>{const list=rows.filter(r=>r.branch===b.code);return {code:b.code,active:b.active,warehouseCount:directory.warehouses.filter(w=>w.branch===b.code).length,stockItemCount:new Set(list.filter(r=>r.quantity>0).map(r=>r.item)).size,valueMinor:costs?list.reduce((n,r)=>{const total=n+r.valueMinor;ok(Number.isSafeInteger(total),'Branch stock value exceeds supported range');return total;},0):null};})};
 }
 export function saveParty(db,a,v){
  need(a,'master');company(db,a);ok(exact(v,['code','kind','name','vat','city'])&&['Customer','Supplier'].includes(v.kind),'Invalid contact input');
@@ -932,7 +957,7 @@ export function workspacePrint(db,a,id){
 export function workspaceExport(db,a){
  need(a,'backup');
  const tables=RESTORE_TABLES;
- return db.transaction(()=>({format:'NEXT-workspace-export-v1',schemaVersion:30,tenant:a.tenant,exportedAt:isoNow(),data:Object.fromEntries(tables.map(t=>[t,db.rows('SELECT * FROM '+t+' WHERE tenant=?',a.tenant)]))}));
+ return db.transaction(()=>({format:'NEXT-workspace-export-v1',schemaVersion:31,tenant:a.tenant,exportedAt:isoNow(),data:Object.fromEntries(tables.map(t=>[t,db.rows('SELECT * FROM '+t+' WHERE tenant=?',a.tenant)]))}));
 }
 
 // Restore only into a completely empty, independently authenticated owner
@@ -979,7 +1004,9 @@ const V28_RESTORE_TABLES=[...V27_RESTORE_TABLES,...CART_TABLES];
 const DRAWER_TABLES=['ps_drawer'];
 const V29_RESTORE_TABLES=[...V28_RESTORE_TABLES,...DRAWER_TABLES];
 const COLLAB_TABLES=['z_setting','z_message','z_message_state','z_note','z_note_rev','z_notice','z_notice_state','z_alert'];
-const RESTORE_TABLES=[...V29_RESTORE_TABLES,...COLLAB_TABLES];
+const V30_RESTORE_TABLES=[...V29_RESTORE_TABLES,...COLLAB_TABLES];
+const BRANCH_TABLES=['w_branch','w_branch_rev','w_branch_warehouse'];
+const RESTORE_TABLES=[...V30_RESTORE_TABLES,...BRANCH_TABLES];
 const FINANCIAL_TABLES=['p_doc','p_gl','p_ple','p_stock','p_fifo','p_return','p_return_line','w_seq'];
 const same=(a,b)=>canonical(a)===canonical(b);
 const allKeys=(v,keys)=>exact(v,keys)&&Object.keys(v).length===keys.length;
@@ -1002,8 +1029,8 @@ function insertRow(db,table,row){
 const restoreAllocate=(db,a,req,v,series,date)=>allocate(db,a,req,v,series,date,true);
 export function restoreWorkspace(db,a,archive){
  need(a,'backup');
- ok(allKeys(archive,['format','schemaVersion','tenant','exportedAt','data'])&&archive.format==='NEXT-workspace-export-v1'&&[3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30].includes(archive.schemaVersion)&&/^WS-[a-f0-9-]{36}$/.test(archive.tenant)&&validTime(archive.exportedAt)&&allKeys(archive.data,archive.schemaVersion===3?BASE_RESTORE_TABLES:archive.schemaVersion===4?V4_RESTORE_TABLES:archive.schemaVersion<=7?V7_RESTORE_TABLES:archive.schemaVersion===8?V8_RESTORE_TABLES:archive.schemaVersion===9?V9_RESTORE_TABLES:archive.schemaVersion===10?V10_RESTORE_TABLES:archive.schemaVersion===11?V11_RESTORE_TABLES:archive.schemaVersion<=13?V13_RESTORE_TABLES:archive.schemaVersion<=16?V16_RESTORE_TABLES:archive.schemaVersion===17?V17_RESTORE_TABLES:archive.schemaVersion===18?V18_RESTORE_TABLES:archive.schemaVersion===19?V19_RESTORE_TABLES:archive.schemaVersion===20?V20_RESTORE_TABLES:archive.schemaVersion===21?V21_RESTORE_TABLES:archive.schemaVersion===22?V22_RESTORE_TABLES:archive.schemaVersion===23?V23_RESTORE_TABLES:archive.schemaVersion===24?V24_RESTORE_TABLES:archive.schemaVersion===25?V25_RESTORE_TABLES:archive.schemaVersion===26?V26_RESTORE_TABLES:archive.schemaVersion===27?V27_RESTORE_TABLES:archive.schemaVersion===28?V28_RESTORE_TABLES:archive.schemaVersion===29?V29_RESTORE_TABLES:RESTORE_TABLES),'Invalid workspace archive');
- const src=archive.tenant,data={...(archive.schemaVersion<30?Object.fromEntries(COLLAB_TABLES.map(t=>[t,[]])):{}),...(archive.schemaVersion<29?{ps_drawer:[]}:{}),...(archive.schemaVersion<28?Object.fromEntries(CART_TABLES.map(t=>[t,[]])):{}),...(archive.schemaVersion<27?Object.fromEntries(POS_TABLES.map(t=>[t,[]])):{}),...(archive.schemaVersion<26?Object.fromEntries(MANUFACTURING_TABLES.map(t=>[t,[]])):{}),...(archive.schemaVersion<25?Object.fromEntries(RENTAL_TABLES.map(t=>[t,[]])):{}),...(archive.schemaVersion<24?Object.fromEntries(TIME_TABLES.map(t=>[t,[]])):{}),...(archive.schemaVersion<23?Object.fromEntries(PROJECT_TABLES.map(t=>[t,[]])):{}),...(archive.schemaVersion<22?Object.fromEntries(ASSET_TABLES.map(t=>[t,[]])):{}),...(archive.schemaVersion<21?Object.fromEntries(CLAIM_TABLES.map(t=>[t,[]])):{}),...(archive.schemaVersion<20?Object.fromEntries(PAYROLL_TABLES.map(t=>[t,[]])):{}),...(archive.schemaVersion<19?{h_day:[]}:{}),...(archive.schemaVersion<18?{h_employee:[],h_profile:[],h_compensation:[]}:{}),...(archive.schemaVersion<17?{e_expense:[],e_reversal:[]}:{}),...(archive.schemaVersion<14?{b_statement:[],b_event:[],b_line:[]}:{}),...(archive.schemaVersion<12?{w_fulfillment_return:[]}:{}),...(archive.schemaVersion<11?{w_fulfillment_credit:[]}:{}),...(archive.schemaVersion<10?{w_fulfillment:[]}:{}),...(archive.schemaVersion<9?{w_reservation:[]}:{}),...(archive.schemaVersion<8?{w_count:[]}:{}),...(archive.schemaVersion<5?{g_account:[],g_journal:[],g_line:[],g_sequence:[]}:{}),...(archive.schemaVersion===3?{w_trade:[],w_trade_seq:[],w_trade_link:[]}:{}),...archive.data};
+ ok(allKeys(archive,['format','schemaVersion','tenant','exportedAt','data'])&&archive.format==='NEXT-workspace-export-v1'&&[3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31].includes(archive.schemaVersion)&&/^WS-[a-f0-9-]{36}$/.test(archive.tenant)&&validTime(archive.exportedAt)&&allKeys(archive.data,archive.schemaVersion===3?BASE_RESTORE_TABLES:archive.schemaVersion===4?V4_RESTORE_TABLES:archive.schemaVersion<=7?V7_RESTORE_TABLES:archive.schemaVersion===8?V8_RESTORE_TABLES:archive.schemaVersion===9?V9_RESTORE_TABLES:archive.schemaVersion===10?V10_RESTORE_TABLES:archive.schemaVersion===11?V11_RESTORE_TABLES:archive.schemaVersion<=13?V13_RESTORE_TABLES:archive.schemaVersion<=16?V16_RESTORE_TABLES:archive.schemaVersion===17?V17_RESTORE_TABLES:archive.schemaVersion===18?V18_RESTORE_TABLES:archive.schemaVersion===19?V19_RESTORE_TABLES:archive.schemaVersion===20?V20_RESTORE_TABLES:archive.schemaVersion===21?V21_RESTORE_TABLES:archive.schemaVersion===22?V22_RESTORE_TABLES:archive.schemaVersion===23?V23_RESTORE_TABLES:archive.schemaVersion===24?V24_RESTORE_TABLES:archive.schemaVersion===25?V25_RESTORE_TABLES:archive.schemaVersion===26?V26_RESTORE_TABLES:archive.schemaVersion===27?V27_RESTORE_TABLES:archive.schemaVersion===28?V28_RESTORE_TABLES:archive.schemaVersion===29?V29_RESTORE_TABLES:archive.schemaVersion===30?V30_RESTORE_TABLES:RESTORE_TABLES),'Invalid workspace archive');
+ const src=archive.tenant,data={...(archive.schemaVersion<31?Object.fromEntries(BRANCH_TABLES.map(t=>[t,[]])):{}),...(archive.schemaVersion<30?Object.fromEntries(COLLAB_TABLES.map(t=>[t,[]])):{}),...(archive.schemaVersion<29?{ps_drawer:[]}:{}),...(archive.schemaVersion<28?Object.fromEntries(CART_TABLES.map(t=>[t,[]])):{}),...(archive.schemaVersion<27?Object.fromEntries(POS_TABLES.map(t=>[t,[]])):{}),...(archive.schemaVersion<26?Object.fromEntries(MANUFACTURING_TABLES.map(t=>[t,[]])):{}),...(archive.schemaVersion<25?Object.fromEntries(RENTAL_TABLES.map(t=>[t,[]])):{}),...(archive.schemaVersion<24?Object.fromEntries(TIME_TABLES.map(t=>[t,[]])):{}),...(archive.schemaVersion<23?Object.fromEntries(PROJECT_TABLES.map(t=>[t,[]])):{}),...(archive.schemaVersion<22?Object.fromEntries(ASSET_TABLES.map(t=>[t,[]])):{}),...(archive.schemaVersion<21?Object.fromEntries(CLAIM_TABLES.map(t=>[t,[]])):{}),...(archive.schemaVersion<20?Object.fromEntries(PAYROLL_TABLES.map(t=>[t,[]])):{}),...(archive.schemaVersion<19?{h_day:[]}:{}),...(archive.schemaVersion<18?{h_employee:[],h_profile:[],h_compensation:[]}:{}),...(archive.schemaVersion<17?{e_expense:[],e_reversal:[]}:{}),...(archive.schemaVersion<14?{b_statement:[],b_event:[],b_line:[]}:{}),...(archive.schemaVersion<12?{w_fulfillment_return:[]}:{}),...(archive.schemaVersion<11?{w_fulfillment_credit:[]}:{}),...(archive.schemaVersion<10?{w_fulfillment:[]}:{}),...(archive.schemaVersion<9?{w_reservation:[]}:{}),...(archive.schemaVersion<8?{w_count:[]}:{}),...(archive.schemaVersion<5?{g_account:[],g_journal:[],g_line:[],g_sequence:[]}:{}),...(archive.schemaVersion===3?{w_trade:[],w_trade_seq:[],w_trade_link:[]}:{}),...archive.data};
  ok(data.w_company.length===1&&data.p_doc.length<=1000,'Invalid archive workspace size');
  for(const t of RESTORE_TABLES){
   const rows=data[t];ok(Array.isArray(rows)&&rows.length<=100000&&rows.every(r=>r&&typeof r==='object'&&!Array.isArray(r)&&r.tenant===src),'Invalid archive tenant or table');
@@ -1023,7 +1050,7 @@ export function restoreWorkspace(db,a,archive){
    insertRow(db,'w_item',mapped(r));
   }
   const auditRows=data.w_audit.slice().sort((x,y)=>x.seq-y.seq);
-  const actions=['company.create','company.update','warehouse.save','party.save','item.save','invoice.post','receipt.post','supplier.payment','return.post','backup.restore','trade.create','trade.invoice','account.create','journal.post','stock.post','stock.count','reservation.post','reservation.consume','account.clearing','fulfillment.post','fulfillment.bill','fulfillment.credit','fulfillment.return','payment.allocate','credit.allocate','credit.refund','advance.post','bank.import','bank.allocate','bank.release','expense.post','expense.reverse','hr.hire','hr.profile','hr.compensation','hr.attendance','payroll.run','payroll.payment','payroll.void','claim.submit','claim.decision','claim.payment','claim.void','asset.register','asset.depreciate','asset.dispose','project.create','project.status','project.assign','project.release','task.create','task.status','time.record','time.void','rental.unit','rental.book','rental.event','rental.invoice','manufacturing.bom','manufacturing.order','manufacturing.complete','manufacturing.cancel','pos.terminal','pos.price','pos.open','pos.sale','pos.refund','pos.close','pos.table','pos.cart','pos.cart.revise','pos.cart.cancel','pos.cart.checkout','pos.kitchen','pos.drawer','settings.save','message.send','message.mark','note.create','note.revise','notice.mark','notice.emit','alert.observe'];
+  const actions=['company.create','company.update','warehouse.save','party.save','item.save','invoice.post','receipt.post','supplier.payment','return.post','backup.restore','trade.create','trade.invoice','account.create','journal.post','stock.post','stock.count','reservation.post','reservation.consume','account.clearing','fulfillment.post','fulfillment.bill','fulfillment.credit','fulfillment.return','payment.allocate','credit.allocate','credit.refund','advance.post','bank.import','bank.allocate','bank.release','expense.post','expense.reverse','hr.hire','hr.profile','hr.compensation','hr.attendance','payroll.run','payroll.payment','payroll.void','claim.submit','claim.decision','claim.payment','claim.void','asset.register','asset.depreciate','asset.dispose','project.create','project.status','project.assign','project.release','task.create','task.status','time.record','time.void','rental.unit','rental.book','rental.event','rental.invoice','manufacturing.bom','manufacturing.order','manufacturing.complete','manufacturing.cancel','pos.terminal','pos.price','pos.open','pos.sale','pos.refund','pos.close','pos.table','pos.cart','pos.cart.revise','pos.cart.cancel','pos.cart.checkout','pos.kitchen','pos.drawer','settings.save','message.send','message.mark','note.create','note.revise','notice.mark','notice.emit','alert.observe','branch.create','branch.revise','branch.warehouse'];
   ok(auditRows.length>0&&auditRows[0].action==='company.create','Invalid archive audit history');
   for(let i=0;i<auditRows.length;i++){const r=auditRows[i];ok(r.seq===i+1&&actions.includes(r.action)&&typeof r.actor==='string'&&r.actor.length>0&&r.actor.length<=120&&typeof r.entity==='string'&&r.entity.length>0&&r.entity.length<=256&&validTime(r.created),'Invalid archive audit sequence');}
   const events=auditRows.filter(r=>['invoice.post','receipt.post','supplier.payment','return.post','stock.post','fulfillment.post','fulfillment.bill','fulfillment.credit','fulfillment.return','payment.allocate','credit.allocate','credit.refund','advance.post'].includes(r.action));
@@ -1564,6 +1591,26 @@ export function restoreWorkspace(db,a,archive){
    const {replayed,...produced}=r;ok(!replayed&&same(produced,mapped(row)),'Invalid collaboration archive parity');
   }
   for(const t of COLLAB_TABLES)ok(sameRows(db.rows('SELECT * FROM '+t+' WHERE tenant=?',a.tenant),data[t].map(mapped)),'Invalid collaboration archive parity '+t);
+  const branchEvents=auditRows.filter(e=>['branch.create','branch.revise','branch.warehouse'].includes(e.action));
+  ok(branchEvents.length===BRANCH_TABLES.reduce((n,t)=>n+data[t].length,0)&&new Set(branchEvents.map(e=>e.action+':'+e.entity)).size===branchEvents.length,'Invalid branch archive history');
+  for(const e of branchEvents){
+   const table={'branch.create':'w_branch','branch.revise':'w_branch_rev','branch.warehouse':'w_branch_warehouse'}[e.action],row=data[table].find(r=>(table==='w_branch'?r.code:r.id)===e.entity);
+   ok(row&&row.actor===e.actor&&validTime(row.created)&&row.created<=e.created,'Invalid branch archive event');
+   const v=JSON.parse(row.input),auth={...a,login:row.actor,capabilities:['branch:manage','branch:read'],maxBranches:HARD_BRANCH_LIMIT};let r;
+   if(table==='w_branch')r=registerBranch(nested(db),auth,v,row.created);
+   if(table==='w_branch_rev')r=reviseBranch(nested(db),auth,v,row.created);
+   if(table==='w_branch_warehouse'){
+    const first=auditRows.find(x=>x.action==='warehouse.save'&&x.entity===v.warehouse),master=data.w_warehouse.find(x=>x.code===v.warehouse);
+    ok(first&&first.seq===e.seq-1&&first.actor===e.actor&&master,'Invalid branch warehouse creation history');
+    ok(!data.p_stock.some(x=>x.warehouse===v.warehouse&&sourceEvents.get(x.id)?.seq<e.seq),'Branch warehouse has prior stock history');
+    ok(!data.w_trade.some(x=>auditRows.find(y=>y.action==='trade.create'&&y.entity===x.id)?.seq<e.seq&&JSON.parse(x.request_json).lines.some(l=>l.warehouse===v.warehouse)),'Branch warehouse has prior commercial history');
+    ok(!data.ps_terminal.some(x=>auditRows.find(y=>y.action==='pos.terminal'&&y.entity===x.id)?.seq<e.seq&&JSON.parse(x.input).warehouse===v.warehouse),'Branch warehouse has prior terminal history');
+    ok(master.name===v.name||auditRows.some(x=>x.action==='warehouse.save'&&x.entity===v.warehouse&&x.seq>e.seq),'Invalid branch warehouse name history');
+    r=createBranchWarehouse(nested(db),auth,v,cmd=>cmd,row.created,true);
+   }
+   const {replayed,...produced}=r;ok(!replayed&&same(produced,mapped(row)),'Invalid branch archive parity');
+  }
+  for(const t of BRANCH_TABLES)ok(sameRows(db.rows('SELECT * FROM '+t+' WHERE tenant=?',a.tenant),data[t].map(mapped)),'Invalid branch archive parity '+t);
   for(const r of auditRows)insertRow(db,'w_audit',mapped(r));
   audit(db,a,'backup.restore',src);
   return {restored:events.length,items:data.w_item.length,parties:data.w_party.length};

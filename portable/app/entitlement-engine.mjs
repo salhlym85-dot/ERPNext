@@ -1,3 +1,4 @@
+import {HARD_BRANCH_LIMIT} from './branch-engine.mjs';
 // Platform administration lives in the directory, not in the financial
 // workspace. A platform administrator is a separately configured identity;
 // an ordinary tenant owner is never implicitly a platform administrator.
@@ -28,7 +29,7 @@ function admin(db,a,config){
 function latestPlan(db,code){return db.rows('SELECT * FROM platform_plan WHERE code=? ORDER BY revision DESC LIMIT 1',code)[0];}
 function latestSubscription(db,tenant){return db.rows('SELECT * FROM platform_subscription WHERE tenant=? ORDER BY revision DESC LIMIT 1',tenant)[0];}
 function validatePlan(v){
- ok(exact(v,['requestId','code','expectedRevision','nameAr','nameEn','modules','maxUsers','annualPriceMinor','enabled'])&&key(v.requestId)&&key(v.code)&&Number.isSafeInteger(v.expectedRevision)&&v.expectedRevision>=0&&label(v.nameAr)&&label(v.nameEn)&&Array.isArray(v.modules)&&v.modules.length>0&&v.modules.every(x=>MODULES.includes(x))&&new Set(v.modules).size===v.modules.length&&(v.maxUsers===null||Number.isSafeInteger(v.maxUsers)&&v.maxUsers>=1&&v.maxUsers<=HARD_MEMBER_LIMIT)&&Number.isSafeInteger(v.annualPriceMinor)&&v.annualPriceMinor>=0&&v.annualPriceMinor<=100000000&&typeof v.enabled==='boolean','Invalid plan');
+ ok((exact(v,['requestId','code','expectedRevision','nameAr','nameEn','modules','maxUsers','annualPriceMinor','enabled'])||exact(v,['requestId','code','expectedRevision','nameAr','nameEn','modules','maxUsers','maxBranches','annualPriceMinor','enabled']))&&key(v.requestId)&&key(v.code)&&Number.isSafeInteger(v.expectedRevision)&&v.expectedRevision>=0&&label(v.nameAr)&&label(v.nameEn)&&Array.isArray(v.modules)&&v.modules.length>0&&v.modules.every(x=>MODULES.includes(x))&&new Set(v.modules).size===v.modules.length&&(v.maxUsers===null||Number.isSafeInteger(v.maxUsers)&&v.maxUsers>=1&&v.maxUsers<=HARD_MEMBER_LIMIT)&&(v.maxBranches===undefined||v.maxBranches===null||Number.isSafeInteger(v.maxBranches)&&v.maxBranches>=1&&v.maxBranches<=HARD_BRANCH_LIMIT)&&Number.isSafeInteger(v.annualPriceMinor)&&v.annualPriceMinor>=0&&v.annualPriceMinor<=100000000&&typeof v.enabled==='boolean','Invalid plan');
 }
 export function savePlatformPlan(db,a,config,v,now=new Date().toISOString()){
  initializeEntitlements(db);admin(db,a,config);validatePlan(v);
@@ -63,11 +64,11 @@ export function workspaceEntitlement(db,t,now=new Date().toISOString()){
  const sub=latestSubscription(db,t);
  // Existing development tenants were created before plans and must remain
  // usable. This is an explicit legacy policy, not a billable subscription.
- if(!sub)return {managed:false,status:'LegacyPreview',modules:[...MODULES],maxUsers:HARD_MEMBER_LIMIT,canWrite:true,revision:0};
+ if(!sub)return {managed:false,status:'LegacyPreview',modules:[...MODULES],maxUsers:HARD_MEMBER_LIMIT,maxBranches:HARD_BRANCH_LIMIT,canWrite:true,revision:0};
  const plan=db.rows('SELECT * FROM platform_plan WHERE code=? AND revision=?',sub.plan,sub.plan_revision)[0];ok(plan,'Missing subscribed plan');
  const v=JSON.parse(sub.input),p=JSON.parse(plan.input),day=new Date(Date.parse(now)+3*3600000).toISOString().slice(0,10);
  const status=v.status==='Suspended'?'Suspended':day<v.starts?'Scheduled':day>v.ends?'Expired':v.status;
- return {managed:true,status,modules:[...p.modules],maxUsers:p.maxUsers??HARD_MEMBER_LIMIT,canWrite:status==='Trial'||status==='Active',revision:sub.revision,plan:sub.plan,planRevision:sub.plan_revision,starts:v.starts,ends:v.ends};
+ return {managed:true,status,modules:[...p.modules],maxUsers:p.maxUsers??HARD_MEMBER_LIMIT,maxBranches:p.maxBranches??HARD_BRANCH_LIMIT,canWrite:status==='Trial'||status==='Active',revision:sub.revision,plan:sub.plan,planRevision:sub.plan_revision,starts:v.starts,ends:v.ends};
 }
 export function platformCatalog(db,a,config,v){
  initializeEntitlements(db);admin(db,a,config);
