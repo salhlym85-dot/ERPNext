@@ -43,9 +43,9 @@ try{
  assert.equal((await get('migration-proof')).version,1);await mf.dispose();mf=undefined;
  mf=start(2);const midV2=await Promise.all(routes.map(get));assert.deepEqual(midV2,before);
  assert.equal((await get('migration-proof')).version,2);const oldProof=await get('native-multiline-proof');await mf.dispose();mf=undefined;
- mf=start(3);const after=await Promise.all(routes.map(get));assert.deepEqual(after,before);console.log('UPGRADED V0 -> V1 -> V2 -> V3',JSON.stringify(after));
+ mf=start(3);const after=await Promise.all(routes.map(get));assert.deepEqual(after,before);console.log('UPGRADED V0 -> V1 -> V2 -> V3 -> V4',JSON.stringify(after));
  assert.deepEqual(await get('multiline-service-proof'),multi);console.log('MULTILINE',JSON.stringify(multi));
- const migration=await get('migration-proof');assert.deepEqual(migration,{state:'PASS',version:3,legacyDocuments:4,legacySnapshots:4,missingSnapshotRejected:true});console.log('MIGRATION',JSON.stringify(migration));
+ const migration=await get('migration-proof');assert.deepEqual(migration,{state:'PASS',version:4,legacyDocuments:4,legacySnapshots:4,missingSnapshotRejected:true});console.log('MIGRATION',JSON.stringify(migration));
  assert.deepEqual(await get('return-calculation-proof'),{state:'PASS',notes:3});console.log('NATIVE SIGNED RETURN CALCULATION PASS');
  const proof=await get('native-multiline-proof');assert.deepEqual(proof,oldProof);assert.deepEqual(proof,{state:'PASS',documents:7,gl:28,ple:7,stock:15,queues:15});console.log('NATIVE POSTED',JSON.stringify(proof));
  const notes=await get('native-multiline-return-proof');assert.equal(notes.notes,3);assert.equal(notes.links,5);assert.equal(notes.documents,7);console.log('NATIVE LINKED NOTES',JSON.stringify(notes));

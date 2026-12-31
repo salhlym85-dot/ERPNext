@@ -121,3 +121,23 @@ This is not yet a complete chart hierarchy, financial close/opening
 subledger import, bank reconciliation, expense workflow, currency or tax
 engine. Native Journal Entry source rules were inspected; a fresh submitted
 ERPNext native fixture for these journal types remains outstanding.
+
+### Physical FIFO movement engine (engine-first phase)
+Stock Entry now accepts a separately authorized material receipt at an
+explicit positive whole-unit valuation, or material issue at calculated
+FIFO cost, in the item's configured warehouse. It uses the same stock and
+FIFO ledger as purchasing/sales/returns, so a subsequent invoice sees the
+actual remaining quantity and cost. A separately selected ordinary expense
+difference account is mandatory. Receipt debits inventory and credits the
+difference account; issue debits the difference account and credits
+inventory; no sale, purchase, VAT or party-ledger row is manufactured.
+Atomic seal v4 validates movement/result/GL/FIFO evidence and migrates
+existing v0/v1/v2/v3 rows unchanged, rejecting tampered history. The archive
+v6 accepts old v3/v4/v5 and replays stock movements in their original
+audit order with the other source documents. The authenticated role route
+is active, without activating a new screen. Multi-warehouse transfer,
+reservation, delivery/receipt separate from billing, fractional and
+zero-cost stock, and revaluation are still outstanding. The bounded stock
+entry matches native stock ledger/GL source rules and actual portable
+Workerd calculation; a new submitted native Stock Entry fixture remains
+outstanding.

@@ -1,0 +1,412 @@
+{
+  "ddl": [
+    {
+      "type": "table",
+      "name": "p_schema_version",
+      "sql": "CREATE TABLE p_schema_version(slot INTEGER PRIMARY KEY CHECK(slot=1),version INTEGER NOT NULL CHECK(version>0)) STRICT"
+    },
+    {
+      "type": "table",
+      "name": "p_doc",
+      "sql": "CREATE TABLE p_doc(tenant TEXT NOT NULL,id TEXT NOT NULL,kind TEXT NOT NULL,date TEXT NOT NULL,payload TEXT NOT NULL,result TEXT NOT NULL,sealed INTEGER NOT NULL CHECK(sealed IN(0,1)),PRIMARY KEY(tenant,id)) STRICT"
+    },
+    {
+      "type": "table",
+      "name": "p_gl",
+      "sql": "CREATE TABLE p_gl(tenant TEXT NOT NULL,id TEXT NOT NULL,idx INTEGER NOT NULL,account TEXT NOT NULL,debit INTEGER NOT NULL CHECK(debit>=0),credit INTEGER NOT NULL CHECK(credit>=0),CHECK((debit>0 AND credit=0) OR (credit>0 AND debit=0)),PRIMARY KEY(tenant,id,idx),FOREIGN KEY(tenant,id) REFERENCES p_doc(tenant,id)) STRICT"
+    },
+    {
+      "type": "table",
+      "name": "p_ple",
+      "sql": "CREATE TABLE p_ple(tenant TEXT NOT NULL,id TEXT NOT NULL,invoice TEXT NOT NULL,account TEXT NOT NULL,amount INTEGER NOT NULL CHECK(amount<>0),PRIMARY KEY(tenant,id,invoice),FOREIGN KEY(tenant,id) REFERENCES p_doc(tenant,id),FOREIGN KEY(tenant,invoice) REFERENCES p_doc(tenant,id)) STRICT"
+    },
+    {
+      "type": "table",
+      "name": "p_stock",
+      "sql": "CREATE TABLE \"p_stock\"(tenant TEXT NOT NULL,id TEXT NOT NULL,item TEXT NOT NULL,warehouse TEXT NOT NULL,seq INTEGER NOT NULL,date TEXT NOT NULL,quantity INTEGER NOT NULL CHECK(quantity<>0),balance_qty INTEGER NOT NULL CHECK(balance_qty>=0),value_diff INTEGER NOT NULL,balance_value INTEGER NOT NULL CHECK(balance_value>=0),rate INTEGER NOT NULL CHECK(rate>0),line_idx INTEGER NOT NULL CHECK(line_idx BETWEEN 0 AND 499),PRIMARY KEY(tenant,id,line_idx),UNIQUE(tenant,item,warehouse,seq),FOREIGN KEY(tenant,id) REFERENCES p_doc(tenant,id)) STRICT"
+    },
+    {
+      "type": "table",
+      "name": "p_fifo",
+      "sql": "CREATE TABLE \"p_fifo\"(tenant TEXT NOT NULL,id TEXT NOT NULL,item TEXT NOT NULL,warehouse TEXT NOT NULL,queue TEXT NOT NULL,balance_qty INTEGER NOT NULL CHECK(balance_qty>=0),balance_value INTEGER NOT NULL CHECK(balance_value>=0),line_idx INTEGER NOT NULL CHECK(line_idx BETWEEN 0 AND 499),PRIMARY KEY(tenant,id,line_idx),FOREIGN KEY(tenant,id,line_idx) REFERENCES \"p_stock\"(tenant,id,line_idx)) STRICT"
+    },
+    {
+      "type": "table",
+      "name": "p_return",
+      "sql": "CREATE TABLE \"p_return\"(tenant TEXT NOT NULL,id TEXT NOT NULL,original TEXT NOT NULL,qty INTEGER CHECK(qty IS NULL OR qty>0),total INTEGER NOT NULL CHECK(total>0),PRIMARY KEY(tenant,id),FOREIGN KEY(tenant,id) REFERENCES p_doc(tenant,id),FOREIGN KEY(tenant,original) REFERENCES p_doc(tenant,id)) STRICT"
+    },
+    {
+      "type": "table",
+      "name": "p_return_line",
+      "sql": "CREATE TABLE p_return_line(tenant TEXT NOT NULL,id TEXT NOT NULL,line_idx INTEGER NOT NULL CHECK(line_idx BETWEEN 0 AND 499),qty_micros INTEGER NOT NULL CHECK(qty_micros BETWEEN 1 AND 1000000000000000),PRIMARY KEY(tenant,id,line_idx),FOREIGN KEY(tenant,id) REFERENCES p_return(tenant,id)) STRICT"
+    },
+    {
+      "type": "index",
+      "name": "p_ple_invoice",
+      "sql": "CREATE INDEX p_ple_invoice ON p_ple(tenant,invoice)"
+    },
+    {
+      "type": "index",
+      "name": "p_return_original",
+      "sql": "CREATE INDEX p_return_original ON p_return(tenant,original)"
+    },
+    {
+      "type": "trigger",
+      "name": "p_doc_insert",
+      "sql": "CREATE TRIGGER p_doc_insert BEFORE INSERT ON p_doc WHEN NEW.sealed<>0 OR EXISTS(SELECT 1 FROM p_doc WHERE tenant=NEW.tenant AND id=NEW.id) BEGIN SELECT RAISE(ABORT,'Document exists or sealed'); END"
+    },
+    {
+      "type": "trigger",
+      "name": "p_doc_del",
+      "sql": "CREATE TRIGGER p_doc_del BEFORE DELETE ON p_doc BEGIN SELECT RAISE(ABORT,'Immutable document'); END"
+    },
+    {
+      "type": "trigger",
+      "name": "p_gl_insert",
+      "sql": "CREATE TRIGGER p_gl_insert BEFORE INSERT ON p_gl WHEN COALESCE((SELECT sealed FROM p_doc WHERE tenant=NEW.tenant AND id=NEW.id),-1)<>0 BEGIN SELECT RAISE(ABORT,'Frozen document'); END"
+    },
+    {
+      "type": "trigger",
+      "name": "p_gl_update",
+      "sql": "CREATE TRIGGER p_gl_update BEFORE UPDATE ON p_gl BEGIN SELECT RAISE(ABORT,'Immutable ledger'); END"
+    },
+    {
+      "type": "trigger",
+      "name": "p_gl_delete",
+      "sql": "CREATE TRIGGER p_gl_delete BEFORE DELETE ON p_gl BEGIN SELECT RAISE(ABORT,'Immutable ledger'); END"
+    },
+    {
+      "type": "trigger",
+      "name": "p_ple_insert",
+      "sql": "CREATE TRIGGER p_ple_insert BEFORE INSERT ON p_ple WHEN COALESCE((SELECT sealed FROM p_doc WHERE tenant=NEW.tenant AND id=NEW.id),-1)<>0 BEGIN SELECT RAISE(ABORT,'Frozen document'); END"
+    },
+    {
+      "type": "trigger",
+      "name": "p_ple_update",
+      "sql": "CREATE TRIGGER p_ple_update BEFORE UPDATE ON p_ple BEGIN SELECT RAISE(ABORT,'Immutable ledger'); END"
+    },
+    {
+      "type": "trigger",
+      "name": "p_ple_delete",
+      "sql": "CREATE TRIGGER p_ple_delete BEFORE DELETE ON p_ple BEGIN SELECT RAISE(ABORT,'Immutable ledger'); END"
+    },
+    {
+      "type": "trigger",
+      "name": "p_stock_insert",
+      "sql": "CREATE TRIGGER p_stock_insert BEFORE INSERT ON p_stock WHEN COALESCE((SELECT sealed FROM p_doc WHERE tenant=NEW.tenant AND id=NEW.id),-1)<>0 BEGIN SELECT RAISE(ABORT,'Frozen document'); END"
+    },
+    {
+      "type": "trigger",
+      "name": "p_stock_update",
+      "sql": "CREATE TRIGGER p_stock_update BEFORE UPDATE ON p_stock BEGIN SELECT RAISE(ABORT,'Immutable ledger'); END"
+    },
+    {
+      "type": "trigger",
+      "name": "p_stock_delete",
+      "sql": "CREATE TRIGGER p_stock_delete BEFORE DELETE ON p_stock BEGIN SELECT RAISE(ABORT,'Immutable ledger'); END"
+    },
+    {
+      "type": "trigger",
+      "name": "p_fifo_insert",
+      "sql": "CREATE TRIGGER p_fifo_insert BEFORE INSERT ON p_fifo WHEN COALESCE((SELECT sealed FROM p_doc WHERE tenant=NEW.tenant AND id=NEW.id),-1)<>0 BEGIN SELECT RAISE(ABORT,'Frozen document'); END"
+    },
+    {
+      "type": "trigger",
+      "name": "p_fifo_update",
+      "sql": "CREATE TRIGGER p_fifo_update BEFORE UPDATE ON p_fifo BEGIN SELECT RAISE(ABORT,'Immutable ledger'); END"
+    },
+    {
+      "type": "trigger",
+      "name": "p_fifo_delete",
+      "sql": "CREATE TRIGGER p_fifo_delete BEFORE DELETE ON p_fifo BEGIN SELECT RAISE(ABORT,'Immutable ledger'); END"
+    },
+    {
+      "type": "trigger",
+      "name": "p_return_insert",
+      "sql": "CREATE TRIGGER p_return_insert BEFORE INSERT ON p_return WHEN COALESCE((SELECT sealed FROM p_doc WHERE tenant=NEW.tenant AND id=NEW.id),-1)<>0 BEGIN SELECT RAISE(ABORT,'Frozen document'); END"
+    },
+    {
+      "type": "trigger",
+      "name": "p_return_update",
+      "sql": "CREATE TRIGGER p_return_update BEFORE UPDATE ON p_return BEGIN SELECT RAISE(ABORT,'Immutable ledger'); END"
+    },
+    {
+      "type": "trigger",
+      "name": "p_return_delete",
+      "sql": "CREATE TRIGGER p_return_delete BEFORE DELETE ON p_return BEGIN SELECT RAISE(ABORT,'Immutable ledger'); END"
+    },
+    {
+      "type": "trigger",
+      "name": "p_return_line_insert",
+      "sql": "CREATE TRIGGER p_return_line_insert BEFORE INSERT ON p_return_line WHEN COALESCE((SELECT sealed FROM p_doc WHERE tenant=NEW.tenant AND id=NEW.id),-1)<>0 BEGIN SELECT RAISE(ABORT,'Frozen document'); END"
+    },
+    {
+      "type": "trigger",
+      "name": "p_return_line_update",
+      "sql": "CREATE TRIGGER p_return_line_update BEFORE UPDATE ON p_return_line BEGIN SELECT RAISE(ABORT,'Immutable ledger'); END"
+    },
+    {
+      "type": "trigger",
+      "name": "p_return_line_delete",
+      "sql": "CREATE TRIGGER p_return_line_delete BEFORE DELETE ON p_return_line BEGIN SELECT RAISE(ABORT,'Immutable ledger'); END"
+    },
+    {
+      "type": "trigger",
+      "name": "p_doc_seal",
+      "sql": "CREATE TRIGGER p_doc_seal BEFORE UPDATE ON p_doc WHEN\n OLD.sealed<>0 OR NEW.sealed<>1 OR NEW.tenant<>OLD.tenant OR NEW.id<>OLD.id OR NEW.kind<>OLD.kind OR NEW.date<>OLD.date OR NEW.payload<>OLD.payload OR NEW.result<>OLD.result\n OR json_valid(OLD.result)=0 OR COALESCE(json_array_length(OLD.result,'$.gl'),0)<2\n OR (SELECT COUNT(*) FROM p_gl g WHERE g.tenant=OLD.tenant AND g.id=OLD.id)<>json_array_length(OLD.result,'$.gl')\n OR (SELECT COALESCE(SUM(debit-credit),0) FROM p_gl WHERE tenant=OLD.tenant AND id=OLD.id)<>0\n OR EXISTS(SELECT 1 FROM p_gl g WHERE g.tenant=OLD.tenant AND g.id=OLD.id AND NOT EXISTS(SELECT 1 FROM json_each(OLD.result,'$.gl') j WHERE CAST(j.key AS INTEGER)=g.idx AND json_extract(j.value,'$.account') IS g.account AND json_extract(j.value,'$.debit') IS g.debit AND json_extract(j.value,'$.credit') IS g.credit))\n OR (SELECT COUNT(*) FROM p_ple WHERE tenant=OLD.tenant AND id=OLD.id)<>1\n OR NOT EXISTS(SELECT 1 FROM p_ple p WHERE p.tenant=OLD.tenant AND p.id=OLD.id AND p.invoice IS json_extract(OLD.result,'$.ple.invoice') AND p.account IS json_extract(OLD.result,'$.ple.account') AND p.amount IS json_extract(OLD.result,'$.ple.amountMinor'))\n OR (SELECT COUNT(*) FROM p_return WHERE tenant=OLD.tenant AND id=OLD.id)<>CASE WHEN OLD.kind IN ('Sales Return','Purchase Return') THEN 1 ELSE 0 END\n OR EXISTS(SELECT 1 FROM p_return r WHERE r.tenant=OLD.tenant AND r.id=OLD.id AND NOT(r.original IS json_extract(OLD.result,'$.returnLink.original') AND r.qty IS json_extract(OLD.result,'$.returnLink.quantity') AND r.total IS json_extract(OLD.result,'$.returnLink.absoluteTotalMinor')))\n OR EXISTS(SELECT 1 FROM p_return r WHERE r.tenant=OLD.tenant AND r.id=OLD.id AND ((r.qty IS NULL AND COALESCE(json_array_length(OLD.result,'$.returnLink.lines'),0)<1) OR (r.qty IS NOT NULL AND json_type(OLD.result,'$.returnLink.lines') IS NOT NULL)))\n OR (SELECT COUNT(*) FROM p_return_line l WHERE l.tenant=OLD.tenant AND l.id=OLD.id)<>COALESCE(json_array_length(OLD.result,'$.returnLink.lines'),0)\n OR EXISTS(SELECT 1 FROM p_return_line l WHERE l.tenant=OLD.tenant AND l.id=OLD.id AND NOT EXISTS(SELECT 1 FROM json_each(OLD.result,'$.returnLink.lines') j WHERE l.line_idx IS json_extract(j.value,'$.originalLineIndex') AND l.qty_micros IS json_extract(j.value,'$.quantityMicros')))\n OR (json_type(OLD.result,'$.stocks')='array' AND json_type(OLD.result,'$.stock')='object')\n OR (SELECT COUNT(*) FROM p_stock WHERE tenant=OLD.tenant AND id=OLD.id)<>json_array_length(CASE WHEN json_type(OLD.result,'$.stocks')='array' THEN json_extract(OLD.result,'$.stocks') WHEN json_type(OLD.result,'$.stock')='object' THEN json_array(json_extract(OLD.result,'$.stock')) ELSE json_array() END)\n OR EXISTS(SELECT 1 FROM p_stock s WHERE s.tenant=OLD.tenant AND s.id=OLD.id AND NOT EXISTS(SELECT 1 FROM json_each(CASE WHEN json_type(OLD.result,'$.stocks')='array' THEN json_extract(OLD.result,'$.stocks') WHEN json_type(OLD.result,'$.stock')='object' THEN json_array(json_extract(OLD.result,'$.stock')) ELSE json_array() END) j WHERE\n   s.line_idx IS COALESCE(json_extract(j.value,'$.lineIndex'),0) AND s.item IS json_extract(j.value,'$.item') AND s.warehouse IS json_extract(j.value,'$.warehouse') AND s.seq IS json_extract(j.value,'$.seq') AND s.date IS OLD.date AND s.quantity IS json_extract(j.value,'$.quantity') AND s.balance_qty IS json_extract(j.value,'$.balanceQty') AND s.balance_value IS json_extract(j.value,'$.balanceValueMinor') AND s.value_diff IS json_extract(j.value,'$.valueDiffMinor') AND s.rate IS json_extract(j.value,'$.rateMinor')))\n OR (SELECT COUNT(*) FROM p_fifo WHERE tenant=OLD.tenant AND id=OLD.id)<>(SELECT COUNT(*) FROM json_each(CASE WHEN json_type(OLD.result,'$.stocks')='array' THEN json_extract(OLD.result,'$.stocks') WHEN json_type(OLD.result,'$.stock')='object' THEN json_array(json_extract(OLD.result,'$.stock')) ELSE json_array() END) j WHERE json_type(j.value,'$.fifo')='object')\n OR EXISTS(SELECT 1 FROM p_fifo f WHERE f.tenant=OLD.tenant AND f.id=OLD.id AND NOT EXISTS(SELECT 1 FROM json_each(CASE WHEN json_type(OLD.result,'$.stocks')='array' THEN json_extract(OLD.result,'$.stocks') WHEN json_type(OLD.result,'$.stock')='object' THEN json_array(json_extract(OLD.result,'$.stock')) ELSE json_array() END) j WHERE\n   f.line_idx IS COALESCE(json_extract(j.value,'$.lineIndex'),0) AND f.item IS json_extract(j.value,'$.item') AND f.warehouse IS json_extract(j.value,'$.warehouse') AND f.balance_qty IS json_extract(j.value,'$.balanceQty') AND f.balance_value IS json_extract(j.value,'$.balanceValueMinor') AND json(f.queue) IS json(json_extract(j.value,'$.fifo.layers'))))\n BEGIN SELECT RAISE(ABORT,'Invalid journal seal'); END"
+    }
+  ],
+  "rows": {
+    "p_doc": [
+      {
+        "tenant": "migration-v3",
+        "id": "buy",
+        "kind": "Purchase Invoice",
+        "date": "2026-12-30",
+        "payload": "{\"command\":{\"doc\":\"buy\",\"kind\":\"Purchase Invoice\",\"date\":\"2026-12-30\",\"lines\":[{\"item\":\"A\",\"quantity\":\"10\",\"unitPrice\":\"10\",\"warehouse\":\"W\"}],\"discount\":\"0\",\"included\":false},\"policy\":{\"taxRate\":1500,\"accounts\":{\"receivable\":\"AR\",\"payable\":\"AP\",\"cash\":\"Cash\",\"revenue\":\"Revenue\",\"expense\":\"COGS\",\"outputTax\":\"Output VAT\",\"inputTax\":\"Input VAT\",\"inventory\":\"Inventory\"},\"items\":[{\"wholeUnit\":true,\"stock\":true,\"warehouse\":\"W\",\"valuationMethod\":\"FIFO\"}],\"currency\":\"SAR\"}}",
+        "result": "{\"id\":\"buy\",\"kind\":\"Purchase Invoice\",\"date\":\"2026-12-30\",\"calculation\":{\"subtotalMinor\":10000,\"discountMinor\":0,\"netMinor\":10000,\"taxMinor\":1500,\"totalMinor\":11500,\"lines\":[{\"amountMinor\":10000,\"netMinor\":10000,\"netRateMinor\":1000,\"unitMinor\":1000}]},\"gl\":[{\"account\":\"Inventory\",\"debit\":10000,\"credit\":0},{\"account\":\"AP\",\"debit\":0,\"credit\":11500},{\"account\":\"Input VAT\",\"debit\":1500,\"credit\":0}],\"ple\":{\"invoice\":\"buy\",\"account\":\"AP\",\"amountMinor\":11500},\"stock\":null,\"stocks\":[{\"item\":\"A\",\"warehouse\":\"W\",\"seq\":1,\"quantity\":10,\"balanceQty\":10,\"rateMinor\":1000,\"balanceValueMinor\":10000,\"valueDiffMinor\":10000,\"fifo\":{\"layers\":[[10,1000]],\"balanceQty\":10,\"balanceValueMinor\":10000,\"valueDiffMinor\":10000,\"valuationNumerator\":10000,\"valuationDenominator\":10,\"displayRateMinor\":1000},\"lineIndex\":0}]}",
+        "sealed": 1
+      },
+      {
+        "tenant": "migration-v3",
+        "id": "sell",
+        "kind": "Sales Invoice",
+        "date": "2026-12-31",
+        "payload": "{\"command\":{\"doc\":\"sell\",\"kind\":\"Sales Invoice\",\"date\":\"2026-12-31\",\"lines\":[{\"item\":\"A\",\"quantity\":\"3\",\"unitPrice\":\"20\",\"warehouse\":\"W\"}],\"discount\":\"0\",\"included\":false},\"policy\":{\"taxRate\":1500,\"accounts\":{\"receivable\":\"AR\",\"payable\":\"AP\",\"cash\":\"Cash\",\"revenue\":\"Revenue\",\"expense\":\"COGS\",\"outputTax\":\"Output VAT\",\"inputTax\":\"Input VAT\",\"inventory\":\"Inventory\"},\"items\":[{\"wholeUnit\":true,\"stock\":true,\"warehouse\":\"W\",\"valuationMethod\":\"FIFO\"}],\"currency\":\"SAR\"}}",
+        "result": "{\"id\":\"sell\",\"kind\":\"Sales Invoice\",\"date\":\"2026-12-31\",\"calculation\":{\"subtotalMinor\":6000,\"discountMinor\":0,\"netMinor\":6000,\"taxMinor\":900,\"totalMinor\":6900,\"lines\":[{\"amountMinor\":6000,\"netMinor\":6000,\"netRateMinor\":2000,\"unitMinor\":2000}]},\"gl\":[{\"account\":\"COGS\",\"debit\":3000,\"credit\":0},{\"account\":\"Inventory\",\"debit\":0,\"credit\":3000},{\"account\":\"AR\",\"debit\":6900,\"credit\":0},{\"account\":\"Revenue\",\"debit\":0,\"credit\":6000},{\"account\":\"Output VAT\",\"debit\":0,\"credit\":900}],\"ple\":{\"invoice\":\"sell\",\"account\":\"AR\",\"amountMinor\":6900},\"stock\":null,\"stocks\":[{\"item\":\"A\",\"warehouse\":\"W\",\"seq\":2,\"quantity\":-3,\"balanceQty\":7,\"rateMinor\":1000,\"balanceValueMinor\":7000,\"valueDiffMinor\":-3000,\"fifo\":{\"layers\":[[7,1000]],\"balanceQty\":7,\"balanceValueMinor\":7000,\"valueDiffMinor\":-3000,\"valuationNumerator\":7000,\"valuationDenominator\":7,\"displayRateMinor\":1000},\"lineIndex\":0}]}",
+        "sealed": 1
+      },
+      {
+        "tenant": "migration-v3",
+        "id": "note",
+        "kind": "Sales Return",
+        "date": "2026-12-31",
+        "payload": "{\"doc\":\"note\",\"date\":\"2026-12-31\",\"original\":\"sell\",\"lines\":[{\"originalLineIndex\":0,\"quantity\":\"1\"}],\"kind\":\"Sales Return\",\"policy\":{\"taxRate\":1500,\"accounts\":{\"receivable\":\"AR\",\"payable\":\"AP\",\"cash\":\"Cash\",\"revenue\":\"Revenue\",\"expense\":\"COGS\",\"outputTax\":\"Output VAT\",\"inputTax\":\"Input VAT\",\"inventory\":\"Inventory\"},\"items\":[{\"wholeUnit\":true,\"stock\":true,\"warehouse\":\"W\",\"valuationMethod\":\"FIFO\"}],\"currency\":\"SAR\"}}",
+        "result": "{\"id\":\"note\",\"kind\":\"Sales Return\",\"nativeType\":\"Sales Invoice\",\"date\":\"2026-12-31\",\"original\":\"sell\",\"returnLink\":{\"original\":\"sell\",\"absoluteTotalMinor\":2300,\"lines\":[{\"originalLineIndex\":0,\"quantityMicros\":1000000}]},\"calculation\":{\"subtotalMinor\":-2000,\"discountMinor\":0,\"netMinor\":-2000,\"taxMinor\":-300,\"totalMinor\":-2300,\"lines\":[{\"amountMinor\":-2000,\"netMinor\":-2000,\"netRateMinor\":2000,\"unitMinor\":2000}]},\"gl\":[{\"account\":\"Inventory\",\"debit\":1000,\"credit\":0},{\"account\":\"COGS\",\"debit\":0,\"credit\":1000},{\"account\":\"Revenue\",\"debit\":2000,\"credit\":0},{\"account\":\"AR\",\"debit\":0,\"credit\":2300},{\"account\":\"Output VAT\",\"debit\":300,\"credit\":0}],\"ple\":{\"invoice\":\"note\",\"account\":\"AR\",\"amountMinor\":-2300},\"stock\":null,\"stocks\":[{\"item\":\"A\",\"warehouse\":\"W\",\"seq\":3,\"quantity\":1,\"balanceQty\":8,\"rateMinor\":1000,\"balanceValueMinor\":8000,\"valueDiffMinor\":1000,\"fifo\":{\"layers\":[[8,1000]],\"balanceQty\":8,\"balanceValueMinor\":8000,\"valueDiffMinor\":1000,\"valuationNumerator\":8000,\"valuationDenominator\":8,\"displayRateMinor\":1000},\"lineIndex\":0}]}",
+        "sealed": 1
+      }
+    ],
+    "p_gl": [
+      {
+        "tenant": "migration-v3",
+        "id": "buy",
+        "idx": 0,
+        "account": "Inventory",
+        "debit": 10000,
+        "credit": 0
+      },
+      {
+        "tenant": "migration-v3",
+        "id": "buy",
+        "idx": 1,
+        "account": "AP",
+        "debit": 0,
+        "credit": 11500
+      },
+      {
+        "tenant": "migration-v3",
+        "id": "buy",
+        "idx": 2,
+        "account": "Input VAT",
+        "debit": 1500,
+        "credit": 0
+      },
+      {
+        "tenant": "migration-v3",
+        "id": "sell",
+        "idx": 0,
+        "account": "COGS",
+        "debit": 3000,
+        "credit": 0
+      },
+      {
+        "tenant": "migration-v3",
+        "id": "sell",
+        "idx": 1,
+        "account": "Inventory",
+        "debit": 0,
+        "credit": 3000
+      },
+      {
+        "tenant": "migration-v3",
+        "id": "sell",
+        "idx": 2,
+        "account": "AR",
+        "debit": 6900,
+        "credit": 0
+      },
+      {
+        "tenant": "migration-v3",
+        "id": "sell",
+        "idx": 3,
+        "account": "Revenue",
+        "debit": 0,
+        "credit": 6000
+      },
+      {
+        "tenant": "migration-v3",
+        "id": "sell",
+        "idx": 4,
+        "account": "Output VAT",
+        "debit": 0,
+        "credit": 900
+      },
+      {
+        "tenant": "migration-v3",
+        "id": "note",
+        "idx": 0,
+        "account": "Inventory",
+        "debit": 1000,
+        "credit": 0
+      },
+      {
+        "tenant": "migration-v3",
+        "id": "note",
+        "idx": 1,
+        "account": "COGS",
+        "debit": 0,
+        "credit": 1000
+      },
+      {
+        "tenant": "migration-v3",
+        "id": "note",
+        "idx": 2,
+        "account": "Revenue",
+        "debit": 2000,
+        "credit": 0
+      },
+      {
+        "tenant": "migration-v3",
+        "id": "note",
+        "idx": 3,
+        "account": "AR",
+        "debit": 0,
+        "credit": 2300
+      },
+      {
+        "tenant": "migration-v3",
+        "id": "note",
+        "idx": 4,
+        "account": "Output VAT",
+        "debit": 300,
+        "credit": 0
+      }
+    ],
+    "p_ple": [
+      {
+        "tenant": "migration-v3",
+        "id": "buy",
+        "invoice": "buy",
+        "account": "AP",
+        "amount": 11500
+      },
+      {
+        "tenant": "migration-v3",
+        "id": "sell",
+        "invoice": "sell",
+        "account": "AR",
+        "amount": 6900
+      },
+      {
+        "tenant": "migration-v3",
+        "id": "note",
+        "invoice": "note",
+        "account": "AR",
+        "amount": -2300
+      }
+    ],
+    "p_stock": [
+      {
+        "tenant": "migration-v3",
+        "id": "buy",
+        "item": "A",
+        "warehouse": "W",
+        "seq": 1,
+        "date": "2026-12-30",
+        "quantity": 10,
+        "balance_qty": 10,
+        "value_diff": 10000,
+        "balance_value": 10000,
+        "rate": 1000,
+        "line_idx": 0
+      },
+      {
+        "tenant": "migration-v3",
+        "id": "sell",
+        "item": "A",
+        "warehouse": "W",
+        "seq": 2,
+        "date": "2026-12-31",
+        "quantity": -3,
+        "balance_qty": 7,
+        "value_diff": -3000,
+        "balance_value": 7000,
+        "rate": 1000,
+        "line_idx": 0
+      },
+      {
+        "tenant": "migration-v3",
+        "id": "note",
+        "item": "A",
+        "warehouse": "W",
+        "seq": 3,
+        "date": "2026-12-31",
+        "quantity": 1,
+        "balance_qty": 8,
+        "value_diff": 1000,
+        "balance_value": 8000,
+        "rate": 1000,
+        "line_idx": 0
+      }
+    ],
+    "p_return": [
+      {
+        "tenant": "migration-v3",
+        "id": "note",
+        "original": "sell",
+        "qty": null,
+        "total": 2300
+      }
+    ],
+    "p_fifo": [
+      {
+        "tenant": "migration-v3",
+        "id": "buy",
+        "item": "A",
+        "warehouse": "W",
+        "queue": "[[10,1000]]",
+        "balance_qty": 10,
+        "balance_value": 10000,
+        "line_idx": 0
+      },
+      {
+        "tenant": "migration-v3",
+        "id": "sell",
+        "item": "A",
+        "warehouse": "W",
+        "queue": "[[7,1000]]",
+        "balance_qty": 7,
+        "balance_value": 7000,
+        "line_idx": 0
+      },
+      {
+        "tenant": "migration-v3",
+        "id": "note",
+        "item": "A",
+        "warehouse": "W",
+        "queue": "[[8,1000]]",
+        "balance_qty": 8,
+        "balance_value": 8000,
+        "line_idx": 0
+      }
+    ],
+    "p_return_line": [
+      {
+        "tenant": "migration-v3",
+        "id": "note",
+        "line_idx": 0,
+        "qty_micros": 1000000
+      }
+    ]
+  }
+}

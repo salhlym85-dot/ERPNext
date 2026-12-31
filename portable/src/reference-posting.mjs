@@ -30,7 +30,7 @@ const schemas=[
 // The early pilot used CREATE TRIGGER IF NOT EXISTS, which cannot upgrade an
 // already installed seal. Version this additive migration and replace the old
 // trigger transactionally. No existing financial row is rewritten or invented.
-const postingVersion=3;
+const postingVersion=4;
 const sealV1=schemas.find(s=>s.startsWith('CREATE TRIGGER IF NOT EXISTS p_doc_seal '));
 function validateLegacyPosting(db){
  const bad=db.rows(`SELECT d.tenant,d.id FROM p_doc d WHERE d.sealed<>1 OR json_valid(d.result)=0
@@ -95,6 +95,34 @@ const returnLineSeal=` OR EXISTS(SELECT 1 FROM p_return r WHERE r.tenant=OLD.ten
  OR EXISTS(SELECT 1 FROM p_return_line l WHERE l.tenant=OLD.tenant AND l.id=OLD.id AND NOT EXISTS(SELECT 1 FROM json_each(OLD.result,'$.returnLink.lines') j WHERE l.line_idx IS json_extract(j.value,'$.originalLineIndex') AND l.qty_micros IS json_extract(j.value,'$.quantityMicros')))`;
 const sealV3=sealV2.replace(oldReturnSeal,returnLineSeal);
 OK(sealV3!==sealV2,'Return seal construction mismatch');
+// A physical stock entry posts balanced inventory + difference-account
+// amounts but is not a receivable/payable document. No fabricated PLE.
+const oldPleSeal=` OR (SELECT COUNT(*) FROM p_ple WHERE tenant=OLD.tenant AND id=OLD.id)<>1
+ OR NOT EXISTS(SELECT 1 FROM p_ple p WHERE p.tenant=OLD.tenant AND p.id=OLD.id AND p.invoice IS json_extract(OLD.result,'$.ple.invoice') AND p.account IS json_extract(OLD.result,'$.ple.account') AND p.amount IS json_extract(OLD.result,'$.ple.amountMinor'))`;
+const stockPleSeal=` OR (SELECT COUNT(*) FROM p_ple WHERE tenant=OLD.tenant AND id=OLD.id)<>CASE WHEN OLD.kind='Stock Entry' THEN 0 ELSE 1 END
+ OR (OLD.kind<>'Stock Entry' AND NOT EXISTS(SELECT 1 FROM p_ple p WHERE p.tenant=OLD.tenant AND p.id=OLD.id AND p.invoice IS json_extract(OLD.result,'$.ple.invoice') AND p.account IS json_extract(OLD.result,'$.ple.account') AND p.amount IS json_extract(OLD.result,'$.ple.amountMinor')))
+ OR (OLD.kind='Stock Entry' AND (json_type(OLD.result,'$.ple') IS NOT NULL OR json_extract(OLD.result,'$.kind') IS NOT 'Stock Entry' OR COALESCE(json_array_length(OLD.result,'$.stocks'),0)<1
+ OR json_extract(OLD.payload,'$.command.purpose') IS NOT json_extract(OLD.result,'$.purpose')
+ OR json_extract(OLD.result,'$.purpose') NOT IN ('Material Receipt','Material Issue')
+ OR json_array_length(OLD.payload,'$.command.lines') IS NOT json_array_length(OLD.result,'$.stocks')
+ OR json_array_length(OLD.result,'$.gl') IS NOT 2
+ OR json_extract(OLD.payload,'$.policy.inventory') IS json_extract(OLD.payload,'$.policy.difference')
+ OR COALESCE(json_extract(OLD.result,'$.valueMinor'),0)<=0
+ OR (SELECT COALESCE(SUM(ABS(value_diff)),0) FROM p_stock WHERE tenant=OLD.tenant AND id=OLD.id) IS NOT json_extract(OLD.result,'$.valueMinor')
+ OR EXISTS(SELECT 1 FROM p_stock s WHERE s.tenant=OLD.tenant AND s.id=OLD.id AND (s.item IS NOT json_extract(OLD.payload,'$.command.lines['||s.line_idx||'].item') OR s.warehouse IS NOT json_extract(OLD.payload,'$.command.lines['||s.line_idx||'].warehouse') OR ABS(s.quantity) IS NOT CAST(json_extract(OLD.payload,'$.command.lines['||s.line_idx||'].quantity') AS INTEGER) OR (json_extract(OLD.result,'$.purpose')='Material Receipt' AND (s.quantity<=0 OR s.value_diff IS NOT s.quantity*json_extract(OLD.payload,'$.command.lines['||s.line_idx||'].rateMinor'))) OR (json_extract(OLD.result,'$.purpose')='Material Issue' AND (s.quantity>=0 OR s.value_diff>=0)) ))
+ OR NOT EXISTS(SELECT 1 FROM p_gl g WHERE g.tenant=OLD.tenant AND g.id=OLD.id AND g.account=json_extract(OLD.payload,'$.policy.inventory') AND (CASE WHEN json_extract(OLD.result,'$.purpose')='Material Receipt' THEN g.debit-g.credit ELSE g.credit-g.debit END)=json_extract(OLD.result,'$.valueMinor'))
+ OR NOT EXISTS(SELECT 1 FROM p_gl g WHERE g.tenant=OLD.tenant AND g.id=OLD.id AND g.account=json_extract(OLD.payload,'$.policy.difference') AND (CASE WHEN json_extract(OLD.result,'$.purpose')='Material Receipt' THEN g.credit-g.debit ELSE g.debit-g.credit END)=json_extract(OLD.result,'$.valueMinor'))
+ ))`;
+const sealV4=sealV3.replace(oldPleSeal,stockPleSeal);
+OK(sealV4!==sealV3,'Stock seal construction mismatch');
+function migrateStockEntrySchema(db){
+ const predicate=sealV3.slice(sealV3.indexOf(' OR json_valid(OLD.result)'),sealV3.indexOf(' BEGIN SELECT RAISE')).replaceAll('OLD.','d.');
+ OK(db.rows(`SELECT d.id FROM p_doc d WHERE d.sealed<>1${predicate} LIMIT 1`).length===0,'Existing v3 posting snapshot failed migration integrity check');
+ for(const [table,parent,refs] of [['p_gl','p_doc','d.id=c.id'],['p_stock','p_doc','d.id=c.id'],['p_ple','p_doc','d.id=c.id'],['p_ple','p_doc','d.id=c.invoice'],['p_fifo','p_stock','d.id=c.id AND d.line_idx=c.line_idx'],['p_return','p_doc','d.id=c.id'],['p_return','p_doc','d.id=c.original'],['p_return_line','p_return','d.id=c.id']])
+  OK(db.rows(`SELECT 1 FROM ${table} c LEFT JOIN ${parent} d ON d.tenant=c.tenant AND ${refs} WHERE d.id IS NULL LIMIT 1`).length===0,'Orphan posting row');
+ db.run('DROP TRIGGER p_doc_seal');db.run(sealV4);
+}
+
 function validateV2Posting(db){
  const predicate=sealV2.slice(sealV2.indexOf(' OR json_valid(OLD.result)'),sealV2.indexOf(' BEGIN SELECT RAISE')).replaceAll('OLD.','d.');
  OK(db.rows(`SELECT d.id FROM p_doc d WHERE d.sealed<>1${predicate} LIMIT 1`).length===0,'Existing v2 posting snapshot failed migration integrity check');
@@ -135,11 +163,14 @@ export function initializePosting(db){
  return db.transaction(()=>{
   db.run('CREATE TABLE IF NOT EXISTS p_schema_version(slot INTEGER PRIMARY KEY CHECK(slot=1),version INTEGER NOT NULL CHECK(version>0)) STRICT');
   const version=db.rows('SELECT version FROM p_schema_version WHERE slot=1')[0]?.version;
-  OK(version===undefined||version===1||version===2||version===postingVersion,'Unsupported posting schema version');
+  OK(version===undefined||version===1||version===2||version===3||version===postingVersion,'Unsupported posting schema version');
   const actual=()=>db.rows("SELECT sql FROM sqlite_master WHERE type='trigger' AND name='p_doc_seal'")[0]?.sql;
   if(version===postingVersion){
-   OK(actual()===sealV3,'Posting seal definition mismatch');
+   OK(actual()===sealV4,'Posting seal definition mismatch');
    return version;
+  }
+  if(version===3){
+   OK(actual()===sealV3,'Posting seal definition mismatch');migrateStockEntrySchema(db);db.run('UPDATE p_schema_version SET version=? WHERE slot=1',postingVersion);return postingVersion;
   }
   if(version===2)OK(actual()===sealV2,'Posting seal definition mismatch');
   else{
@@ -148,7 +179,7 @@ export function initializePosting(db){
    validateLegacyPosting(db);
    migrateStockRows(db);
   }
-  migrateReturnRows(db);
+  migrateReturnRows(db);migrateStockEntrySchema(db);
   if(version!==undefined)db.run('UPDATE p_schema_version SET version=? WHERE slot=1',postingVersion);
   else db.run('INSERT INTO p_schema_version(slot,version) VALUES(1,?)',postingVersion);
   return postingVersion;
@@ -252,6 +283,37 @@ function computeStock(db,a,{item,warehouse,quantity,itemPolicy,netMinor,date,sal
  return stock;
 }
 function appendCOGS(gl,a,stockCost){if(stockCost)gl.push(line(account(a,"expense"),stockCost,0),line(account(a,"inventory"),0,stockCost));}
+// Native stock ledger/GL contract: material receipt increases inventory at
+// the supplied whole-unit valuation rate; material issue consumes exact FIFO
+// layers. No sale, purchase, tax or PLE is fabricated. One chosen difference
+// account is authorized server-side, never accepted as a raw GL label.
+export function postReferenceStockEntry(db,a,command){
+ OK(command&&typeof command==='object'&&!Array.isArray(command),'Invalid stock entry');
+ const {id:doc,date,purpose,lines}=command;id(doc);authority(a,'stock:post',date);currency(a);
+ OK(Object.keys(command).every(k=>['id','date','purpose','lines'].includes(k))&&['Material Receipt','Material Issue'].includes(purpose)&&Array.isArray(lines)&&lines.length>0&&lines.length<=100,'Invalid stock entry input');
+ const receipt=purpose==='Material Receipt',inventory=account(a,'inventory'),difference=account(a,'stockDifference');
+ OK(inventory!==difference,'Invalid stock difference account');
+ for(const l of lines){
+  OK(l&&typeof l==='object'&&!Array.isArray(l)&&Object.keys(l).every(k=>['item','warehouse','quantity','rateMinor'].includes(k)),'Invalid stock entry line');
+  const item=id(l.item),warehouse=id(l.warehouse),policy=a.items[item];
+  OK(policy?.stock&&policy.wholeUnit&&policy.valuationMethod==='FIFO'&&policy.warehouse===warehouse,'Unauthorized stock item or warehouse');
+  OK(typeof l.quantity==='string'&&/^\d+$/.test(l.quantity)&&Number.isSafeInteger(Number(l.quantity))&&Number(l.quantity)>0,'Invalid stock entry quantity');
+  if(receipt){OK(cents(l.rateMinor)>0,'Invalid receipt valuation');cents(Number(l.quantity)*l.rateMinor);}
+  else OK(l.rateMinor===undefined,'Issue cost must be calculated from FIFO');
+ }
+ const payload=JSON.stringify({command:{doc,date,purpose,lines:lines.map(l=>receipt?{item:l.item,warehouse:l.warehouse,quantity:l.quantity,rateMinor:l.rateMinor}:{item:l.item,warehouse:l.warehouse,quantity:l.quantity})},policy:{currency:a.currency,inventory,difference,items:lines.map(l=>a.items[l.item])}});
+ return db.transaction(()=>{
+  const prior=existing(db,a,doc,payload);if(prior)return prior;
+  const stream=new Map(),stocks=[];let amount=0;
+  for(const [idx,l] of lines.entries()){
+   const s=computeStock(db,a,{item:l.item,warehouse:l.warehouse,itemPolicy:a.items[l.item],quantity:l.quantity,netMinor:receipt?Number(l.quantity)*l.rateMinor:0,date,sales:!receipt},stream);
+   stocks.push({...s,lineIndex:idx});amount=add(amount,Math.abs(s.valueDiffMinor));
+  }
+  OK(amount>0,'Zero stock valuation not supported');
+  const gl=receipt?[line(inventory,amount,0),line(difference,0,amount)]:[line(difference,amount,0),line(inventory,0,amount)];
+  return persist(db,a,doc,'Stock Entry',date,payload,{id:doc,kind:'Stock Entry',date,purpose,gl,stocks,stock:null,valueMinor:amount});
+ });
+}
 export function postReferenceInvoice(db,a,command){
  OK(command&&typeof command==="object"&&!Array.isArray(command),"Invalid invoice");
  if(Object.hasOwn(command,"lines"))return postInvoiceLines(db,a,command);

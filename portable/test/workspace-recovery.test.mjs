@@ -54,3 +54,7 @@ test('prior v4 archive is restored with an additive core chart and unchanged fin
   const restored=workspaceState(db,b);assert.deepEqual(restored.ledger,before.ledger);assert.deepEqual(restored.chart,before.chart);assert.deepEqual(restored.journals,[]);
  }finally{db.close();}
 });
+
+test('v5 chart archive remains readable before stock entry support',()=>{
+ const db=nodeStore();try{const archive=setup(db,2);archive.schemaVersion=5;const before=workspaceState(db,a);assert.equal(restoreWorkspace(db,b,archive).restored,5);assert.deepEqual(workspaceState(db,b).ledger,before.ledger);assert.deepEqual(workspaceState(db,b).chart,before.chart);}finally{db.close();}
+});
