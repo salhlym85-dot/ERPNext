@@ -64,7 +64,7 @@ async function login(page){
   assert.deepEqual(company,['NEXT Visual Test Company']);
 }
 (async()=>{
-  const browser=await chromium.launch({headless:true});
+  const browser=await chromium.launch({headless:true, ...(process.env.NEXT_VISUAL_CHROME ? {executablePath:process.env.NEXT_VISUAL_CHROME} : {})});
   const page=await browser.newPage({viewport:{width:1440,height:1000}});
   page.on('pageerror',e=>errors.push(String(e)));
   try {

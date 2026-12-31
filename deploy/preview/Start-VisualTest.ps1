@@ -53,13 +53,13 @@ if($code -ne '0'){throw 'Fresh site creation failed; preserve evidence'}
 $null=Get-NextResolvedCompose -Project $project -Compose $visual -AppImage $image
 Assert-NextDockerOwnership -Project $project
 # Test markers are set only on the newly created, verified synthetic site.
-docker compose -p $project -f $visual exec -T backend bench --site frontend set-config allow_tests true --parse
+docker compose -p $project -f $visual exec -T backend bench --site frontend set-config allow_tests True --parse
 Assert-Native 'Mark synthetic site as test-only'
-docker compose -p $project -f $visual exec -T backend bench --site frontend set-config next_visual_test true --parse
+docker compose -p $project -f $visual exec -T backend bench --site frontend set-config next_visual_test True --parse
 Assert-Native 'Set visual fixture guard'
-docker compose -p $project -f $visual exec -T backend bench --site frontend set-config mute_emails true --parse
+docker compose -p $project -f $visual exec -T backend bench --site frontend set-config mute_emails True --parse
 Assert-Native 'Disable test email'
-docker compose -p $project -f $visual exec -T backend bench --site frontend set-config disable_telemetry true --parse
+docker compose -p $project -f $visual exec -T backend bench --site frontend set-config disable_telemetry True --parse
 Assert-Native 'Disable test telemetry'
 docker compose -p $project -f $visual exec -T backend bench --site frontend execute erpnext.tests.next_visual_fixture.initialize
 Assert-Native 'Create isolated visual fixture'

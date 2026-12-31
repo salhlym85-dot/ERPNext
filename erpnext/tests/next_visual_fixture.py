@@ -4,6 +4,7 @@ Not whitelisted. Never call against an existing installation.
 """
 import frappe
 from frappe.utils import getdate, nowdate
+from frappe.desk.page.setup_wizard.setup_wizard import enable_setup_wizard_complete, disable_future_access
 
 from erpnext.setup.setup_wizard.setup_wizard import setup_complete
 
@@ -21,6 +22,7 @@ def initialize():
 	for doctype in ("Company", "Sales Invoice", "Purchase Invoice", "GL Entry", "Stock Ledger Entry"):
 		if frappe.db.count(doctype):
 			frappe.throw("Refusing to initialize a non-empty site: " + doctype)
+	frappe.db.set_single_value("System Settings", "enable_telemetry", 0)
 	year = getdate(nowdate()).year
 	setup_complete(
 		frappe._dict(
@@ -37,7 +39,11 @@ def initialize():
 	)
 	# The test site is deliberately seeded using native setup operations.
 	# Do not execute the production setup wizard's persona/telemetry hook.
-	frappe.db.set_single_value("System Settings", "setup_complete", 1)
+	for app in ("frappe", "erpnext"):
+		enable_setup_wizard_complete(app)
+	disable_future_access()
+	if not frappe.is_setup_complete():
+		frappe.throw("Native setup completion did not persist")
 	frappe.db.set_single_value("System Settings", "language", "en")
 	frappe.db.set_default("company", COMPANY)
 	customer = frappe.get_doc(
