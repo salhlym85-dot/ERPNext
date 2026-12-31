@@ -1,7 +1,8 @@
+import {verifyArchivePayload} from './web/archive-crypto.mjs';
 import {DurableObject} from 'cloudflare:workers';
 import {durableStore} from '../src/do-store.mjs';
 import {registerWorkspace,signInWorkspace,authenticateWorkspace,signOutWorkspace,createWorkspaceMember,listWorkspaceMembers,deactivateWorkspaceMember} from './directory.mjs';
-import {initializeWorkspace,workspaceState,saveCompany,saveWarehouse,saveParty,saveItem,issueInvoice,issueReceipt,issueReturn,workspacePrint,workspaceExport} from './workspace.mjs';
+import {initializeWorkspace,workspaceState,saveCompany,saveWarehouse,saveParty,saveItem,issueInvoice,issueReceipt,issueReturn,workspacePrint,workspaceExport,restoreWorkspace} from './workspace.mjs';
 // Preserve already deployed preview classes without using their expiring
 // demo storage for actual workspace documents.
 export {DemoGate,DemoSession} from '../preview/worker.mjs';
@@ -15,10 +16,11 @@ const fail=e=>{const m=String(e?.message??'Operation failed');return err(/^(Inva
 function cookie(session){return COOKIE+'='+(session??'')+'; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age='+(session?43200:0);}
 function sid(r){const x=r.headers.get('cookie')?.split(';').map(v=>v.trim()).find(v=>v.startsWith(COOKIE+'='))?.slice(COOKIE.length+1);return /^[a-f0-9]{64}$/.test(x??'')?x:null;}
 function originOK(r){return r.headers.get('origin')===new URL(r.url).origin;}
-async function body(r){
+const RESTORE_MAX=2*1024*1024;
+async function body(r,max=65536){
  if(!r.headers.get('content-type')?.toLowerCase().startsWith('application/json'))throw Error('Invalid content type');
  const reader=r.body?.getReader();if(!reader)throw Error('Invalid JSON');let n=0,parts=[];
- try{for(;;){const x=await reader.read();if(x.done)break;n+=x.value.length;if(n>65536){await reader.cancel();throw Error('Invalid request size');}parts.push(x.value);}}finally{reader.releaseLock();}
+ try{for(;;){const x=await reader.read();if(x.done)break;n+=x.value.length;if(n>max){await reader.cancel();throw Error('Invalid request size');}parts.push(x.value);}}finally{reader.releaseLock();}
  const b=new Uint8Array(n);let i=0;for(const v of parts){b.set(v,i);i+=v.length;}
  const o=JSON.parse(new TextDecoder().decode(b));if(!o||typeof o!=='object'||Array.isArray(o))throw Error('Invalid JSON');return o;
 }
@@ -47,7 +49,7 @@ export class OperationalWorkspace extends DurableObject{
    if(request.method!=='POST')return notFound();
    // This class is never directly routed from the browser. Only the outer
    // Worker supplies the verified directory actor to this private binding.
-   const {actor,input}=await body(request);
+   const {actor,input}=await body(request,path==='/restore'?RESTORE_MAX+1024:65536);
    if(!actor||typeof actor.tenant!=='string')return err('Permission denied',403);
    initializeWorkspace(db);
    if(path==='/state')return js(workspaceState(db,actor));
@@ -61,6 +63,11 @@ export class OperationalWorkspace extends DurableObject{
    if(path==='/print'){
     const html=workspacePrint(db,actor,input.id);
     return html?new Response(html,{headers:{...HEADERS,'Content-Type':'text/html; charset=utf-8','Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'"}}):notFound();
+   }
+   if(path==='/restore'){
+    if(actor.role!=='owner')return err('Permission denied',403);
+    const verified=await verifyArchivePayload(JSON.stringify(input));
+    return js({ok:true,result:restoreWorkspace(db,actor,verified.payload)});
    }
    if(path==='/export'){
     const data=workspaceExport(db,actor),payload=JSON.stringify(data),hash=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(payload)),sha256=Array.from(new Uint8Array(hash),v=>v.toString(16).padStart(2,'0')).join('');
@@ -76,7 +83,7 @@ export default {async fetch(r,env){
  if(env.NEXT_APP_MODE!==MODE)return err('Workspace is not enabled',503);
  const path=new URL(r.url).pathname,method=r.method;
  if(path==='/api/version'&&method==='GET')return asset(env,r,'/version.json');
- if(method==='GET'&&(/^\/assets\/erpnext\/(?:css\/(?:next_login|next_login_transition|sumou_native_desk|next_internal_desk)\.css|js\/(?:next_login|next_login_transition)\.js|images\/next-theme\/[A-Za-z0-9_.-]+\.(?:svg|ttf))$/.test(path)||/^\/(?:workspace\.css|workspace\.js|login\.js|transition\.js|reference\.css|dunes\.svg|NotoSansArabic-(?:Regular|Bold)\.ttf|icon(?:[0-9]|10|11)\.svg)$/.test(path)))return asset(env,r,path,true);
+ if(method==='GET'&&(/^\/assets\/erpnext\/(?:css\/(?:next_login|next_login_transition|sumou_native_desk|next_internal_desk)\.css|js\/(?:next_login|next_login_transition)\.js|images\/next-theme\/[A-Za-z0-9_.-]+\.(?:svg|ttf))$/.test(path)||/^\/(?:workspace\.css|workspace\.js|archive-crypto\.mjs|login\.js|transition\.js|reference\.css|dunes\.svg|NotoSansArabic-(?:Regular|Bold)\.ttf|icon(?:[0-9]|10|11)\.svg)$/.test(path)))return asset(env,r,path,true);
  const directory=env.DIRECTORY.getByName('workspace-accounts-v1'),session=sid(r);
  try{
   if(method==='POST'&&!originOK(r))return err('Invalid origin',403);
@@ -99,6 +106,7 @@ export default {async fetch(r,env){
   if(['/api/member/create','/api/member/deactivate'].includes(path)&&method==='POST')return internal(directory,path.slice(4),{session,input:await body(r)});
   const workspace=env.WORKSPACE.getByName(actor.tenant);
   if(path==='/api/state'&&method==='GET')return internal(workspace,'/state',{actor});
+  if(path==='/api/restore'&&method==='POST'){if(actor.role!=='owner')return err('Permission denied',403);return internal(workspace,'/restore',{actor,input:await body(r,RESTORE_MAX)});}
   if(path==='/api/export'&&method==='GET')return internal(workspace,'/export',{actor});
   if(path.startsWith('/api/print/')&&method==='GET')return internal(workspace,'/print',{actor,input:{id:decodeURIComponent(path.slice('/api/print/'.length))}});
   if(method==='POST'&&['/api/company','/api/warehouse','/api/party','/api/item','/api/invoice','/api/receipt','/api/return'].includes(path))return internal(workspace,path.slice(4),{actor,input:await body(r)});

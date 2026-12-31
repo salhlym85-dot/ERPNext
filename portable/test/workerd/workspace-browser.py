@@ -13,7 +13,7 @@ with sync_playwright() as pw:
  def fill(name,value,scope=page):scope.locator('input[name="'+name+'"]').fill(value)
  fill('name','منشأة اختبار');fill('legalName','شركة اختبار');fill('city','الخبر')
  fill('openFrom','2026-01-01');fill('openTo','2026-12-31')
- page.locator('#screen form button[type=submit]').click()
+ page.locator('#screen form button[type=submit]').first.click()
  expect(page.get_by_role('heading',name='مساحة العمل',exact=True)).to_be_visible()
  page.screenshot(path='/tmp/next-operational-home.png',full_page=True)
  nav=page.locator('.rail')
@@ -49,6 +49,20 @@ with sync_playwright() as pw:
  assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'),'mobile home overflow'
  page.locator('.mobilenav [data-view=sales]').click();expect(page.get_by_text(invoice_id,exact=True)).to_be_visible()
  assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'),'mobile table overflow'
+
+ page.set_viewport_size({'width':1440,'height':950});go('settings')
+ b=page.locator('.workspace-panel').filter(has=page.get_by_role('heading',name='نسخة احتياطية مشفرة'))
+ phrase='browser-local-test-archive-phrase'
+ fill('passphrase',phrase,b);fill('repeat',phrase,b)
+ with page.expect_download() as dl:b.get_by_role('button',name='تنزيل نسخة مشفرة').click()
+ archive_path=dl.value.path();assert archive_path and dl.value.suggested_filename.endswith('.nextbackup')
+ page.locator('#logout').click();page.wait_for_url('**/login')
+ page.locator('#switch').click();page.locator('#login').fill('browserrecover');page.locator('#auth-submit').click();expect(page.locator('#generated')).to_be_visible();page.locator('#continue').click();page.wait_for_url('**/desk')
+ b=page.locator('.workspace-panel').filter(has=page.get_by_role('heading',name='استعادة نسخة محفوظة'));expect(b).to_be_visible()
+ b.locator('input[name=archive]').set_input_files(archive_path)
+ fill('passphrase','invalid-browser-passphrase',b);b.get_by_role('button',name='استعادة والتحقق').click();expect(b.get_by_text('تعذرت الاستعادة:',exact=False)).to_be_visible()
+ fill('passphrase',phrase,b);b.get_by_role('button',name='استعادة والتحقق').click();expect(page.get_by_role('heading',name='مساحة العمل',exact=True)).to_be_visible()
+ go('sales');expect(page.get_by_text(invoice_id,exact=True)).to_be_visible()
  assert not errors,errors
- print('CHROMIUM PASS: login, new account, reference launcher, real setup, parties/items, purchase/sale, print, receipt, ledger, logout/relogin, refresh, 390px mobile; no page errors')
+ print('CHROMIUM PASS: login, new account, reference launcher, real setup, parties/items, purchase/sale, print, receipt, ledger, logout/relogin, refresh, 390px mobile, encrypted export and recovery, wrong phrase rejected; no page errors')
  browser.close()

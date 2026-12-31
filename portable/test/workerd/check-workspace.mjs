@@ -36,14 +36,40 @@ try{
  st=await state();assert.equal(st.documents.length,4);assert.equal(st.stocks[0].qty,9);assert.equal(st.ledger.reduce((n,r)=>n+r.debit-r.credit,0),0);
  const print=await req('/api/print/'+doc.id);assert.equal(print.status,200,await print.clone().text());assert.match(await print.text(),/INTERNAL DOCUMENT/);
  const note=st.documents.find(d=>d.kind==='Sales Return');const np=await req('/api/print/'+note.id);assert.equal(np.status,200,await np.clone().text());
+ await data('company',{name:'Renamed company',legalName:'Renamed legal name',vat:'312345678901233',city:'Khobar',openFrom:'2026-01-01',openTo:'2026-12-31',taxRateBps:1500});
+ await data('party',{code:'C1',kind:'Customer',name:'Renamed customer',vat:'',city:''});
+ await data('item',{code:'A',name:'Renamed inventory',stock:true,wholeUnit:true,warehouse:'MAIN'});
+ st=await state();
+ assert.equal(st.documents.find(d=>d.id===doc.id).party.name,'Customer');
+ assert.equal(st.documents.find(d=>d.id===doc.id).lines[0].name,'Inventory A');
  const exp=await (await req('/api/export')).json();assert.equal(exp.payload.data.p_doc.length,4);assert.match(exp.sha256,/^[a-f0-9]{64}$/);
  const reg2=await post('register',{login:'owner2'},'');const other=reg2.headers.get('set-cookie').split(';')[0];assert.equal((await state(other)).documents.length,0);assert.equal((await req('/api/print/'+doc.id,'GET',undefined,other)).status,404);
- const member=await data('member/create',{login:'salesperson',role:'sales'});const memberLogin=await post('login',{login:'salesperson',key:member.key},'');const m=memberLogin.headers.get('set-cookie').split(';')[0];const ms=await state(m);assert.equal(ms.ledger.length,0);assert.equal(ms.documents.length,2);assert.equal((await req('/api/export','GET',undefined,m)).status,403);
+
+ // Exact archive restore into a newly registered empty workspace, never overwrite.
+ const tamper=structuredClone(exp);tamper.payload.data.p_gl[0].debit+=1;
+ tamper.sha256=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(tamper.payload)))),n=>n.toString(16).padStart(2,'0')).join('');
+ assert.equal((await req('/api/restore','POST',tamper,other)).status,409);
+ assert.equal((await state(other)).company,null);
+ const recover=await data('restore',exp,other);assert.equal(recover.result.restored,4);
+ let restored=await state(other);assert.equal(restored.documents.length,st.documents.length);assert.deepEqual(restored.ledger,st.ledger);assert.deepEqual(restored.stocks,st.stocks);assert.equal(restored.company.name,'Renamed company');assert.equal(restored.documents.find(d=>d.id===doc.id).party.name,'Customer');assert.equal(restored.documents.find(d=>d.id===doc.id).lines[0].name,'Inventory A');
+ assert.equal((await req('/api/restore','POST',exp,other)).status,409);
+ assert.equal((await req('/api/restore','POST',exp,cookie)).status,409);
+ assert.deepEqual(await state(),st);
+ const newDoc=await data('invoice',{...sale,requestId:'recovered-sale',lines:[{item:'A',quantity:'1',unitPrice:'60',warehouse:'MAIN'}]},other);
+ assert.equal(newDoc.result.id,'SI-2026-000002');
+ assert.equal((await state(other)).stocks[0].qty,8);
+ const reexport=await (await req('/api/export','GET',undefined,other)).json();
+ const reg3=await post('register',{login:'owner3'},'');const third=reg3.headers.get('set-cookie').split(';')[0];
+ assert.equal((await data('restore',reexport,third)).result.restored,5);
+ assert.deepEqual((await state(third)).ledger,(await state(other)).ledger);
+ assert.equal((await state(third)).stocks[0].qty,8);
+
+ const member=await data('member/create',{login:'salesperson',role:'sales'});const memberLogin=await post('login',{login:'salesperson',key:member.key},'');const m=memberLogin.headers.get('set-cookie').split(';')[0];const ms=await state(m);assert.equal(ms.ledger.length,0);assert.equal(ms.documents.length,2);assert.equal((await req('/api/export','GET',undefined,m)).status,403);assert.equal((await req('/api/restore','POST',exp,m)).status,403);
  assert.equal((await req('/api/company','POST',{name:'tamper'},m)).status,403);
  await data('member/deactivate',{login:'salesperson'});assert.equal((await req('/api/state','GET',undefined,m)).status,401);
  await post('logout',{},cookie);assert.equal((await req('/api/state')).status,401);
  const login=await post('login',{login:'owner',key:account.key},'');cookie=login.headers.get('set-cookie').split(';')[0];assert.deepEqual(await state(),st);
- await mf.dispose();mf=start();assert.deepEqual(await state(),st);
+ await mf.dispose();mf=start();assert.deepEqual(await state(),st);assert.equal((await state(other)).documents.length,5);
  if(process.env.NEXT_BROWSER_PROOF==='1'){const url=String(await mf.ready).replace('0.0.0.0','127.0.0.1');const r=await promisify(execFile)('python3',[join(here,'workspace-browser.py'),url],{cwd:repo,maxBuffer:1024*1024,timeout:90000});console.log(r.stdout);}
- console.log('PASS: persistent workspace signup, login, company, master data, stock, invoice, receipt, return, printing, export, role/tenant isolation, rollback, logout and restart');
+ console.log('PASS: persistent workspace signup, invoice, return, printing, immutable historical names, encrypted archive restore replay, tamper rejection/empty-only/role/tenant isolation, re-export/recovery, post-recovery sequence, logout and restart');
 }finally{await mf?.dispose();rmSync(root,{recursive:true,force:true});}

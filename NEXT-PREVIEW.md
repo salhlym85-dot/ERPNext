@@ -49,3 +49,21 @@ corepack yarn exec wrangler deploy --dry-run
 The original ERPNext/Frappe source tree and native reference implementation
 remain intact. Local tests and browser tests are not proof of live
 Cloudflare deployment or compliance.
+
+### Encrypted workspace archive and recovery
+Owner-only operational export is encrypted locally in the browser (AES-256-GCM,
+PBKDF2 SHA-256 600,000 iterations; fresh salt/nonce). The recovery phrase is
+not sent to the Worker or stored by the application. Keep the encrypted file
+and phrase separately. Recovery is available only when setting up a new,
+empty owner workspace; existing records are never overwritten. On recovery the
+server replays each historical request using the existing posting engine,
+validates document numbers, every journal/payment/stock/FIFO/return row and
+historical metadata, and commits atomically only if all agree. Account login
+credentials and team membership are deliberately excluded. The current
+bounded recovery request is 2 MiB of uncompressed archive data; larger
+encrypted exports remain downloadable up to the codec's 16 MiB limit, but
+are not yet supported for online restoration. This does not yet implement
+monthly automation, attachment recovery, production tenancy or ZATCA recovery.
+Cloudflare Preview data persists between updates in the same Preview but can
+be deleted by the hosting provider's preview lifecycle. Use test data until
+the production hosting and full-scale recovery policies are verified.

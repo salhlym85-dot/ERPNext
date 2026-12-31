@@ -149,3 +149,99 @@ export function workspaceExport(db,a){
  const tables=['w_company','w_warehouse','w_party','w_item','p_doc','p_gl','p_ple','p_stock','p_fifo','p_return','p_return_line','w_request','w_meta','w_seq','w_audit'];
  return db.transaction(()=>({format:'NEXT-workspace-export-v1',schemaVersion:3,tenant:a.tenant,exportedAt:isoNow(),data:Object.fromEntries(tables.map(t=>[t,db.rows('SELECT * FROM '+t+' WHERE tenant=?',a.tenant)]))}));
 }
+
+// Restore only into a completely empty, independently authenticated owner
+// workspace. Rebuild the financial tables from the immutable request log
+// using the native-parity engine; never trust imported ledger/stock totals.
+const RESTORE_TABLES=['w_company','w_warehouse','w_party','w_item','p_doc','p_gl','p_ple','p_stock','p_fifo','p_return','p_return_line','w_request','w_meta','w_seq','w_audit'];
+const FINANCIAL_TABLES=['p_doc','p_gl','p_ple','p_stock','p_fifo','p_return','p_return_line','w_seq'];
+const same=(a,b)=>canonical(a)===canonical(b);
+const allKeys=(v,keys)=>exact(v,keys)&&Object.keys(v).length===keys.length;
+const sortedRows=rows=>rows.map(canonical).sort();
+const sameRows=(a,b)=>a.length===b.length&&same(sortedRows(a),sortedRows(b));
+const validTime=v=>typeof v==='string'&&Number.isFinite(Date.parse(v))&&new Date(v).toISOString()===v;
+function assertCompanySnapshot(r,tenant){
+ ok(allKeys(r,['tenant','name','legal_name','vat','city','currency','open_from','open_to','tax_bps'])&&r.tenant===tenant&&r.currency==='SAR'&&[0,1500].includes(r.tax_bps),'Invalid company snapshot');
+ text(r.name);text(r.legal_name);taxId(r.vat);optional(r.city);ok(iso(r.open_from)<=iso(r.open_to),'Invalid accounting period');
+}
+function assertPartySnapshot(r,tenant){
+ ok(allKeys(r,['tenant','code','kind','name','vat','city'])&&r.tenant===tenant&&['Customer','Supplier'].includes(r.kind),'Invalid contact snapshot');
+ code(r.code);text(r.name);taxId(r.vat);optional(r.city);
+}
+function insertRow(db,table,row){
+ const cols=db.rows('PRAGMA table_info('+table+')').map(r=>r.name);
+ ok(allKeys(row,cols),'Invalid archive table columns');
+ db.run('INSERT INTO '+table+' ('+cols.join(',')+') VALUES ('+cols.map(()=>'?').join(',')+')',...cols.map(k=>row[k]));
+}
+export function restoreWorkspace(db,a,archive){
+ need(a,'backup');
+ ok(allKeys(archive,['format','schemaVersion','tenant','exportedAt','data'])&&archive.format==='NEXT-workspace-export-v1'&&archive.schemaVersion===3&&/^WS-[a-f0-9-]{36}$/.test(archive.tenant)&&validTime(archive.exportedAt)&&allKeys(archive.data,RESTORE_TABLES),'Invalid workspace archive');
+ const src=archive.tenant,data=archive.data;
+ ok(data.w_company.length===1&&data.p_doc.length<=1000,'Invalid archive workspace size');
+ for(const t of RESTORE_TABLES){
+  const rows=data[t];ok(Array.isArray(rows)&&rows.length<=100000&&rows.every(r=>r&&typeof r==='object'&&!Array.isArray(r)&&r.tenant===src),'Invalid archive tenant or table');
+ }
+ const mapped=(r)=>({...r,tenant:a.tenant});
+ const c=data.w_company[0];assertCompanySnapshot(c,src);
+ return db.transaction(()=>{
+  for(const t of RESTORE_TABLES)ok(!db.rows('SELECT 1 FROM '+t+' WHERE tenant=? LIMIT 1',a.tenant).length,'Workspace must be empty for recovery');
+  for(const t of RESTORE_TABLES){const cols=db.rows('PRAGMA table_info('+t+')').map(r=>r.name);ok(data[t].every(r=>allKeys(r,cols)),'Invalid archive table columns');}
+  insertRow(db,'w_company',mapped(c));
+  for(const r of data.w_warehouse){code(r.code);text(r.name);insertRow(db,'w_warehouse',mapped(r));}
+  ok(data.w_warehouse.some(r=>r.code==='MAIN'),'Missing primary warehouse');
+  for(const r of data.w_party){assertPartySnapshot(r,src);insertRow(db,'w_party',mapped(r));}
+  for(const r of data.w_item){
+   code(r.code);text(r.name);ok([0,1].includes(r.stock)&&[0,1].includes(r.whole),'Invalid item policy');
+   ok(r.stock?r.whole===1&&data.w_warehouse.some(w=>w.code===r.warehouse):r.warehouse==='','Invalid item warehouse');
+   insertRow(db,'w_item',mapped(r));
+  }
+  const auditRows=data.w_audit.slice().sort((x,y)=>x.seq-y.seq);
+  const actions=['company.create','company.update','warehouse.save','party.save','item.save','invoice.post','receipt.post','return.post','backup.restore'];
+  ok(auditRows.length>0&&auditRows[0].action==='company.create','Invalid archive audit history');
+  for(let i=0;i<auditRows.length;i++){const r=auditRows[i];ok(r.seq===i+1&&actions.includes(r.action)&&typeof r.actor==='string'&&r.actor.length>0&&r.actor.length<=120&&typeof r.entity==='string'&&r.entity.length>0&&r.entity.length<=256&&validTime(r.created),'Invalid archive audit sequence');}
+  const events=auditRows.filter(r=>['invoice.post','receipt.post','return.post'].includes(r.action));
+  ok(events.length===data.p_doc.length&&data.w_meta.length===events.length&&data.w_request.length===events.length&&new Set(events.map(r=>r.entity)).size===events.length,'Invalid archive document history');
+  const sourceDocs=new Map(data.p_doc.map(r=>[r.id,r])),requests=new Map(data.w_request.map(r=>[r.doc,r])),metas=new Map(data.w_meta.map(r=>[r.id,r]));
+  ok(sourceDocs.size===events.length&&requests.size===events.length&&metas.size===events.length,'Duplicate archive document metadata');
+  const auth=authority(db,a,mapped(c));
+  for(const e of events){
+   const d=sourceDocs.get(e.entity),req=requests.get(e.entity),m=metas.get(e.entity);
+   ok(d&&req&&m&&d.sealed===1&&e.actor===m.actor&&validTime(m.created),'Missing archive document metadata');
+   const v=JSON.parse(req.payload);ok(req.payload===canonical(v)&&v.requestId===req.request,'Invalid archive request');
+   const party=JSON.parse(m.party_json),snapshot=JSON.parse(m.company_json),display=JSON.parse(m.lines_json);
+   assertPartySnapshot(party,src);assertCompanySnapshot(snapshot,src);
+   ok(party.code===m.party_code&&party.kind===m.party_kind&&data.w_party.some(p=>p.code===party.code&&p.kind===party.kind)&&snapshot.open_from===c.open_from&&snapshot.open_to===c.open_to&&snapshot.tax_bps===c.tax_bps&&Array.isArray(display),'Invalid historical document snapshot');
+   let alloc,result;
+   if(e.action==='invoice.post'){
+    ok(allKeys(v,['requestId','kind','date','party','lines','discount','included'])&&['Sales Invoice','Purchase Invoice'].includes(v.kind)&&d.kind===v.kind&&v.party===party.code&&party.kind===(v.kind==='Sales Invoice'?'Customer':'Supplier')&&Array.isArray(v.lines)&&v.lines.length>0&&v.lines.length<=100,'Invalid archive invoice');
+    ok(display.length===v.lines.length,'Invalid archived invoice lines');
+    for(let i=0;i<display.length;i++){
+     const row=v.lines[i],shown=display[i],item=data.w_item.find(x=>x.code===row.item);
+     ok(item&&exact(row,['item','quantity','unitPrice','warehouse'])&&same({...row,name:shown.name,uom:item.whole?'Nos':'Unit'},shown),'Invalid archived invoice line snapshot');text(shown.name);
+    }
+    alloc=allocate(db,a,req.request,v,d.kind==='Sales Invoice'?'SI':'PI',iso(v.date));
+    result=postReferenceInvoice(nested(db),auth,{id:alloc.id,kind:v.kind,date:v.date,lines:v.lines,discount:v.discount,included:v.included});
+   }else if(e.action==='receipt.post'){
+    ok(allKeys(v,['requestId','invoice','amountMinor','date'])&&d.kind==='Payment Entry'&&Number.isSafeInteger(v.amountMinor)&&display.length===0,'Invalid archive receipt');
+    const prior=meta(db,a,code(v.invoice));ok(prior&&same(JSON.parse(prior.party_json),mapped(party))&&same(JSON.parse(prior.company_json),mapped(snapshot)),'Invalid archived receipt reference');
+    alloc=allocate(db,a,req.request,v,'RC',iso(v.date));
+    result=postReferenceReceipt(nested(db),auth,{id:alloc.id,invoice:v.invoice,date:v.date,amountMinor:v.amountMinor});
+   }else{
+    ok(allKeys(v,['requestId','original','date','lines'])&&['Sales Return','Purchase Return'].includes(d.kind)&&Array.isArray(v.lines)&&v.lines.length>0&&v.lines.length<=100,'Invalid archive return');
+    const prior=meta(db,a,code(v.original)),origin=sourceDocs.get(v.original);
+    ok(prior&&origin&&origin.kind===(d.kind==='Sales Return'?'Sales Invoice':'Purchase Invoice')&&same(JSON.parse(prior.party_json),mapped(party))&&same(JSON.parse(prior.company_json),mapped(snapshot)),'Invalid archived return reference');
+    const original=JSON.parse(prior.lines_json),derived=v.lines.slice().sort((x,y)=>x.originalLineIndex-y.originalLineIndex).map(l=>{ok(allKeys(l,['originalLineIndex','quantity'])&&Number.isInteger(l.originalLineIndex)&&original[l.originalLineIndex],'Invalid archived return row');return {...original[l.originalLineIndex],quantity:l.quantity,originalLineIndex:l.originalLineIndex};});
+    ok(same(derived,display),'Invalid archived return snapshot');
+    alloc=allocate(db,a,req.request,v,d.kind==='Sales Return'?'CN':'DN',iso(v.date));
+    result=postReferenceReturn(nested(db),auth,{id:alloc.id,date:v.date,original:v.original,lines:v.lines});
+   }
+   ok(!alloc.prior&&alloc.id===d.id&&d.date===v.date&&result.id===d.id,'Invalid archive document number');
+   insertRow(db,'w_meta',{...mapped(m),party_json:JSON.stringify(mapped(party)),company_json:JSON.stringify(mapped(snapshot))});
+   insertRow(db,'w_request',mapped(req));
+  }
+  for(const t of FINANCIAL_TABLES)ok(sameRows(db.rows('SELECT * FROM '+t+' WHERE tenant=?',a.tenant),data[t].map(mapped)),'Invalid archive financial parity: '+t);
+  for(const r of auditRows)insertRow(db,'w_audit',mapped(r));
+  audit(db,a,'backup.restore',src);
+  return {restored:events.length,items:data.w_item.length,parties:data.w_party.length};
+ });
+}

@@ -1,0 +1,46 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {nodeStore} from '../src/node-store.mjs';
+import {initializeWorkspace,saveCompany,saveParty,saveItem,issueInvoice,issueReceipt,issueReturn,workspaceState,workspaceExport,restoreWorkspace} from '../app/workspace.mjs';
+const actor=(n,role='owner')=>({tenant:'WS-'+String(n).padStart(8,'0')+'-0000-4000-8000-000000000000',login:'owner'+n,role});
+const a=actor(1),b=actor(2),date='2026-12-31';
+function setup(db,count=2){
+ initializeWorkspace(db);
+ saveCompany(db,a,{name:'Test',legalName:'شركة اختبار',vat:'',city:'',openFrom:'2026-01-01',openTo:date,taxRateBps:1500});
+ saveParty(db,a,{code:'S',kind:'Supplier',name:'Supplier',vat:'',city:''});saveParty(db,a,{code:'C',kind:'Customer',name:'Customer',vat:'',city:''});
+ saveItem(db,a,{code:'A',name:'Inventory',stock:true,wholeUnit:true,warehouse:'MAIN'});
+ issueInvoice(db,a,{requestId:'buy',kind:'Purchase Invoice',date,party:'S',discount:'0',included:false,lines:[{item:'A',warehouse:'MAIN',quantity:String(count+20),unitPrice:'10'}]});
+ for(let i=0;i<count;i++)issueInvoice(db,a,{requestId:'sale-'+i,kind:'Sales Invoice',date,party:'C',discount:'0',included:false,lines:[{item:'A',warehouse:'MAIN',quantity:'1',unitPrice:'20'}]});
+ issueReceipt(db,a,{requestId:'receipt',invoice:'SI-2026-000001',date,amountMinor:500});
+ issueReturn(db,a,{requestId:'return',original:'SI-2026-000002',date,lines:[{originalLineIndex:0,quantity:'1'}]});
+ return workspaceExport(db,a);
+}
+test('recover 123 actual postings and preserve source in a different tenant, no sequence reuse',()=>{
+ const db=nodeStore();try{
+  const archive=setup(db,120),source=workspaceState(db,a);
+  assert.equal(archive.data.p_doc.length,123);
+  assert.equal(restoreWorkspace(db,b,archive).restored,123);
+  const after=workspaceState(db,b);
+  assert.deepEqual(after.ledger,source.ledger);assert.deepEqual(after.stocks,source.stocks);assert.deepEqual(after.documents.map(x=>[x.id,x.outstanding]),source.documents.map(x=>[x.id,x.outstanding]));
+  const n=issueInvoice(db,b,{requestId:'next',kind:'Sales Invoice',date,party:'C',discount:'0',included:false,lines:[{item:'A',warehouse:'MAIN',quantity:'1',unitPrice:'20'}]});assert.equal(n.id,'SI-2026-000121');
+  assert.deepEqual(workspaceState(db,a),source);
+ }finally{db.close();}
+});
+test('reject all altered financial tables, inconsistent request/audit and foreign tenant; rollback empty target',()=>{
+ const db=nodeStore();try{
+  const archive=setup(db),source=workspaceState(db,a);
+  for(const table of ['p_doc','p_gl','p_ple','p_stock','p_fifo','p_return','p_return_line','w_seq','w_request','w_meta','w_audit']){
+   const bad=structuredClone(archive);bad.data[table].pop();
+   assert.throws(()=>restoreWorkspace(db,b,bad),undefined,table);
+   assert.equal(workspaceState(db,b).company,null,table);
+  }
+  const alien=structuredClone(archive);alien.data.w_party[0].tenant=b.tenant;
+  assert.throws(()=>restoreWorkspace(db,b,alien),/tenant/);
+  assert.throws(()=>restoreWorkspace(db,{...b,role:'accountant'},archive),/Permission denied/);
+  const broken={...db,run(sql,...args){if(sql.startsWith('INSERT INTO w_audit ('))throw Error('injected final audit failure');return db.run(sql,...args);}};
+  assert.throws(()=>restoreWorkspace(broken,b,archive),/injected final audit failure/);
+  assert.equal(workspaceState(db,b).company,null);assert.deepEqual(workspaceState(db,a),source);
+  assert.equal(restoreWorkspace(db,b,archive).restored,5);
+  assert.throws(()=>restoreWorkspace(db,b,archive),/must be empty/);
+ }finally{db.close();}
+});
