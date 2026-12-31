@@ -30,7 +30,7 @@ const schemas=[
 // The early pilot used CREATE TRIGGER IF NOT EXISTS, which cannot upgrade an
 // already installed seal. Version this additive migration and replace the old
 // trigger transactionally. No existing financial row is rewritten or invented.
-const postingVersion=4;
+const postingVersion=5;
 const sealV1=schemas.find(s=>s.startsWith('CREATE TRIGGER IF NOT EXISTS p_doc_seal '));
 function validateLegacyPosting(db){
  const bad=db.rows(`SELECT d.tenant,d.id FROM p_doc d WHERE d.sealed<>1 OR json_valid(d.result)=0
@@ -115,6 +115,35 @@ const stockPleSeal=` OR (SELECT COUNT(*) FROM p_ple WHERE tenant=OLD.tenant AND 
  ))`;
 const sealV4=sealV3.replace(oldPleSeal,stockPleSeal);
 OK(sealV4!==sealV3,'Stock seal construction mismatch');
+const transferCondition="OLD.kind='Stock Entry' AND json_extract(OLD.result,'$.purpose')='Material Transfer'";
+const transferSeal=` OR (${transferCondition} AND (
+ json_extract(OLD.payload,'$.command.purpose') IS NOT 'Material Transfer'
+ OR json_extract(OLD.result,'$.kind') IS NOT 'Stock Entry'
+ OR json_type(OLD.result,'$.ple') IS NOT NULL
+ OR json_array_length(OLD.result,'$.gl') IS NOT 0
+ OR json_array_length(OLD.payload,'$.command.lines') NOT BETWEEN 1 AND 100
+ OR json_array_length(OLD.result,'$.stocks') IS NOT 2*json_array_length(OLD.payload,'$.command.lines')
+ OR (SELECT COUNT(*) FROM p_fifo WHERE tenant=OLD.tenant AND id=OLD.id) IS NOT json_array_length(OLD.result,'$.stocks')
+ OR COALESCE(json_extract(OLD.result,'$.valueMinor'),0)<=0
+ OR (SELECT COALESCE(SUM(value_diff),0) FROM p_stock WHERE tenant=OLD.tenant AND id=OLD.id AND quantity>0) IS NOT json_extract(OLD.result,'$.valueMinor')
+ OR EXISTS(SELECT 1 FROM p_stock s LEFT JOIN p_stock t ON t.tenant=s.tenant AND t.id=s.id AND t.line_idx=CASE WHEN s.line_idx%2=0 THEN s.line_idx+1 ELSE s.line_idx-1 END WHERE s.tenant=OLD.tenant AND s.id=OLD.id AND (
+  s.line_idx>=2*json_array_length(OLD.payload,'$.command.lines') OR t.line_idx IS NULL
+  OR s.item IS NOT t.item OR s.warehouse=t.warehouse OR s.quantity+t.quantity<>0 OR s.value_diff+t.value_diff<>0
+  OR s.item IS NOT json_extract(OLD.payload,'$.command.lines['||(s.line_idx/2)||'].item')
+  OR ABS(s.quantity) IS NOT CAST(json_extract(OLD.payload,'$.command.lines['||(s.line_idx/2)||'].quantity') AS INTEGER)
+  OR (s.line_idx%2=0 AND (s.quantity>=0 OR s.value_diff>=0 OR s.warehouse IS NOT json_extract(OLD.payload,'$.command.lines['||(s.line_idx/2)||'].fromWarehouse') OR (-s.value_diff)%(-s.quantity)<>0))
+  OR (s.line_idx%2=1 AND (s.quantity<=0 OR s.value_diff<=0 OR s.warehouse IS NOT json_extract(OLD.payload,'$.command.lines['||(s.line_idx/2)||'].toWarehouse')))
+ ))))`;
+const sealV5=sealV4.replace("COALESCE(json_array_length(OLD.result,'$.gl'),0)<2",`COALESCE(json_array_length(OLD.result,'$.gl'),0)<CASE WHEN ${transferCondition} THEN 0 ELSE 2 END`).replace("OR (OLD.kind='Stock Entry' AND (json_type", "OR (OLD.kind='Stock Entry' AND json_extract(OLD.result,'$.purpose') IS NOT 'Material Transfer' AND (json_type").replace(" BEGIN SELECT RAISE(ABORT,'Invalid journal seal'); END",transferSeal+" BEGIN SELECT RAISE(ABORT,'Invalid journal seal'); END");
+OK(sealV5!==sealV4,'Transfer seal construction mismatch');
+function migrateTransferSchema(db){
+ const predicate=sealV4.slice(sealV4.indexOf(' OR json_valid(OLD.result)'),sealV4.indexOf(' BEGIN SELECT RAISE')).replaceAll('OLD.','d.');
+ OK(db.rows(`SELECT d.id FROM p_doc d WHERE d.sealed<>1${predicate} LIMIT 1`).length===0,'Existing v4 posting snapshot failed migration integrity check');
+ for(const [table,parent,refs] of [['p_gl','p_doc','d.id=c.id'],['p_stock','p_doc','d.id=c.id'],['p_ple','p_doc','d.id=c.id'],['p_ple','p_doc','d.id=c.invoice'],['p_fifo','p_stock','d.id=c.id AND d.line_idx=c.line_idx'],['p_return','p_doc','d.id=c.id'],['p_return','p_doc','d.id=c.original'],['p_return_line','p_return','d.id=c.id']])
+  OK(db.rows(`SELECT 1 FROM ${table} c LEFT JOIN ${parent} d ON d.tenant=c.tenant AND ${refs} WHERE d.id IS NULL LIMIT 1`).length===0,'Orphan posting row');
+ db.run('DROP TRIGGER p_doc_seal');db.run(sealV5);
+}
+
 function migrateStockEntrySchema(db){
  const predicate=sealV3.slice(sealV3.indexOf(' OR json_valid(OLD.result)'),sealV3.indexOf(' BEGIN SELECT RAISE')).replaceAll('OLD.','d.');
  OK(db.rows(`SELECT d.id FROM p_doc d WHERE d.sealed<>1${predicate} LIMIT 1`).length===0,'Existing v3 posting snapshot failed migration integrity check');
@@ -163,14 +192,15 @@ export function initializePosting(db){
  return db.transaction(()=>{
   db.run('CREATE TABLE IF NOT EXISTS p_schema_version(slot INTEGER PRIMARY KEY CHECK(slot=1),version INTEGER NOT NULL CHECK(version>0)) STRICT');
   const version=db.rows('SELECT version FROM p_schema_version WHERE slot=1')[0]?.version;
-  OK(version===undefined||version===1||version===2||version===3||version===postingVersion,'Unsupported posting schema version');
+  OK(version===undefined||version===1||version===2||version===3||version===4||version===postingVersion,'Unsupported posting schema version');
   const actual=()=>db.rows("SELECT sql FROM sqlite_master WHERE type='trigger' AND name='p_doc_seal'")[0]?.sql;
   if(version===postingVersion){
-   OK(actual()===sealV4,'Posting seal definition mismatch');
+   OK(actual()===sealV5,'Posting seal definition mismatch');
    return version;
   }
+  if(version===4){OK(actual()===sealV4,'Posting seal definition mismatch');migrateTransferSchema(db);db.run('UPDATE p_schema_version SET version=? WHERE slot=1',postingVersion);return postingVersion;}
   if(version===3){
-   OK(actual()===sealV3,'Posting seal definition mismatch');migrateStockEntrySchema(db);db.run('UPDATE p_schema_version SET version=? WHERE slot=1',postingVersion);return postingVersion;
+   OK(actual()===sealV3,'Posting seal definition mismatch');migrateStockEntrySchema(db);migrateTransferSchema(db);db.run('UPDATE p_schema_version SET version=? WHERE slot=1',postingVersion);return postingVersion;
   }
   if(version===2)OK(actual()===sealV2,'Posting seal definition mismatch');
   else{
@@ -179,7 +209,7 @@ export function initializePosting(db){
    validateLegacyPosting(db);
    migrateStockRows(db);
   }
-  migrateReturnRows(db);migrateStockEntrySchema(db);
+  migrateReturnRows(db);migrateStockEntrySchema(db);migrateTransferSchema(db);
   if(version!==undefined)db.run('UPDATE p_schema_version SET version=? WHERE slot=1',postingVersion);
   else db.run('INSERT INTO p_schema_version(slot,version) VALUES(1,?)',postingVersion);
   return postingVersion;
@@ -203,7 +233,7 @@ function existing(db,a,doc,payload){
 }
 function persist(db,a,doc,kind,date,payload,result){
  const debit=result.gl.reduce((n,r)=>add(n,r.debit),0),credit=result.gl.reduce((n,r)=>add(n,r.credit),0);
- OK(debit===credit&&debit>0,"Unbalanced journal");
+ OK(debit===credit&&(debit>0||kind==="Stock Entry"&&result.purpose==="Material Transfer"&&result.gl.length===0),"Unbalanced journal");
  db.run("INSERT INTO p_doc VALUES(?,?,?,?,?,?,0)",a.tenant,doc,kind,date,payload,JSON.stringify(result));
  result.gl.forEach((r,i)=>db.run("INSERT INTO p_gl VALUES(?,?,?,?,?,?)",a.tenant,doc,i,r.account,r.debit,r.credit));
  if(result.ple)db.run("INSERT INTO p_ple VALUES(?,?,?,?,?)",a.tenant,doc,result.ple.invoice,result.ple.account,result.ple.amountMinor);
@@ -282,12 +312,43 @@ function computeStock(db,a,{item,warehouse,quantity,itemPolicy,netMinor,date,sal
  if(stream)stream.set(key,{seq:stock.seq,date,balance_qty:stock.balanceQty,balance_value:stock.balanceValueMinor,rate:stock.rateMinor,fifo:stock.fifo});
  return stock;
 }
+function warehouseAllowed(a,policy,warehouse){
+ const allowed=a.authorizedWarehouses??policy.warehouses??[policy.warehouse];
+ return Array.isArray(allowed)&&allowed.includes(warehouse);
+}
 function appendCOGS(gl,a,stockCost){if(stockCost)gl.push(line(account(a,"expense"),stockCost,0),line(account(a,"inventory"),0,stockCost));}
 // Native stock ledger/GL contract: material receipt increases inventory at
 // the supplied whole-unit valuation rate; material issue consumes exact FIFO
 // layers. No sale, purchase, tax or PLE is fabricated. One chosen difference
 // account is authorized server-side, never accepted as a raw GL label.
+// Same-company, same-inventory-account transfer. Both warehouse legs share
+// the actual FIFO stream with source invoices; no fictitious GL or PLE.
+export function postReferenceStockTransfer(db,a,command){
+ OK(command&&typeof command==='object'&&!Array.isArray(command),'Invalid stock transfer');
+ const {id:doc,date,purpose,lines}=command;id(doc);authority(a,'stock:post',date);currency(a);
+ OK(Object.keys(command).every(k=>['id','date','purpose','lines'].includes(k))&&purpose==='Material Transfer'&&Array.isArray(lines)&&lines.length>0&&lines.length<=100,'Invalid stock transfer input');
+ for(const l of lines){
+  OK(l&&typeof l==='object'&&!Array.isArray(l)&&Object.keys(l).every(k=>['item','fromWarehouse','toWarehouse','quantity'].includes(k)),'Invalid transfer line');
+  const item=id(l.item),from=id(l.fromWarehouse),to=id(l.toWarehouse),policy=a.items[item];
+  OK(from!==to&&policy?.stock&&policy.wholeUnit&&policy.valuationMethod==='FIFO'&&warehouseAllowed(a,policy,from)&&warehouseAllowed(a,policy,to),'Unauthorized stock transfer warehouses');
+  OK(typeof l.quantity==='string'&&/^\d+$/.test(l.quantity)&&Number.isSafeInteger(Number(l.quantity))&&Number(l.quantity)>0,'Invalid stock transfer quantity');
+ }
+ const payload=JSON.stringify({command:{doc,date,purpose,lines:lines.map(l=>({item:l.item,fromWarehouse:l.fromWarehouse,toWarehouse:l.toWarehouse,quantity:l.quantity}))},policy:{currency:a.currency,inventory:account(a,'inventory'),items:lines.map(l=>a.items[l.item])}});
+ return db.transaction(()=>{
+  const prior=existing(db,a,doc,payload);if(prior)return prior;
+  const stream=new Map(),stocks=[];let amount=0;
+  for(const [idx,l] of lines.entries()){
+   const out=computeStock(db,a,{item:l.item,warehouse:l.fromWarehouse,itemPolicy:a.items[l.item],quantity:l.quantity,netMinor:0,date,sales:true},stream);
+   const value=cents(-out.valueDiffMinor);OK(value>0&&value%Number(l.quantity)===0,'Fractional transfer valuation requires native contract');
+   const incoming=computeStock(db,a,{item:l.item,warehouse:l.toWarehouse,itemPolicy:a.items[l.item],quantity:l.quantity,netMinor:value,date,sales:false},stream);
+   OK(incoming.valueDiffMinor===value&&out.quantity+incoming.quantity===0,'Transfer value reconciliation failed');
+   amount=add(amount,value);stocks.push({...out,lineIndex:idx*2},{...incoming,lineIndex:idx*2+1});
+  }
+  return persist(db,a,doc,'Stock Entry',date,payload,{id:doc,kind:'Stock Entry',date,purpose,gl:[],stocks,stock:null,valueMinor:amount});
+ });
+}
 export function postReferenceStockEntry(db,a,command){
+ if(command?.purpose==='Material Transfer')return postReferenceStockTransfer(db,a,command);
  OK(command&&typeof command==='object'&&!Array.isArray(command),'Invalid stock entry');
  const {id:doc,date,purpose,lines}=command;id(doc);authority(a,'stock:post',date);currency(a);
  OK(Object.keys(command).every(k=>['id','date','purpose','lines'].includes(k))&&['Material Receipt','Material Issue'].includes(purpose)&&Array.isArray(lines)&&lines.length>0&&lines.length<=100,'Invalid stock entry input');
@@ -296,7 +357,7 @@ export function postReferenceStockEntry(db,a,command){
  for(const l of lines){
   OK(l&&typeof l==='object'&&!Array.isArray(l)&&Object.keys(l).every(k=>['item','warehouse','quantity','rateMinor'].includes(k)),'Invalid stock entry line');
   const item=id(l.item),warehouse=id(l.warehouse),policy=a.items[item];
-  OK(policy?.stock&&policy.wholeUnit&&policy.valuationMethod==='FIFO'&&policy.warehouse===warehouse,'Unauthorized stock item or warehouse');
+  OK(policy?.stock&&policy.wholeUnit&&policy.valuationMethod==='FIFO'&&warehouseAllowed(a,policy,warehouse),'Unauthorized stock item or warehouse');
   OK(typeof l.quantity==='string'&&/^\d+$/.test(l.quantity)&&Number.isSafeInteger(Number(l.quantity))&&Number(l.quantity)>0,'Invalid stock entry quantity');
   if(receipt){OK(cents(l.rateMinor)>0,'Invalid receipt valuation');cents(Number(l.quantity)*l.rateMinor);}
   else OK(l.rateMinor===undefined,'Issue cost must be calculated from FIFO');
@@ -355,8 +416,7 @@ function postInvoiceLines(db,a,command){
   if(policy.stock){
    OK(policy.valuationMethod==="FIFO","Multi-line stock posting requires native FIFO contract");
    warehouse=id(row.warehouse??policy.warehouse);
-   const allowed=policy.warehouses??[policy.warehouse];
-   OK(Array.isArray(allowed)&&allowed.includes(warehouse),"Unauthorized warehouse");
+   OK(warehouseAllowed(a,policy,warehouse),"Unauthorized warehouse");
   }else OK(row.warehouse===undefined,"Warehouse not applicable");
   return {item,quantity:row.quantity,unitPrice:row.unitPrice,policy,warehouse};
  });

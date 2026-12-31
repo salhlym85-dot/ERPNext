@@ -80,7 +80,7 @@ export function saveItem(db,a,v){
 function itemRows(db,a){return db.rows('SELECT code,name,stock,whole,warehouse FROM w_item WHERE tenant=? ORDER BY code',a.tenant);}
 function authority(db,a,c){
  const items=Object.create(null);for(const r of itemRows(db,a))items[r.code]={wholeUnit:!!r.whole,stock:!!r.stock,...(r.stock?{warehouse:r.warehouse,valuationMethod:'FIFO'}:{})};
- return {tenant:a.tenant,capabilities:['invoice:post','invoice:read','payment:post','return:post','print:preview'],currency:c.currency,taxRateBps:c.tax_bps,openFrom:c.open_from,openTo:c.open_to,accounts:ACCOUNTS,items};
+ return {tenant:a.tenant,capabilities:['invoice:post','invoice:read','payment:post','return:post','print:preview'],currency:c.currency,taxRateBps:c.tax_bps,openFrom:c.open_from,openTo:c.open_to,accounts:ACCOUNTS,items,authorizedWarehouses:db.rows('SELECT code FROM w_warehouse WHERE tenant=?',a.tenant).map(r=>r.code)};
 }
 function meta(db,a,id){return db.rows('SELECT * FROM w_meta WHERE tenant=? AND id=?',a.tenant,id)[0];}
 function nested(db){return {...db,transaction:fn=>fn()};}
@@ -154,7 +154,7 @@ function tradeCalc(db,a,v,c){
  code(v.requestId);code(v.party);ok(iso(v.date)>=c.open_from&&v.date<=c.open_to,'Posting period closed');
  const items=itemRows(db,a);
  const lines=v.lines.map(l=>{ok(exact(l,['item','quantity','unitPrice','warehouse']),'Invalid commercial line');const item=items.find(x=>x.code===l.item);ok(item,'Unknown item');
-  if(item.stock)ok(l.warehouse===item.warehouse,'Invalid commercial warehouse');else ok(l.warehouse===undefined,'Invalid service warehouse');
+  if(item.stock)ok(typeof l.warehouse==='string'&&db.rows('SELECT 1 FROM w_warehouse WHERE tenant=? AND code=?',a.tenant,l.warehouse).length,'Invalid commercial warehouse');else ok(l.warehouse===undefined,'Invalid service warehouse');
   return {...l,wholeUnit:!!item.whole};
  });
  const calc=calculateReferenceInvoice({lines,wholeUnit:false,taxRateBps:c.tax_bps,discount:v.discount,included:v.included});ok(calc.totalMinor>0,'Zero document not supported');
@@ -217,13 +217,14 @@ function tradeState(db,a){
  return db.rows('SELECT t.*,l.invoice_id,(SELECT q.id FROM w_trade q WHERE q.tenant=t.tenant AND q.original=t.id) next_order FROM w_trade t LEFT JOIN w_trade_link l ON l.tenant=t.tenant AND l.order_id=t.id WHERE t.tenant=? ORDER BY t.rowid DESC',a.tenant).filter(r=>tradeVisible(a,r.kind)).map(r=>({id:r.id,kind:r.kind,date:r.date,party:JSON.parse(r.party_json),lines:JSON.parse(r.lines_json),calculation:JSON.parse(r.calculation_json),original:r.original,linkedInvoice:r.invoice_id,linkedOrder:r.next_order,command:JSON.parse(r.request_json)}));
 }
 function stockAuthority(db,a,c,differenceAccount){
+ const auth=authority(db,a,c);if(differenceAccount===null)return {...auth,capabilities:[...auth.capabilities,'stock:post']};
  const id=code(differenceAccount),ac=db.rows('SELECT * FROM g_account WHERE tenant=? AND code=?',a.tenant,id)[0];
  ok(ac&&ac.active===1&&ac.root==='Expense'&&ac.control==='ordinary','Invalid stock difference account');
- const auth=authority(db,a,c);return {...auth,capabilities:[...auth.capabilities,'stock:post'],accounts:{...auth.accounts,stockDifference:ac.code+' - '+ac.name}};
+ return {...auth,capabilities:[...auth.capabilities,'stock:post'],accounts:{...auth.accounts,stockDifference:ac.code+' - '+ac.name}};
 }
 function stockInput(v){
- ok(allKeys(v,['requestId','date','purpose','differenceAccount','lines','memo'])&&['Material Receipt','Material Issue'].includes(v.purpose)&&Array.isArray(v.lines)&&v.lines.length>0&&v.lines.length<=100,'Invalid stock entry input');
- code(v.requestId);iso(v.date);code(v.differenceAccount);text(v.memo,256);
+ ok(allKeys(v,['requestId','date','purpose','differenceAccount','lines','memo'])&&['Material Receipt','Material Issue','Material Transfer'].includes(v.purpose)&&Array.isArray(v.lines)&&v.lines.length>0&&v.lines.length<=100,'Invalid stock entry input');
+ code(v.requestId);iso(v.date);if(v.purpose==='Material Transfer')ok(v.differenceAccount===null,'Invalid transfer difference account');else code(v.differenceAccount);text(v.memo,256);
 }
 function stockDisplay(db,a,v){
  const items=itemRows(db,a);
@@ -287,7 +288,7 @@ export function workspacePrint(db,a,id){
 export function workspaceExport(db,a){
  need(a,'backup');
  const tables=RESTORE_TABLES;
- return db.transaction(()=>({format:'NEXT-workspace-export-v1',schemaVersion:6,tenant:a.tenant,exportedAt:isoNow(),data:Object.fromEntries(tables.map(t=>[t,db.rows('SELECT * FROM '+t+' WHERE tenant=?',a.tenant)]))}));
+ return db.transaction(()=>({format:'NEXT-workspace-export-v1',schemaVersion:7,tenant:a.tenant,exportedAt:isoNow(),data:Object.fromEntries(tables.map(t=>[t,db.rows('SELECT * FROM '+t+' WHERE tenant=?',a.tenant)]))}));
 }
 
 // Restore only into a completely empty, independently authenticated owner
@@ -319,7 +320,7 @@ function insertRow(db,table,row){
 }
 export function restoreWorkspace(db,a,archive){
  need(a,'backup');
- ok(allKeys(archive,['format','schemaVersion','tenant','exportedAt','data'])&&archive.format==='NEXT-workspace-export-v1'&&[3,4,5,6].includes(archive.schemaVersion)&&/^WS-[a-f0-9-]{36}$/.test(archive.tenant)&&validTime(archive.exportedAt)&&allKeys(archive.data,archive.schemaVersion===3?BASE_RESTORE_TABLES:archive.schemaVersion===4?V4_RESTORE_TABLES:RESTORE_TABLES),'Invalid workspace archive');
+ ok(allKeys(archive,['format','schemaVersion','tenant','exportedAt','data'])&&archive.format==='NEXT-workspace-export-v1'&&[3,4,5,6,7].includes(archive.schemaVersion)&&/^WS-[a-f0-9-]{36}$/.test(archive.tenant)&&validTime(archive.exportedAt)&&allKeys(archive.data,archive.schemaVersion===3?BASE_RESTORE_TABLES:archive.schemaVersion===4?V4_RESTORE_TABLES:RESTORE_TABLES),'Invalid workspace archive');
  const src=archive.tenant,data={...(archive.schemaVersion<5?{g_account:[],g_journal:[],g_line:[],g_sequence:[]}:{}),...(archive.schemaVersion===3?{w_trade:[],w_trade_seq:[],w_trade_link:[]}:{}),...archive.data};
  ok(data.w_company.length===1&&data.p_doc.length<=1000,'Invalid archive workspace size');
  for(const t of RESTORE_TABLES){

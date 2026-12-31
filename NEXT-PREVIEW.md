@@ -141,3 +141,23 @@ zero-cost stock, and revaluation are still outstanding. The bounded stock
 entry matches native stock ledger/GL source rules and actual portable
 Workerd calculation; a new submitted native Stock Entry fixture remains
 outstanding.
+
+### Warehouse transfer engine
+The shared stock ledger accepts an authorized whole-unit material transfer
+between two distinct warehouses in the same workspace. The source consumes
+its actual FIFO layers and the destination receives the exact outgoing value
+divided by the transferred quantity, matching native
+`stock_ledger.get_incoming_rate_from_outward_leg` when that unit rate is an
+exact minor-unit integer. Fractional-minor rates are rejected rather than
+rounded away. Each submitted line creates two immutable opposite stock
+movements and FIFO snapshots atomically; under the current single company
+inventory account model there is no net GL or party-ledger impact. Valuation
+and quantity are conserved, repeated requests replay, and an invoice/return
+at the destination uses its actual FIFO and original warehouse. Tenant
+warehouse authorization is supplied separately from historic item policies
+so prior sealed documents are not rewritten. Posting schema v5 preserves the
+frozen v4 receipt/issue/invoice fixture byte-for-byte and rejects tampered
+evidence. Archive v7 replays both legs chronologically and remains compatible
+with earlier archives. No incomplete new screens are activated. Warehouse-
+specific GL accounts, fractional-cost valuation, inventory count/revaluation,
+reservations and separate delivery/receipt workflows are not yet complete.

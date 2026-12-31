@@ -32,3 +32,20 @@ export function stepFifo(previous,{quantity,receiptRateMinor,purchaseReturnRateM
  const displayRate=balanceQty?Number((2n*BigInt(balanceValueMinor)+BigInt(balanceQty))/(2n*BigInt(balanceQty))):0;
  return {layers,balanceQty,balanceValueMinor,valueDiffMinor:valueDiff,valuationNumerator:balanceValueMinor,valuationDenominator:balanceQty,displayRateMinor:displayRate};
 }
+
+// Native Stock Entry target inward leg uses the actual outward value
+// divided by transferred quantity (stock_ledger.get_incoming_rate_from_outward_leg).
+// This bounded exact minor-unit contract never rounds away stock value.
+// Fractional minor-unit rates need a rational-value FIFO extension.
+export function stepFifoTransfer(sourceLayers,destinationLayers,quantity){
+ ensure(Number.isSafeInteger(quantity)&&quantity>0,'Invalid transfer quantity');
+ ensure(Array.isArray(sourceLayers)&&Array.isArray(destinationLayers),'Invalid warehouse FIFO state');
+ ensure(sourceLayers.every(l=>Array.isArray(l)&&l[1]>0)&&destinationLayers.every(l=>Array.isArray(l)&&l[1]>0),'Zero-cost transfer requires native contract');
+ const outward=stepFifo(sourceLayers,{quantity:-quantity});
+ const amount=bound(-outward.valueDiffMinor);
+ ensure(amount>0&&amount%quantity===0,'Fractional transfer valuation requires native contract');
+ const incomingRateMinor=amount/quantity;
+ const inward=stepFifo(destinationLayers,{quantity,receiptRateMinor:incomingRateMinor});
+ ensure(outward.valueDiffMinor+inward.valueDiffMinor===0,'Transfer value reconciliation failed');
+ return {outward,inward,incomingRateMinor,amountMinor:amount};
+}
