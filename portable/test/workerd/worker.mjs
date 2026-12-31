@@ -1,3 +1,5 @@
+import nativeFinancial from "../native-financial-reference.json";
+import {openNativeFinancialRead} from "../../src/native-financial-read.mjs";
 import catalogReference from "../native-catalog-reference.json";
 import catalogManifest from "../native-catalog-manifest.json";
 import {initializeCatalog,beginCatalog,appendCatalogChunk,activateCatalog,catalogPage} from "../../src/catalog-snapshot.mjs";
@@ -101,6 +103,17 @@ export default {async fetch(request,env){
   const url=new URL(request.url);
   // Deliberately local-only test harness. Never publish this test worker.
   if(url.hostname!=="127.0.0.1" || env.LOCAL_PROOF!=="local-synthetic-only")return new Response("Not found",{status:404});
+  if(url.pathname==="/financial-proof"){
+    const {expected,...source}=nativeFinancial;
+    const m=openNativeFinancialRead(source,source.tenant);
+    const sorted=rows=>[...rows].sort((a,b)=>a.id.localeCompare(b.id));
+    check(same(m.generalLedger(),expected.generalLedger),"Native extended GL parity failed");
+    check(same(m.trialBalance(),expected.trialBalance),"Native extended TB parity failed");
+    for(const typ of ["Receivable","Payable"])check(same(sorted(m.balances(typ)),sorted(expected.balances[typ])),"Native extended outstanding parity failed");
+    check(same(m.stockLedger(),expected.stockLedger),"Native stock ledger parity failed");
+    check(same(m.stockBalance(),expected.stockBalance),"Native stock balance parity failed");
+    return Response.json({state:"PASS",reports:6,documents:source.documents.length,gl:source.ledger.length,paymentLedger:source.paymentLedger.length,stockMoves:source.stock.length});
+  }
   if(url.pathname.startsWith("/catalog/"))return env.REFERENCE.getByName("fixed-synthetic-catalog").fetch(request);
   if(url.pathname==="/read-proof"||/^\/print-proof\/(sales|purchase|quotation)$/.test(url.pathname))return readProof(url.pathname);
   if(!["/proof","/parallel","/parallel-summary"].includes(url.pathname))return new Response("Not found",{status:404});
