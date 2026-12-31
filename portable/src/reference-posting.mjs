@@ -27,7 +27,53 @@ const schemas=[
   "CREATE TRIGGER IF NOT EXISTS "+t+"_delete BEFORE DELETE ON "+t+" BEGIN SELECT RAISE(ABORT,'Immutable ledger'); END"
  ])
 ];
-export function initializePosting(db){for(const s of schemas)db.run(s);}
+// The early pilot used CREATE TRIGGER IF NOT EXISTS, which cannot upgrade an
+// already installed seal. Version this additive migration and replace the old
+// trigger transactionally. No existing financial row is rewritten or invented.
+const postingVersion=1;
+const sealSQL=schemas.find(s=>s.startsWith('CREATE TRIGGER IF NOT EXISTS p_doc_seal '));
+function validateLegacyPosting(db){
+ const bad=db.rows(`SELECT d.tenant,d.id FROM p_doc d WHERE d.sealed<>1 OR json_valid(d.result)=0
+  OR (SELECT COUNT(*) FROM p_gl g WHERE g.tenant=d.tenant AND g.id=d.id)<>json_array_length(d.result,'$.gl')
+  OR COALESCE(json_array_length(d.result,'$.gl'),0)<2
+  OR (SELECT COALESCE(SUM(debit-credit),0) FROM p_gl g WHERE g.tenant=d.tenant AND g.id=d.id)<>0
+  OR EXISTS(SELECT 1 FROM p_gl g WHERE g.tenant=d.tenant AND g.id=d.id AND NOT EXISTS(
+    SELECT 1 FROM json_each(d.result,'$.gl') j WHERE CAST(j.key AS INTEGER)=g.idx AND
+    json_extract(j.value,'$.account')=g.account AND json_extract(j.value,'$.debit')=g.debit AND json_extract(j.value,'$.credit')=g.credit))
+  OR (SELECT COUNT(*) FROM p_ple p WHERE p.tenant=d.tenant AND p.id=d.id)<>1
+  OR NOT EXISTS(SELECT 1 FROM p_ple p WHERE p.tenant=d.tenant AND p.id=d.id AND p.invoice=json_extract(d.result,'$.ple.invoice') AND p.account=json_extract(d.result,'$.ple.account') AND p.amount=json_extract(d.result,'$.ple.amountMinor'))
+  OR (SELECT COUNT(*) FROM p_stock s WHERE s.tenant=d.tenant AND s.id=d.id)<>CASE WHEN json_type(d.result,'$.stock')='object' THEN 1 ELSE 0 END
+  OR EXISTS(SELECT 1 FROM p_stock s WHERE s.tenant=d.tenant AND s.id=d.id AND NOT(s.item IS json_extract(d.result,'$.stock.item') AND s.warehouse IS json_extract(d.result,'$.stock.warehouse') AND s.seq IS json_extract(d.result,'$.stock.seq') AND s.date IS d.date AND s.quantity IS json_extract(d.result,'$.stock.quantity') AND s.balance_qty IS json_extract(d.result,'$.stock.balanceQty') AND s.balance_value IS json_extract(d.result,'$.stock.balanceValueMinor') AND s.value_diff IS json_extract(d.result,'$.stock.valueDiffMinor') AND s.rate IS json_extract(d.result,'$.stock.rateMinor')))
+  OR (SELECT COUNT(*) FROM p_return r WHERE r.tenant=d.tenant AND r.id=d.id)<>CASE WHEN d.kind IN ('Sales Return','Purchase Return') THEN 1 ELSE 0 END
+  OR EXISTS(SELECT 1 FROM p_return r WHERE r.tenant=d.tenant AND r.id=d.id AND NOT(r.original IS json_extract(d.result,'$.returnLink.original') AND r.qty IS json_extract(d.result,'$.returnLink.quantity') AND r.total IS json_extract(d.result,'$.returnLink.absoluteTotalMinor')))
+  OR (SELECT COUNT(*) FROM p_fifo f WHERE f.tenant=d.tenant AND f.id=d.id)<>CASE WHEN json_type(d.result,'$.stock.fifo')='object' THEN 1 ELSE 0 END
+  OR EXISTS(SELECT 1 FROM p_fifo f WHERE f.tenant=d.tenant AND f.id=d.id AND NOT(f.item IS json_extract(d.result,'$.stock.item') AND f.warehouse IS json_extract(d.result,'$.stock.warehouse') AND f.balance_qty IS json_extract(d.result,'$.stock.balanceQty') AND f.balance_value IS json_extract(d.result,'$.stock.balanceValueMinor') AND json(f.queue) IS json(json_extract(d.result,'$.stock.fifo.layers')))) LIMIT 1`);
+ OK(bad.length===0,'Existing posting snapshot failed migration integrity check');
+ for(const table of ['p_gl','p_ple','p_stock','p_return','p_fifo']){
+  OK(db.rows(`SELECT 1 FROM ${table} c LEFT JOIN p_doc d ON d.tenant=c.tenant AND d.id=c.id WHERE d.id IS NULL LIMIT 1`).length===0,'Orphan posting row');
+ }
+ for(const [table,link] of [['p_ple','invoice'],['p_return','original']]){
+  OK(db.rows(`SELECT 1 FROM ${table} c LEFT JOIN p_doc d ON d.tenant=c.tenant AND d.id=c.${link} WHERE d.id IS NULL LIMIT 1`).length===0,'Orphan posting reference');
+ }
+}
+export function initializePosting(db){
+ return db.transaction(()=>{
+  db.run('CREATE TABLE IF NOT EXISTS p_schema_version(slot INTEGER PRIMARY KEY CHECK(slot=1),version INTEGER NOT NULL CHECK(version>0)) STRICT');
+  const version=db.rows('SELECT version FROM p_schema_version WHERE slot=1')[0]?.version;
+  OK(version===undefined||version===postingVersion,'Unsupported posting schema version');
+  if(version===postingVersion){
+   const actual=db.rows("SELECT sql FROM sqlite_master WHERE type='trigger' AND name='p_doc_seal'")[0]?.sql;
+   OK(actual===sealSQL.replace(' IF NOT EXISTS',''),'Posting seal definition mismatch');
+   return version;
+  }
+  for(const s of schemas)db.run(s);
+  validateLegacyPosting(db);
+  db.run('DROP TRIGGER p_doc_seal');
+  db.run(sealSQL);
+  db.run('INSERT INTO p_schema_version(slot,version) VALUES(1,?)',postingVersion);
+  return postingVersion;
+ });
+}
 function authority(a,cap,date){
  OK(a&&id(a.tenant)&&Array.isArray(a.capabilities)&&a.capabilities.includes(cap),"Permission denied");
  OK(iso(date)>=iso(a.openFrom)&&date<=iso(a.openTo),"Posting period closed");

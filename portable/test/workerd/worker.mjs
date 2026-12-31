@@ -58,9 +58,23 @@ const testCases=[
 const check=(condition,message)=>{if(!condition)throw new Error(message);};
 const command=(c,id)=>({id,type:c.type,currency:"SAR",netMinor:c.netMinor,totalMinor:c.netMinor,taxMinor:0,discountMinor:0,updateStock:false,isReturn:false});
 export class ReferenceProof extends DurableObject {
-  constructor(ctx,env){super(ctx,env);this.db=durableStore(ctx.storage);this.db.transaction(()=>{initialize(this.db);initializeCatalog(this.db);initializePosting(this.db);});}
+  constructor(ctx,env){super(ctx,env);this.db=durableStore(ctx.storage);this.db.transaction(()=>{initialize(this.db);initializeCatalog(this.db);});initializePosting(this.db);}
   async fetch(request){
     const path=new URL(request.url).pathname;
+    if(path==="/migration-proof"){
+      const auth={...postingAuth,tenant:"synthetic-fifo-v1",items:{STOCK:{wholeUnit:true,stock:true,warehouse:"Stores",valuationMethod:"FIFO"}}};
+      const version=this.db.rows("SELECT version FROM p_schema_version WHERE slot=1")[0]?.version;
+      check(version===1,"missing posting schema migration");
+      const snapshots=this.db.rows("SELECT COUNT(*) AS n FROM p_fifo WHERE tenant=?",auth.tenant)[0].n;
+      const before=this.db.rows("SELECT COUNT(*) AS n FROM p_doc WHERE tenant=?",auth.tenant)[0].n;
+      check(snapshots===4&&before===4,"historic FIFO data missing");
+      let rejected=false;
+      const wrapper={...this.db,run:(sql,...args)=>sql.startsWith("INSERT INTO p_fifo")?undefined:this.db.run(sql,...args)};
+      try{postReferenceInvoice(wrapper,auth,{date:"2026-12-31",item:"STOCK",discount:"0",id:"migration-bad-snapshot",kind:"Purchase Invoice",quantity:"1",unitPrice:"60"});}catch(e){rejected=String(e).includes("Invalid journal seal");}
+      check(rejected,"upgraded seal failed to reject missing FIFO evidence");
+      check(this.db.rows("SELECT COUNT(*) AS n FROM p_doc WHERE tenant=?",auth.tenant)[0].n===before,"failed issue changed data");
+      return Response.json({state:"PASS",version,legacyDocuments:before,legacySnapshots:snapshots,missingSnapshotRejected:true});
+    }
     if(path==="/fifo-proof"){
       const auth={...postingAuth,tenant:"synthetic-fifo-v1",items:{STOCK:{wholeUnit:true,stock:true,warehouse:"Stores",valuationMethod:"FIFO"}}};
       const common={date:"2026-12-31",item:"STOCK",discount:"0"};
@@ -186,7 +200,7 @@ export default {async fetch(request,env){
   const url=new URL(request.url);
   // Deliberately local-only test harness. Never publish this test worker.
   if(url.hostname!=="127.0.0.1" || env.LOCAL_PROOF!=="local-synthetic-only")return new Response("Not found",{status:404});
-  if(url.pathname==="/fifo-proof")return env.REFERENCE.getByName("fixed-synthetic-fifo-v1").fetch(request);
+  if(url.pathname==="/fifo-proof"||url.pathname==="/migration-proof")return env.REFERENCE.getByName("fixed-synthetic-fifo-v1").fetch(request);
   if(url.pathname==="/returns-proof")return env.REFERENCE.getByName("fixed-synthetic-returns-v1").fetch(request);
   if(url.pathname==="/posting-proof"||url.pathname==="/posting-replay")return env.REFERENCE.getByName("fixed-synthetic-posting").fetch(request);
   if(url.pathname==="/calculation-proof"){

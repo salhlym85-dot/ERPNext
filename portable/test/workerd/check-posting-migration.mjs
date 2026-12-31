@@ -1,0 +1,40 @@
+// Runs old and new worker bundles against the same isolated persisted DO.
+// The pinned baseline must be present in the checkout. No hosted account.
+import {readFileSync,mkdtempSync,rmSync,mkdirSync,writeFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join,dirname} from 'node:path';
+import {fileURLToPath} from 'node:url';
+import {execFileSync} from 'node:child_process';
+import assert from 'node:assert/strict';
+import {build} from 'esbuild';
+import {Miniflare,convertV4MiniflareOptions} from 'miniflare';
+const here=dirname(fileURLToPath(import.meta.url)),repo=join(here,'../../..');
+const baseline='ee985bd609f59b9db2ff95fc29dcedb8fa2d59ae';
+const root=mkdtempSync(join(tmpdir(),'next-posting-migration-'));
+const legacy=join(root,'legacy'),persist=join(root,'persist');
+mkdirSync(legacy);mkdirSync(persist);
+let mf;
+try{
+ const tar=join(root,'legacy.tar');
+ writeFileSync(tar,execFileSync('git',['archive','--format=tar',baseline,'portable'],{cwd:repo,maxBuffer:32*1024*1024}));
+ execFileSync('tar',['-xf',tar,'-C',legacy]);
+ const paths=[join(legacy,'portable/test/workerd/worker.mjs'),join(here,'worker.mjs')];
+ const bundles=[];
+ for(let i=0;i<paths.length;i++){
+  const out=join(root,`worker-${i}.mjs`);
+  await build({entryPoints:[paths[i]],bundle:true,format:'esm',platform:'browser',external:['cloudflare:workers'],loader:{'.pdf':'binary'},outfile:out});bundles.push(readFileSync(out,'utf8'));
+ }
+ function start(i){
+  const opts=convertV4MiniflareOptions({name:'next-portable-synthetic-proof',modules:true,script:bundles[i],compatibilityDate:'2026-12-31',durableObjects:{REFERENCE:{className:'ReferenceProof',useSQLite:true}},bindings:{LOCAL_PROOF:'local-synthetic-only'},cf:false});
+  return new Miniflare({...opts,resourcePersistencePath:persist});
+ }
+ async function get(route){
+  const res=await mf.dispatchFetch(`http://127.0.0.1:8796/${route}`),body=await res.text();assert.equal(res.status,200,body);
+  const result=JSON.parse(body);assert.equal(result.state,'PASS');return result;
+ }
+ const routes=['fifo-proof','posting-proof','returns-proof'];
+ mf=start(0);const before=await Promise.all(routes.map(get));console.log('LEGACY',JSON.stringify(before));await mf.dispose();mf=undefined;
+ mf=start(1);const after=await Promise.all(routes.map(get));assert.deepEqual(after,before);console.log('UPGRADED',JSON.stringify(after));
+ const migration=await get('migration-proof');assert.deepEqual(migration,{state:'PASS',version:1,legacyDocuments:4,legacySnapshots:4,missingSnapshotRejected:true});console.log('MIGRATION',JSON.stringify(migration));await mf.dispose();mf=undefined;
+ mf=start(1);assert.deepEqual(await get('migration-proof'),migration);console.log('RESTART',JSON.stringify(migration));
+}finally{await mf?.dispose();rmSync(root,{recursive:true,force:true});}
