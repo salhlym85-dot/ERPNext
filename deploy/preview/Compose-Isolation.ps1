@@ -3,8 +3,9 @@
 function Assert-NextComposeIsolation {
     param([Parameter(Mandatory)]$Config, [Parameter(Mandatory)][string]$Project,
           [Parameter(Mandatory)][string]$AppImage)
-    if ($Project -notmatch '^(sumou-preview|sumou-regression-[a-f0-9]{12}-[a-z0-9]{1,12})$' -or
+    if ($Project -notmatch '^(sumou-preview|sumou-(regression|visual)-[a-f0-9]{12}-[a-z0-9]{1,12})$' -or
         $Config.name -cne $Project) { throw 'Unexpected Compose project.' }
+    $expectedPort=if ($Project -match '^sumou-visual-') {'8082'} else {'8081'}
     $apps=@('backend','configurator','create-site','frontend','queue-long','queue-short','scheduler','websocket')
     $required=@($apps + @('db','redis-cache','redis-queue'))
     $actual=@($Config.services.PSObject.Properties.Name)
@@ -64,8 +65,8 @@ function Assert-NextComposeIsolation {
         $ports=@($service.ports | Where-Object {$_})
         if ($name -eq 'frontend') {
             if ($ports.Count -ne 1 -or $ports[0].host_ip -cne '127.0.0.1' -or
-                [string]$ports[0].published -cne '8081' -or [string]$ports[0].target -cne '8080' -or
-                $ports[0].protocol -cne 'tcp') { throw 'Frontend must use loopback port 8081 only.' }
+                [string]$ports[0].published -cne $expectedPort -or [string]$ports[0].target -cne '8080' -or
+                $ports[0].protocol -cne 'tcp') { throw "Frontend must use loopback port $expectedPort only." }
         } elseif ($ports.Count) { throw "Unexpected published port: $name" }
         # Prevent explicit external database/queue targets in the resolved environment.
         $env=$service.environment

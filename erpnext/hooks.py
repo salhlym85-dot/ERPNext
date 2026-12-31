@@ -1,19 +1,19 @@
 app_name = "erpnext"
-app_title = "ERPNext"
+app_title = "NEXT ERP"
 app_publisher = "Frappe Technologies Pvt. Ltd."
-app_description = """ERP made simple"""
+app_description = """NEXT ERP — unified business workspace, powered by ERPNext"""
 app_icon = "fa fa-th"
-app_color = "#e74c3c"
+app_color = "#93501e"
 app_email = "hello@frappe.io"
 app_license = "GNU General Public License (v3)"
 source_link = "https://github.com/frappe/erpnext"
-app_logo_url = "/assets/erpnext/images/erpnext-logo.svg"
+app_logo_url = "/assets/erpnext/images/next-theme/next-mark.svg"
 app_home = "/desk/home"
 
 add_to_apps_screen = [
 	{
 		"name": app_name,
-		"logo": "/assets/erpnext/images/erpnext-logo.svg",
+		"logo": app_logo_url,
 		"title": app_title,
 		"route": app_home,
 		"setup_wizard_text": "Let's give your business a home.",
@@ -51,7 +51,7 @@ develop_version = "15.x.x-develop"
 
 app_include_js = ["erpnext.bundle.js", "/assets/erpnext/js/sumou_native_desk.js"]
 app_include_css = ["erpnext.bundle.css", "/assets/erpnext/css/sumou_native_desk.css"]
-web_include_css = "erpnext-web.bundle.css"
+web_include_css = ["erpnext-web.bundle.css", "/assets/erpnext/css/next_login.css"]
 email_css = "email_erpnext.bundle.css"
 
 app_include_icons = [

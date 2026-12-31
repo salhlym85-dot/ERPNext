@@ -114,6 +114,14 @@ pinned. Native PostgreSQL Unix socket startup is blocked by the Cloud sandbox,
 so **11 DB integration/concurrency cases are not yet run** in that environment.
 Offline assertions are not a concurrent client test.
 
+Actual Windows Docker verification, 2026-12-31: 6 independently initialized
+PostgreSQL 17.12 runs, 32/32 tests each (192/192 total; 21 policy + 11 DB
+tests per run). The six 100-concurrent-reservation cases admitted exactly 5
+and denied 95 each, including 600 total attempts. The verified test image
+digest was sha256:a8f9b52ac9c97faf363bfec72b84e181deaf5ae861ff0a927d424ba7d73b50dd;
+the source subtree was e7ecfbd431474dca13c5ec484854f9c9daf9da38. This does not
+verify an integrated native ERP adapter or owner console.
+
 For the actual concurrency proof, build only a disposable test image from a
 verified official Python 3.14 slim-trixie digest and run it without any network
 or user data mount:

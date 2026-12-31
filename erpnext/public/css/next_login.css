@@ -1,0 +1,45 @@
+/* ONLY the native logged-out login path. Do not alter auth forms, required
+ * fields, errors, session options or social login / reset / signup behavior. */
+@font-face {
+  font-family:"NEXT Arabic";src:url("../images/next-theme/NotoSansArabic-Regular.ttf") format("truetype");
+  font-style:normal;font-weight:400 600;font-display:swap;
+  unicode-range:U+0600-06FF,U+0750-077F,U+08A0-08FF,U+FB50-FDFF,U+FE70-FEFF;
+}
+@font-face {
+  font-family:"NEXT Arabic";src:url("../images/next-theme/NotoSansArabic-Bold.ttf") format("truetype");
+  font-style:normal;font-weight:650 900;font-display:swap;
+  unicode-range:U+0600-06FF,U+0750-077F,U+08A0-08FF,U+FB50-FDFF,U+FE70-FEFF;
+}
+body[data-path="login"],body[data-path="/login"] {
+  --next-login-ink:#513726;--next-login-muted:#755844;--next-login-accent:#93501e;
+  color:var(--next-login-ink);background:#fff9f0;
+  background-image:linear-gradient(180deg,rgba(255,249,240,.94),rgba(255,249,240,.52)),
+    url("../images/next-theme/dunes.svg");
+  background-position:center bottom;background-repeat:no-repeat;background-size:cover;
+}
+html[lang^="ar"] body[data-path="login"],html[lang^="ar"] body[data-path="/login"] {
+  font-family:"NEXT Arabic",Arial,sans-serif;
+}
+body:is([data-path="login"],[data-path="/login"]) .page-content-wrapper {padding-top:clamp(32px,8vh,96px);}
+body:is([data-path="login"],[data-path="/login"]) .page-card {
+  max-width:440px;width:100%;border:1px solid #e8d6c1;
+  background:rgba(255,255,255,.95);border-radius:18px;
+  padding:clamp(24px,4vw,36px);box-shadow:0 20px 60px rgba(81,55,38,.15);
+}
+body:is([data-path="login"],[data-path="/login"]) .page-card-head h4 {color:var(--next-login-ink);font-weight:750;}
+body:is([data-path="login"],[data-path="/login"]) .page-card-subtitle,
+body:is([data-path="login"],[data-path="/login"]) .page-card-body label,
+body:is([data-path="login"],[data-path="/login"]) .page-card-body a {color:var(--next-login-muted);}
+body:is([data-path="login"],[data-path="/login"]) .page-card-head .app-logo {max-width:100%;object-fit:contain;}
+body:is([data-path="login"],[data-path="/login"]) .page-card-body .form-group:not(.invalid) .form-control:not(.is-invalid) {
+  border-color:#af927b;border-radius:8px;min-height:40px;color:var(--next-login-ink);background:#fff;
+}
+body:is([data-path="login"],[data-path="/login"]) .form-control:focus-visible {outline:2px solid #93501e;outline-offset:1px;}
+body:is([data-path="login"],[data-path="/login"]) .form-login .page-card-actions .es-button[data-variant="solid"][type="submit"] {
+  background:var(--next-login-accent);border-color:var(--next-login-accent);color:#fff;border-radius:8px;min-height:40px;font-weight:700;
+}
+body:is([data-path="login"],[data-path="/login"]) .form-login .page-card-actions .es-button[data-variant="solid"][type="submit"]:hover {background:#784018;}
+@media(max-width:575px) {
+  body:is([data-path="login"],[data-path="/login"]) .page-content-wrapper {padding:20px 12px;}
+  body:is([data-path="login"],[data-path="/login"]) .page-card {min-height:0;padding:24px;}
+}

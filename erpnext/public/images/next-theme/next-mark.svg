@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="NEXT ERP">
+  <rect width="64" height="64" rx="15" fill="#93501e"/>
+  <path d="M13 13h10l23 32V13h10v39H46L23 20v32H13z" fill="#fff"/>
+  <circle cx="54" cy="13" r="4.5" fill="#f0bd6e"/>
+</svg>

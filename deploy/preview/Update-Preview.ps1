@@ -71,7 +71,7 @@ foreach($line in $changes) {
         if($allowed.Count -ne 1 -and $deleted -notin $deleteFiles) { throw "Unapproved source deletion: $deleted" }
         continue
     }
-    if($line -notmatch '^[AM]\t(erpnext/(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*\.(json|js|css|scss|py|txt))$') {
+    if($line -notmatch '^[AM]\t(erpnext/(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*\.(json|js|css|scss|py|txt|svg|ttf))$') {
         throw "Unsupported source change: $line"
     }
     $path=$Matches[1]
@@ -80,6 +80,13 @@ foreach($line in $changes) {
         'erpnext/patches.txt',
         'erpnext/public/js/sumou_native_desk.js',
         'erpnext/public/css/sumou_native_desk.css',
+        'erpnext/public/css/next_login.css',
+        'erpnext/public/images/next-theme/next-mark.svg',
+        'erpnext/public/images/next-theme/dunes.svg',
+        'erpnext/public/images/next-theme/NotoSansArabic-Regular.ttf',
+        'erpnext/public/images/next-theme/NotoSansArabic-Bold.ttf',
+        'erpnext/public/images/next-theme/fonts.txt',
+        'erpnext/tests/next_visual_fixture.py',
         'erpnext/patches/v16_0/remove_sumou_preview_page.py',
         'erpnext/patches/v16_0/remove_sumou_secondary_analytics.py',
         'erpnext/patches/v16_0/remove_sumou_target_reports.py',
@@ -201,9 +208,9 @@ docker compose -p $project -f $candidate run --rm --no-deps backend bench set-co
 Assert-Native 'Configure preview PDF renderer'
 docker compose -p $project -f $candidate run --rm --no-deps backend bench --site $Site execute frappe.utils.print_utils.setup_chromium
 Assert-Native 'Verify preview PDF renderer'
-# Verify or copy the two direct Desk assets into the shared assets directory.
+# Verify or copy reviewed NEXT presentation assets into the shared assets directory.
 # Fixed Linux paths have no spaces; avoid embedded quotes in Windows PowerShell 5.1 native arguments.
-$assetSync='set -e; for p in js/sumou_native_desk.js css/sumou_native_desk.css; do src=apps/erpnext/erpnext/public/$p; dst=sites/assets/erpnext/$p; test -f $src; mkdir -p $(dirname $dst); if ! test $src -ef $dst; then cp $src $dst; fi; test -s $dst; done'
+$assetSync='set -e; for p in js/sumou_native_desk.js css/sumou_native_desk.css css/next_login.css images/next-theme/next-mark.svg images/next-theme/dunes.svg images/next-theme/NotoSansArabic-Regular.ttf images/next-theme/NotoSansArabic-Bold.ttf images/next-theme/fonts.txt; do src=apps/erpnext/erpnext/public/$p; dst=sites/assets/erpnext/$p; test -f $src; mkdir -p $(dirname $dst); if ! test $src -ef $dst; then cp $src $dst; fi; test -s $dst; done'
 docker compose -p $project -f $candidate run --rm --no-deps backend bash -c $assetSync
 Assert-Native 'Verify native Desk assets in shared site volume'
 Copy-Item -LiteralPath $candidate -Destination $compose -Force

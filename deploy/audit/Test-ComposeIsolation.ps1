@@ -44,6 +44,18 @@ Pass 'valid isolated regression namespace' {
     $i='sumou-erp-test:0123456789ab-deps2'
     Test-Model (New-Model $p $i) $p $i
 }
+Pass 'visual project uses separate loopback port 8082' {
+    $p='sumou-visual-0123456789ab-first'
+    $m=New-Model $p $image
+    $m.services.frontend.ports[0].published='8082'
+    Test-Model $m $p $image
+}
+Pass 'reject visual project using existing preview port' {
+    $p='sumou-visual-0123456789ab-first'
+    $denied=$false
+    try {Test-Model (New-Model $p $image) $p $image} catch {$denied=$true}
+    if(-not $denied){throw 'Visual stack accepted existing port'}
+}
 Reject 'wrong project' {param($m) $m.name='erpnext'}
 Reject 'external site volume' {param($m) $m.volumes.sites.external=$true}
 Reject 'original site volume' {param($m) $m.volumes.sites.name='erpnext_sites'}
