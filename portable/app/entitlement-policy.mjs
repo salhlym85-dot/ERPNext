@@ -8,7 +8,7 @@ const scopes={
  bank:['bank-state','bank-import','bank-allocate','bank-release'],
  expenses:['expense','expense-reverse','expenses','claim-submit','claim-decide','claim-pay','claim-pay-reverse','claim-void','claim-read','expense-attach','claim-attach','expense-attachment'],
  hr:['hr-hire','hr-profile','hr-profile-correct','hr-compensation','hr-compensation-correct','hr-compensation-read','hr-record-read','hr-record-save','hr-file-read','hr-file-save','leave-read','leave-policy-read','leave-policy-save','leave-quota-save','leave-submit','leave-decide','leave-revoke','hr-read','attendance','attendance-batch','attendance-read'],
- payroll:['payroll-preview','payroll-post','payroll-pay','payroll-void','payroll-read'],
+ payroll:['payroll-preview','payroll-post','payroll-pay','payroll-pay-reverse','payroll-void','payroll-read'],
  assets:['assets','asset-register','asset-depreciate','asset-dispose'],
  projects:['project-create','project-status','project-assign','project-release','project-report','task-create','task-status','time-record','time-void','task-read','time-read'],
  rental:['rental-unit','rental-book','rental-event','rental-read','rental-invoice'],
