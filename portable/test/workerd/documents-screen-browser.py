@@ -31,9 +31,12 @@ with sync_playwright() as p:
   if key=='quote':expect(page.locator('[data-stage=quotes]')).to_have_attribute('aria-current','page')
   expect(page.locator('#screen')).to_have_attribute('aria-busy','false')
   expect(page.get_by_text(text,exact=False).first).to_be_visible(timeout=15000)
+  if key=='confirmation':
+   expect(page.get_by_role('heading',name='الخطاب المحدد · '+ids[key],exact=True)).to_be_visible();expect(page.frame_locator('iframe[title="معاينة المصادقة '+ids[key]+'"]').get_by_text(ids[key],exact=False).first).to_be_visible()
   register()
  register()
  r=find('sales','invoice')
+ r.get_by_role('button',name='معاينة',exact=True).click();expect(page.locator('.register-preview')).to_contain_text(ids['invoice']);expect(page.frame_locator('.register-preview iframe').get_by_text(ids['invoice'],exact=False).first).to_be_visible();page.screenshot(path='/tmp/next-register-preview-desktop.png',full_page=True);page.set_viewport_size({'width':390,'height':844});assert page.evaluate('document.documentElement.scrollWidth<=innerWidth+1');page.locator('.register-preview iframe').scroll_into_view_if_needed();page.locator('.register-preview iframe').screenshot(path='/tmp/next-register-preview-mobile-frame.png');page.set_viewport_size({'width':1440,'height':950});page.get_by_role('button',name='إغلاق المعاينة').click()
  with page.expect_popup() as pop:
   r.get_by_role('link',name='معاينة وطباعة').click()
  printed=pop.value;printed.wait_for_load_state();assert ids['invoice'] in printed.locator('body').inner_text();printed.close()
@@ -45,6 +48,7 @@ with sync_playwright() as p:
  drill('inventory','count',ids['count'])
  drill('expenses','expense','تفاصيل المصروف')
  file=find('expenses','file')
+ file.get_by_role('button',name='معاينة',exact=True).click();expect(page.locator('.register-preview img')).to_be_visible();assert page.locator('.register-preview img').evaluate('(img)=>img.complete&&img.naturalWidth>0');page.get_by_role('button',name='إغلاق المعاينة').click()
  with page.expect_download() as f:file.get_by_role('link',name='تنزيل المرفق').click()
  assert f.value.suggested_filename=='receipt.png';assert os.path.getsize(f.value.path())>0
  hr=find('hr','hr')
