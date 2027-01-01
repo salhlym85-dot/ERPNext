@@ -310,3 +310,7 @@ body[data-density=compact] .workspace-table td .btn{min-height:32px;padding-bloc
 body[data-density=compact] .workspace-panel{padding-block:13px}
 @media(max-width:600px){body[data-density=compact] .workspace-table td .btn{min-height:40px}}
 .settings-member-secret:not(:empty){padding:12px;border:1px solid #cda97a;border-radius:12px;display:flex;flex-wrap:wrap;align-items:center;gap:9px;background:#fff7e8}.settings-member-secret code{display:block;word-break:break-all;max-width:100%;user-select:all}.settings-member-secret p{flex-basis:100%;margin:0}
+.settings-nav-shell{position:sticky;top:var(--bar);z-index:12;background:#faf6ef;padding-block:5px}
+.settings-view>.workspace-panel{scroll-margin-top:calc(var(--bar) + 125px)}
+.settings-mobile-navigation{display:none}
+@media(max-width:600px){.settings-navigation{padding:7px;margin:0;display:block}.settings-navigation>.btn{display:none}.settings-mobile-navigation{display:block;min-height:44px;width:100%;border:1px solid #dfcdb6;border-radius:10px;background:#fffdf9;color:#593a26;font:inherit;padding:7px}.settings-view>.workspace-panel{scroll-margin-top:calc(var(--bar) + 70px)}}

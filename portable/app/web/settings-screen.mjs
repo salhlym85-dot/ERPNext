@@ -29,7 +29,7 @@ export function preferencesPanel(ctx){
   }
   async function send(cmd,f){
    if(saving||pending.blocked)return;if(!pending.pending&&!pending.set({path:'settings-save',command:cmd})){status.textContent='تعذر حفظ معرّف الطلب.';return;}saving=true;cmd=pending.pending.command;status.textContent='جارٍ حفظ التفضيلات…';f?.querySelectorAll('input,select,button').forEach(x=>x.disabled=true);
-   try{await api('settings-save',cmd);pending.set(null);status.textContent='تم حفظ التفضيلات.';await refresh();}
+   try{await api('settings-save',cmd);pending.set(null);status.textContent='تم حفظ التفضيلات.';await refresh();ctx.refreshNotice?.();}
    catch(e){if(e.definitive){pending.set(null);status.textContent=e.message==='Settings revision conflict'?'تغيرت التفضيلات من جلسة أخرى؛ أعد تحميلها قبل التحرير.':'رفض الخادم التعديل؛ تحقق من الصلاحيات والقيم.';await refresh();}
     else{status.textContent='لم تتأكد نتيجة الحفظ. تحقق من نفس الطلب قبل إجراء تعديل آخر.';await refresh(false);}}
    finally{saving=false;}
@@ -53,7 +53,9 @@ export function preferencesPanel(ctx){
 }
 export function settingsNavigation(sections,{E,btn}){
  const nav=E('nav',null,'settings-navigation');nav.setAttribute('aria-label','أقسام الإعدادات');
- for(const [label,section] of sections){const item=btn(label,()=>section.scrollIntoView({behavior:'smooth',block:'start'}));nav.append(item);}
+ const quick=E('select',null,'settings-mobile-navigation');quick.setAttribute('aria-label','انتقل إلى قسم الإعدادات');const placeholder=E('option','انتقل إلى قسم الإعدادات…');placeholder.value='';quick.append(placeholder);
+ for(const [index,[label,section]] of sections.entries()){const item=btn(label,()=>section.scrollIntoView({behavior:'smooth',block:'start'}));nav.append(item);const option=E('option',label);option.value=String(index);quick.append(option);}
+ quick.onchange=()=>{if(quick.value!==''){sections[Number(quick.value)]?.[1].scrollIntoView({behavior:'smooth',block:'start'});quick.value='';}};nav.append(quick);
  return nav;
 }
 
