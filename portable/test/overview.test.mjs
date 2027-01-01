@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import {overview,tradeStatus,modules} from '../app/web/overview.mjs';
 const state={documents:[],commercial:[],items:[],warehouses:[],stocks:[],parties:[],ledger:[],company:{name:'A',open_from:'2027-01-01',open_to:'2027-12-31',tax_bps:1500}};
 const values=(k,s)=>overview(k,{...state,...s},n=>n).map(([_,v])=>v);
-test('all thirteen modules have four compact indicators, even in a new workspace',()=>{
- assert.equal(new Set(modules.map(m=>m[0])).size,13);
+test('all fourteen modules have four compact indicators, even in a new workspace',()=>{
+ assert.equal(new Set(modules.map(m=>m[0])).size,14);
  for(const [k] of modules)assert.equal(values(k).length,4);
 });
 test('sales figures separate invoice gross, return magnitude and remaining balance',()=>{
@@ -28,3 +28,5 @@ test('receipts and payments use the cash voucher register, excluding unrelated m
 test('expense indicators use actual recognized expense and separate reimbursement',()=>{assert.deepEqual(values('expenses',{expenses:{summary:{expenseNet:5000,directNet:2000,claimsVisible:true,claimsOutstanding:1500,reimbursements:1500}}}),[5000,2000,1500,1500]);});
 
 test('HR indicators contain only directory counts',()=>assert.deepEqual(values('hr',{hr:{summary:{total:9,active:7,inactive:2,departments:3}}}),[9,7,2,3]));
+
+test('payroll compact indicators come from full filtered register',()=>assert.deepEqual(values('payroll',{payroll:{summary:{runs:2,netMinor:6000,paidMinor:2000,remainingMinor:4000}}}),[2,6000,2000,4000]));

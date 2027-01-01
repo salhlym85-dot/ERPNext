@@ -84,9 +84,9 @@ export function preparePayrollPreview(db,a,v){
  auth(a);return db.transaction(()=>{
   const plan=runPlan(db,a,v),token=crypto.randomUUID(),now=Date.now();
   db.run('DELETE FROM h_payroll_preview_slip WHERE tenant=? AND token IN(SELECT token FROM h_payroll_preview WHERE tenant=? AND created<?)',a.tenant,a.tenant,now-30*60000);
-  db.run('DELETE FROM h_payroll_preview WHERE tenant=? AND created<?',a.tenant,now-30*60000);
+  db.run('DELETE FROM h_payroll_preview_actor WHERE tenant=? AND token IN(SELECT token FROM h_payroll_preview WHERE tenant=? AND created<?)',a.tenant,a.tenant,now-30*60000);db.run('DELETE FROM h_payroll_preview WHERE tenant=? AND created<?',a.tenant,now-30*60000);
   ok(db.rows('SELECT COUNT(*) n FROM h_payroll_preview WHERE tenant=?',a.tenant)[0].n<20,'Too many open payroll previews');
-  const {slips,...header}=plan;db.run('INSERT INTO h_payroll_preview VALUES(?,?,?,?,?,?)',a.tenant,token,v.requestId,canonical(v),canonical({...header,format:'split-v1'}),now);for(const slip of slips)db.run('INSERT INTO h_payroll_preview_slip VALUES(?,?,?,?)',a.tenant,token,slip.employee,canonical(slip));
+  const {slips,...header}=plan;const previewSize=slips.reduce((n,r)=>n+new TextEncoder().encode(canonical(r)).length,0),savedSize=db.rows('SELECT COALESCE(SUM(length(CAST(result AS BLOB))),0) n FROM h_payroll_preview_slip WHERE tenant=?',a.tenant)[0].n;ok(savedSize+previewSize<=BUSINESS_BUDGET*2,'Payroll preview capacity reached; cancel unneeded previews');db.run('INSERT INTO h_payroll_preview VALUES(?,?,?,?,?,?)',a.tenant,token,v.requestId,canonical(v),canonical({...header,format:'split-v1'}),now);for(const slip of slips)db.run('INSERT INTO h_payroll_preview_slip VALUES(?,?,?,?)',a.tenant,token,slip.employee,canonical(slip));
   return {...plan,previewToken:token};
  });
 }
@@ -99,7 +99,7 @@ export function postPreparedPayroll(db,a,v){
   ok(row&&row.request===input.requestId&&row.created>=Date.now()-30*60000&&row.input===canonical(input),'Invalid or expired payroll preview');
   const current=runPlan(db,a,input),{slips,...header}=current;if(JSON.parse(row.result).format==='split-v1'){const witness=db.rows('SELECT employee,result FROM h_payroll_preview_slip WHERE tenant=? AND token=? ORDER BY employee',a.tenant,previewToken);ok(row.result===canonical({...header,format:'split-v1'})&&witness.length===slips.length&&witness.every((x,i)=>x.employee===slips[i].employee&&x.result===canonical(slips[i])),'Payroll preview changed; prepare again');}else ok(row.result===canonical(current),'Payroll preview changed; prepare again');
   const result=postPayrollRun(nested(db),a,input);
-  db.run('DELETE FROM h_payroll_preview_slip WHERE tenant=? AND token IN(SELECT token FROM h_payroll_preview WHERE tenant=? AND request=?)',a.tenant,a.tenant,input.requestId);db.run('DELETE FROM h_payroll_preview WHERE tenant=? AND request=?',a.tenant,input.requestId);return result;
+  db.run('DELETE FROM h_payroll_preview_slip WHERE tenant=? AND token IN(SELECT token FROM h_payroll_preview WHERE tenant=? AND request=?)',a.tenant,a.tenant,input.requestId);db.run('DELETE FROM h_payroll_preview_actor WHERE tenant=? AND token IN(SELECT token FROM h_payroll_preview WHERE tenant=? AND request=?)',a.tenant,a.tenant,input.requestId);db.run('DELETE FROM h_payroll_preview WHERE tenant=? AND request=?',a.tenant,input.requestId);return result;
  });
 }
 
@@ -122,7 +122,7 @@ export function postPayrollRun(db,a,v,restore=null){
 }
 function remaining(db,a,run,employee){const s=db.rows('SELECT net FROM h_payroll_slip WHERE tenant=? AND run=? AND employee=?',a.tenant,run,employee)[0];if(!s)return null;const n=s.net-db.rows('SELECT COALESCE(SUM(amount),0) n FROM h_payroll_allocation x WHERE x.tenant=? AND x.run=? AND x.employee=? AND NOT EXISTS(SELECT 1 FROM h_payroll_payment_reversal z WHERE z.tenant=x.tenant AND z.original=x.payment)',a.tenant,run,employee)[0].n;ok(money(n),'Invalid payroll payable balance');return n;}
 export function postPayrollPayment(db,a,v,restore=null){
- auth(a);ok(exact(v,['requestId','run','date','account','allocations'])&&key(v.requestId)&&key(v.run)&&date(v.date)&&key(v.account)&&Array.isArray(v.allocations)&&v.allocations.length>0&&v.allocations.length<=100,'Invalid payroll payment');
+ auth(a);ok(exact(v,['requestId','run','date','account','allocations'])&&key(v.requestId)&&key(v.run)&&date(v.date)&&key(v.account)&&Array.isArray(v.allocations)&&v.allocations.length>0&&new TextEncoder().encode(canonical(v)).length<=PAYROLL_REQUEST_MAX,'Invalid payroll payment');
  return db.transaction(()=>{
   const input=canonical(v),old=db.rows('SELECT * FROM h_payroll_payment WHERE tenant=? AND request=?',a.tenant,v.requestId)[0];
   if(old){ok(old.input===input,'Payroll payment request conflict');return {...old,replayed:true};}
