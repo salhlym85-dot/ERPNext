@@ -12,7 +12,7 @@ import {newProjectUI,resetProjectUI,projectQueryFor,projectDetailQuery,renderPro
 import {preferencesPanel,settingsNavigation,branchesPanel,rolesPanel,monthlyBackupPanel,membersPanel} from './settings-screen.mjs?v=3';
 import {newPayrollUI,payrollQueryFor,renderPayrollScreen,resetPayrollUI} from './payroll-screen.mjs?v=5';
 import {newHRUI,hrQueryFor,renderHRScreen,resetHRUI} from './hr-screen.mjs?v=6';
-import {newExpenseUI,expenseQueryFor,renderExpenseScreen,resetExpenseUI} from './expense-screen.mjs?v=3';
+import {newExpenseUI,expenseQueryFor,renderExpenseScreen,resetExpenseUI} from './expense-screen.mjs?v=4';
 import {newPaymentUI,paymentQueryFor,renderPaymentScreen,clearPaymentDraft} from './payment-screen.mjs?v=4';
 import {renderBankScreen} from './bank-screen.mjs?v=3';
 import {newAccountingUI,accountingQueryFor,renderAccountingScreen} from './accounting-screen.mjs?v=7';
@@ -511,7 +511,7 @@ function accounting(){renderAccountingScreen({sourceAction:accountingSourceActio
 function bankPanel(root,state,ui){renderBankScreen({root,state,E,add,field,select,optional,form,table,section,btn,money,api,save,operation,writeAccess,can,pendingWrite,errors:errs},ui);}
 
 function payroll(){renderPayrollScreen({root,state,ui:payrollUI,E,add,btn,field,select,form,table,section,heading,optional,money,operation,pendingWrite,api,draw,setState:r=>{state=r;},errors:errs,go,allow});}
-function hr(){renderHRScreen({root,state,ui:hrUI,E,add,btn,field,select,form,table,section,heading,optional,money,operation,pendingWrite,api,draw,setState:r=>{state=r;},go,errors:errs});}
+function hr(){renderHRScreen({root,state,ui:hrUI,E,add,btn,field,select,form,table,section,heading,optional,money,operation,pendingWrite,api,draw,setState:r=>{state=r;},go,allow,errors:errs});}
 function reports(){renderReportsScreen({root,state,ui:reportsUI,E,add,btn,field,select,form,table,section,heading,api,draw,go,allow,optional,errors:errs});}
 function documents(){renderDocumentsScreen({root,state,ui:documentsUI,E,add,btn,field,select,form,table,section,heading,money,api,draw,setState:r=>{state=r;},go,allow,optional,errors:errs});}
 function approvals(){renderApprovalsScreen({root,state,ui:approvalsUI,E,add,btn,field,select,form,table,section,heading,money,api,save,draw,setState:r=>{state=r;},pendingWrite,go,errors:errs});}
@@ -519,7 +519,7 @@ function manufacturing(){renderManufacturingScreen({root,state,ui:manufacturingU
 function rental(){renderRentalScreen({root,state,ui:rentalUI,E,add,btn,field,select,form,table,section,heading,money,api,save,draw,setState:r=>{state=r;},pendingWrite,errors:errs});}
 function assets(){renderAssetScreen({root,state,ui:assetUI,E,add,btn,field,select,form,table,section,heading,money,api,save,draw,setState:r=>{state=r;},pendingWrite,errors:errs});}
 function projects(){renderProjectScreen({root,state,ui:projectUI,E,add,btn,field,select,form,table,section,heading,money,api,save,draw,setState:r=>{state=r;},pendingWrite,errors:errs});}
-function expenses(){renderExpenseScreen({root,state,ui:expenseUI,E,add,btn,field,select,form,table,section,heading,optional,money,operation,pendingWrite,api,save,draw,setState:r=>{state=r;},go,errors:errs});}
+function expenses(){renderExpenseScreen({root,state,ui:expenseUI,E,add,btn,field,select,form,table,section,heading,optional,money,operation,pendingWrite,api,save,draw,setState:r=>{state=r;},go,allow,errors:errs});}
 function payments(){if(commercialPaymentContext){const back=documentTrail.length?btn('المستند السابق',()=>{const x=documentTrail.pop();void go(x.view,x.id,{fromTrail:true});}):null;root.append(heading(commercialPaymentContext==='purchases'?'المشتريات':'المبيعات التجارية','إدارة المدفوعات المرتبطة بالدورة التجارية',back),commercialNav(commercialPaymentContext==='purchases','payments'));}renderPaymentScreen({root,state,ui:paymentUI,E,add,btn,field,select,form,table,section,heading,optional,money,operation,pendingWrite,api,save,draw,setState:r=>{state=r;},go,errors:errs});}
 function backupPanel(recover=false){
  const status=E('p','', 'workspace-status'),pass=field('passphrase','عبارة حماية النسخة (16 حرفًا فأكثر)','','password');
