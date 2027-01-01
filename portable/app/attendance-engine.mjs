@@ -18,7 +18,10 @@ const schema=[
  "CREATE TRIGGER IF NOT EXISTS h_day_update BEFORE UPDATE ON h_day BEGIN SELECT RAISE(ABORT,'Immutable attendance history'); END",
  "CREATE TRIGGER IF NOT EXISTS h_day_delete BEFORE DELETE ON h_day BEGIN SELECT RAISE(ABORT,'Immutable attendance history'); END"
 ];
-export function initializeAttendance(db){db.transaction(()=>{for(const q of schema)db.run(q);});}
+export function initializeAttendance(db){db.transaction(()=>{for(const q of schema)db.run(q);
+ const prior=schema.find(q=>q.startsWith('CREATE TRIGGER IF NOT EXISTS h_day_revision ')),updated=prior.replace("EXISTS(SELECT 1 FROM h_profile WHERE tenant=NEW.tenant AND employee=NEW.employee AND kind='End' AND effective<=NEW.date)","COALESCE((SELECT kind FROM h_profile WHERE tenant=NEW.tenant AND employee=NEW.employee AND effective<=NEW.date ORDER BY revision DESC LIMIT 1),'End')='End'"),normalize=q=>q.replace(' IF NOT EXISTS',''),actual=db.rows("SELECT sql FROM sqlite_master WHERE type='trigger' AND name='h_day_revision'")[0]?.sql;
+ if(actual!==normalize(updated)){ok(actual===normalize(prior),'Unknown attendance revision trigger');db.run('DROP TRIGGER h_day_revision');db.run(updated);}
+ });}
 function auth(a,cap){ok(a&&key(a.tenant)&&key(a.login)&&a.capabilities?.includes(cap),'Permission denied');}
 export function validateAttendance(v){
  ok(exact(v,['requestId','employee','date','expectedRevision','status','workMinutes','overtimeMinutes','reason'])&&key(v.requestId)&&key(v.employee)&&date(v.date)&&Number.isSafeInteger(v.expectedRevision)&&v.expectedRevision>=0&&statuses.includes(v.status)&&minute(v.workMinutes)&&minute(v.overtimeMinutes)&&v.overtimeMinutes<=v.workMinutes&&(v.status==='Present'?v.workMinutes>0:v.workMinutes===0&&v.overtimeMinutes===0),'Invalid attendance input');
