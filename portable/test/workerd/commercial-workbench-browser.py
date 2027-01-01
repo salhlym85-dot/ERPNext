@@ -54,8 +54,14 @@ with sync_playwright() as pw:
  wb=page.locator('.document-workbench');expect(wb).to_be_visible();qid=wb.get_attribute('data-document-id');expect(wb.locator('.document-preview-name')).to_have_text(qid)
  frame=page.frame_locator('.document-preview-area iframe');expect(frame.get_by_text('شركة الاختبار التجارية',exact=True)).to_be_visible();expect(frame.get_by_text('45 يومًا من تاريخ الفاتورة',exact=True)).to_be_visible();expect(frame.locator('.company-logo')).to_be_visible();expect(frame.get_by_text('45 يوم / days',exact=True)).to_be_visible()
  assert frame.locator('body').evaluate('(b)=>b.ownerDocument.documentElement.scrollWidth<=b.ownerDocument.documentElement.clientWidth')
+ orig_width=wb.locator('.document-preview-area iframe').evaluate('(e)=>e.getBoundingClientRect().width')
  wb.get_by_role('button',name='+',exact=True).click();expect(wb.locator('.preview-zoom-label')).to_have_text('125%')
+ assert abs(wb.locator('.document-preview-area iframe').evaluate('(e)=>e.getBoundingClientRect().width')/orig_width-1.25)<0.02
  wb.get_by_role('button',name='ملاءمة',exact=True).click();expect(wb.locator('.preview-zoom-label')).to_have_text('100%')
+ wb.get_by_role('button',name='−',exact=True).click();expect(wb.locator('.preview-zoom-label')).to_have_text('75%')
+ assert abs(wb.locator('.document-preview-area iframe').evaluate('(e)=>e.getBoundingClientRect().width')/orig_width-0.75)<0.02
+ wb.get_by_role('button',name='ملاءمة',exact=True).click()
+
  wb.get_by_role('button',name='توسيع',exact=True).click();expect(wb.locator('.document-preview-card')).to_have_class(__import__('re').compile(r'(?=.*preview-expanded).*'))
  page.keyboard.press('Escape');expect(wb.locator('.document-preview-card')).not_to_have_class(__import__('re').compile(r'(?=.*preview-expanded).*'))
 

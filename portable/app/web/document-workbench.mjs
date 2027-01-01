@@ -24,7 +24,7 @@ export function mountDocumentWorkbench({root,d,panel,E,add,btn,section,table,mon
  const previewHead=E('div',null,'document-preview-head'),previewTitle=E('strong','معاينة المستند'),previewName=E('span',null,'document-preview-name'),frameArea=E('div',null,'document-preview-area'),toolbar=E('div',null,'document-preview-toolbar');
  previewHead.append(previewTitle,previewName);side.append(previewHead,toolbar,frameArea);grid.append(side);wrap.append(grid);
  let shown=selected,zoom=100,expanded=false;
- const setZoom=value=>{zoom=Math.max(75,Math.min(150,value));const iframe=frameArea.querySelector('iframe');if(iframe){iframe.style.width=zoom+'%';iframe.style.minWidth='100%';}frameArea.dataset.zoom=String(zoom);const label=toolbar.querySelector('.preview-zoom-label');if(label)label.textContent=zoom+'%';};
+ const setZoom=value=>{zoom=Math.max(75,Math.min(150,value));const iframe=frameArea.querySelector('iframe');if(iframe){iframe.style.width='100%';iframe.style.minWidth='0';iframe.style.transform='scale('+zoom/100+')';}frameArea.dataset.zoom=String(zoom);const label=toolbar.querySelector('.preview-zoom-label');if(label)label.textContent=zoom+'%';};
  const setExpanded=value=>{expanded=value;side.classList.toggle('preview-expanded',value);side.setAttribute('aria-label',value?'المعاينة الموسعة للمستند':'معاينة المستند');const b=toolbar.querySelector('.preview-expand-button');if(b)b.textContent=value?'إغلاق التوسيع':'توسيع';};
  side.addEventListener('keydown',e=>{if(e.key==='Escape'&&expanded){setExpanded(false);toolbar.querySelector('.preview-expand-button')?.focus();}});
  const sideMode=d.kind.startsWith('Purchase')?'purchases':'sales';
