@@ -1,7 +1,7 @@
 // An owner may opt into copying encrypted vault artifacts to a folder. This
 // is a browser capability, not a guarantee of writes while the app is closed.
-import {digest,parseMonthlyEnvelope} from './monthly-backup-crypto.mjs?v=70';
-import {verifyMonthlyStreamCipher} from './archive-stream-file.mjs?v=70';
+import {digest,parseMonthlyEnvelope} from './monthly-backup-crypto.mjs?v=71';
+import {verifyMonthlyStreamCipher} from './archive-stream-file.mjs?v=71';
 const dbName='NEXT-local-backup-directory-v1',storeName='directories';
 function open(){return new Promise((resolve,reject)=>{const req=indexedDB.open(dbName,1);req.onupgradeneeded=()=>req.result.createObjectStore(storeName);req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error);});}
 async function transact(mode,fn){const db=await open();try{return await new Promise((resolve,reject)=>{const tx=db.transaction(storeName,mode),req=fn(tx.objectStore(storeName));tx.oncomplete=()=>resolve(req.result);tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error??Error('Folder storage aborted'));});}finally{db.close();}}

@@ -1,6 +1,7 @@
 // Fixed asset register is a projection of the immutable acquisition and event
 // journals, not a second accounting ledger. Lists omit schedules and payloads;
 // details expose one asset at a time.
+import {assetProfile,assetProfileHistory} from './asset-profile.mjs';
 import {readJournal} from './accounting-engine.mjs';
 const ok=(v,m)=>{if(!v)throw Error(m);};
 const exact=(v,k)=>v&&typeof v==='object'&&!Array.isArray(v)&&Object.keys(v).length===k.length&&k.every(x=>Object.hasOwn(v,x));
@@ -30,7 +31,8 @@ function project(r){const {nextJSON,disposed,...out}=r,accumulatedMinor=r.openin
  ok(Number.isSafeInteger(accumulatedMinor)&&remainingMinor>=r.residualMinor,'Asset register reconciliation failed');
  return {...out,accumulatedMinor,bookMinor:disposed?0:remainingMinor,next,status:disposed?'Disposed':!next?'Complete':next.date<=today()?'Due':'Active'};}
 export function assetDirectoryView(db,a,v,cap,all=false){assetListInput(v);
- const rows=db.rows(registerSQL+' ORDER BY x.number',a.tenant,a.tenant).map(project).filter(r=>(v.status==='All'||r.status===v.status||v.status==='Active'&&r.status!=='Disposed')&&match([r.id,r.number,r.name,r.acquisitionDate,r.costAccount,r.source],v.query));
+ const profileRows=new Map(db.rows('SELECT p.asset,p.input FROM a_asset_profile p WHERE p.tenant=? AND NOT EXISTS(SELECT 1 FROM a_asset_profile n WHERE n.tenant=p.tenant AND n.asset=p.asset AND n.revision>p.revision)',a.tenant).map(p=>[p.asset,JSON.parse(p.input)]));
+ const rows=db.rows(registerSQL+' ORDER BY x.number',a.tenant,a.tenant).map(project).map(r=>{const p=profileRows.get(r.id);return {...r,category:p?.category??'',serial:p?.serial??'',location:p?.location??'',model:p?.model??'',manufacturer:p?.manufacturer??''};}).filter(r=>(v.status==='All'||r.status===v.status||v.status==='Active'&&r.status!=='Disposed')&&match([r.id,r.number,r.name,r.acquisitionDate,r.costAccount,r.source,r.category,r.serial,r.location,r.model,r.manufacturer],v.query));
  const live=rows.filter(r=>r.status!=='Disposed'),summary={active:live.length,disposed:rows.length-live.length,due:live.filter(r=>r.status==='Due').length,complete:live.filter(r=>r.status==='Complete').length,costMinor:sum(live,'costMinor'),accumulatedMinor:sum(live,'accumulatedMinor'),bookMinor:sum(live,'bookMinor')};
  return {...paginated(rows,v.page,all),summary,capabilities:cap,asOf:today()};}
 // A review list spans the full authorized register, not the page currently
@@ -43,16 +45,17 @@ export function assetDepreciationCandidates(db,a,v,company,cap){
  let raw=read(v.page),count=raw[0].eligible,pages=Math.max(1,Math.ceil(count/25)),page=Math.min(v.page,pages);if(page!==v.page)raw=read(page);const {blocked,eligibleMinor}=raw[0];ok(Number.isSafeInteger(eligibleMinor),'Asset aggregate limit');
  return {page,pages,count,blocked,eligibleMinor,cutoff:v.cutoff,query:v.query,rows:raw.filter(r=>r.id).map(r=>({id:r.id,number:r.number,name:r.name,next:JSON.parse(r.nextJSON)}))};
 }
-export function assetDetailInput(v){ok(exact(v,['asset','tab','page'])&&key(v.asset)&&pg(v.page)&&['overview','schedule','history','journals'].includes(v.tab),'Invalid asset detail query');return v;}
+export function assetDetailInput(v){ok(exact(v,['asset','tab','page'])&&key(v.asset)&&pg(v.page)&&['overview','custody','schedule','history','journals'].includes(v.tab),'Invalid asset detail query');return v;}
 export function assetDetailView(db,a,v,cap,all=false){assetDetailInput(v);
  const row=db.rows('SELECT * FROM a_asset WHERE tenant=? AND id=?',a.tenant,v.asset)[0];ok(row,'Unknown asset');
  const info=project(db.rows(registerSQL+' AND x.id=?',a.tenant,a.tenant,v.asset)[0]),input=JSON.parse(row.input),result=JSON.parse(row.result),events=db.rows('SELECT id,kind,period,journal,actor,created,input,result FROM a_asset_event WHERE tenant=? AND asset=? ORDER BY rowid',a.tenant,v.asset).map(e=>({...e,input:JSON.parse(e.input),result:JSON.parse(e.result)}));
  const byPeriod=new Map(events.filter(e=>e.kind==='Depreciation').map(e=>[e.period,e]));
  let rows=[];
  if(v.tab==='schedule')rows=result.schedule.map(p=>({...p,accumulatedMinor:input.openingAccumulatedMinor+p.accumulatedMinor,posted:byPeriod.has(p.period),event:byPeriod.get(p.period)?.id??null,journal:byPeriod.get(p.period)?.journal??null,status:byPeriod.has(p.period)?'Posted':info.status==='Disposed'?'Cancelled':p.date<=today()?'Due':'Planned'}));
+ if(v.tab==='custody')rows=assetProfileHistory(db,a,v.asset);
  if(v.tab==='history')rows=[{id:row.id,kind:'Acquisition',input,result:{bookMinor:result.openingBookMinor},journal:row.journal,actor:row.actor,created:row.created},...events].reverse();
  if(v.tab==='journals')rows=[row,...events].filter(e=>e.journal).flatMap(e=>{const j=readJournal(db,a,e.journal);ok(j,'Missing asset journal');return j.lines.map(l=>({journal:j.id,date:j.date,event:e.id,account:l.account,debit:l.debit,credit:l.credit}));});
- return {asset:{...info,input,companyName:result.companyName,disposal:events.find(e=>e.kind==='Dispose')??null},tab:v.tab,rows:paginated(rows,v.page,all),capabilities:cap,asOf:today()};}
+ return {asset:{...info,profile:assetProfile(db,a,v.asset),input,companyName:result.companyName,disposal:events.find(e=>e.kind==='Dispose')??null},tab:v.tab,rows:paginated(rows,v.page,all),capabilities:cap,asOf:today()};}
 export function assetLookups(db,a,v,cap){
  ok((cap.register||cap.dispose)&&exact(v,['query','page'])&&query(v.query)&&pg(v.page),'Permission denied');
  const accounts=db.rows("SELECT g.code,g.name,g.root,g.control,c.kind assetControl FROM g_account g LEFT JOIN a_asset_control c ON c.tenant=g.tenant AND c.account=g.code WHERE g.tenant=? AND g.active=1 ORDER BY g.code",a.tenant);
