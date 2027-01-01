@@ -54,7 +54,7 @@ with sync_playwright() as pw:
    nav.locator('button[data-view="'+v+'"]').first.click()
   expect(page.get_by_role('heading',name={'sales':'المبيعات التجارية','purchases':'المشتريات','contacts':'العملاء والموردون','inventory':'المخزون والجرد','payments':'المدفوعات','accounting':'المحاسبة','settings':'الإعدادات','quotes':'عروض الأسعار','salesOrders':'أوامر البيع','purchaseOrders':'أوامر الشراء'}[v],exact=True)).to_be_visible()
   if v=='contacts':expect(page.locator('.contact-metrics')).to_be_visible()
-  elif v in ('sales','inventory'):expect(page.locator('.sales-metrics')).to_be_visible()
+  elif v in ('sales','purchases','inventory'):expect(page.locator('.sales-metrics')).to_be_visible()
   else:expect(page.locator('.insights')).to_be_visible()
  go('contacts');page.get_by_role('button',name='إضافة جهة').click()
  form=page.locator('#screen form')
