@@ -1,5 +1,6 @@
 import test from 'node:test';import assert from 'node:assert/strict';import {nodeStore} from '../src/node-store.mjs';
 import {initializeWorkspace,saveCompany,saveParty,saveItem,issueInvoice,issueAllocatedPayment,createWorkspaceAccount,postWorkspaceJournal,workspaceAccountingView,workspaceAccountingDetail,issueWorkspaceExpense,workspaceExport,restoreWorkspace} from '../app/workspace.mjs';
+import {accountingPage} from '../app/accounting-view.mjs';
 import {accountingCSV,accountingPrint,accountingDetailPrint} from '../app/accounting-print.mjs';
 const a={tenant:'WS-00000001-0000-4000-8000-000000000000',login:'owner',role:'owner'},b={...a,tenant:'WS-00000002-0000-4000-8000-000000000000'};
 test('unified accounting views: opening, exact GL, source links, trial, income, position, VAT, cash and protected journals',()=>{
@@ -22,6 +23,8 @@ test('unified accounting views: opening, exact GL, source links, trial, income, 
  const journals=v('journals').data;assert.ok(journals.rows.some(r=>r.id===sale.id&&r.source==='P'));assert.ok(journals.rows.some(r=>r.id===reversed.id&&r.source==='G'));
  for(const actor of [{...a,role:'sales'},{...a,roleProfile:{branchCodes:['MAIN'],viewModules:['accounting'],costs:true,profits:true}},{...a,entitlement:{managed:true,modules:['pos'],canWrite:true}}])assert.throws(()=>workspaceAccountingView(db,actor,{}),/Permission/);
  assert.throws(()=>workspaceAccountingDetail(db,b,{source:'G',id:journal.id}),/Complete company|Unknown/);
+ const cfg=workspaceAccountingView(db,a,{}).company;
+ for(const tab of ['overview','chart','journals','ledger','reports','presentation','budgets'])for(const report of tab==='reports'?['trial','income','position','equity','cash','vat']:['trial'])for(const query of ['',journal.id,'missing'])for(const page of [1,99999]){const q={tab,report,account:'1105',from:'2027-01-02',to:'2027-01-31',query,page};assert.deepEqual(accountingPage(db,a,cfg,q),accountingPage(db,a,cfg,q,false,{legacy:true}),JSON.stringify(q));}
  const archive=workspaceExport(db,a);restoreWorkspace(db,b,archive);assert.deepEqual(workspaceAccountingView(db,b,{tab:'reports',report:'trial',from:'2027-01-02',to:'2027-01-31'}).accounting.metrics,v('reports','trial').metrics);
  }finally{db.close();}
 });

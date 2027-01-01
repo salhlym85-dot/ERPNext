@@ -34,14 +34,24 @@ export function accountingInput(v,company){
  const q={tab:v.tab??'overview',from:v.from??company.open_from,to:v.to??company.open_to,account:v.account??'',query:v.query??'',page:v.page??1,root:v.root??'',report:v.report??'trial',cashScope:v.cashScope??'current'};
  ok(['overview','chart','journals','ledger','reports','bank','fiscal','presentation','budgets'].includes(q.tab)&&iso(q.from)&&iso(q.to)&&q.from<=q.to&&(!q.account||accountKey(q.account))&&typeof q.query==='string'&&q.query.length<=120&&Number.isSafeInteger(q.page)&&q.page>=1&&q.page<=100000&&(!q.root||ROOTS.includes(q.root))&&['trial','income','position','equity','cash','vat'].includes(q.report)&&['current','comparative'].includes(q.cashScope),'Invalid accounting query');q.query=q.query.trim();return q;
 }
-function allAccounts(db,a,q){
- const rows=db.rows(CTE+`SELECT code,label,root,control,COALESCE(SUM(CASE WHEN date<? THEN debit-credit ELSE 0 END),0) opening,
+function allAccounts(db,a,q,legacy=false){
+ const accounts=db.rows('SELECT code,name,root,control,active FROM g_account WHERE tenant=? ORDER BY code',a.tenant),lookup=new Map(accounts.map(ac=>[ac.code,ac])),labels=new Map(accounts.map(ac=>[ac.code+' - '+ac.name,ac]));
+ const rows=legacy?db.rows(CTE+`SELECT code,label,root,control,COALESCE(SUM(CASE WHEN date<? THEN debit-credit ELSE 0 END),0) opening,
  COALESCE(SUM(CASE WHEN date>=? THEN debit ELSE 0 END),0) debit,COALESCE(SUM(CASE WHEN date>=? THEN credit ELSE 0 END),0) credit,
  COALESCE(SUM(CASE WHEN date>=? AND closing=0 THEN debit ELSE 0 END),0) operatingDebit,COALESCE(SUM(CASE WHEN date>=? AND closing=0 THEN credit ELSE 0 END),0) operatingCredit
- FROM ledger GROUP BY code,label,root,control`,...args(a.tenant,q.to),q.from,q.from,q.from,q.from,q.from);
- ok(rows.every(r=>r.code&&ROOTS.includes(r.root)),'Invalid accounting ledger classification');const mapped=new Map(rows.map(r=>[r.code,r]));
- return db.rows('SELECT code,name,root,control,active FROM g_account WHERE tenant=? ORDER BY code',a.tenant).map(ac=>{
-  const x=mapped.get(ac.code)??{opening:0,debit:0,credit:0,operatingDebit:0,operatingCredit:0},opening=safe(x.opening),movement=signed(x),ending=safe(opening+movement);
+ FROM ledger GROUP BY code,label,root,control`,...args(a.tenant,q.to),q.from,q.from,q.from,q.from,q.from):db.rows(`SELECT 'P' source,l.account account,COALESCE(SUM(CASE WHEN d.date<? THEN l.debit-l.credit ELSE 0 END),0) opening,
+ COALESCE(SUM(CASE WHEN d.date>=? THEN l.debit ELSE 0 END),0) debit,COALESCE(SUM(CASE WHEN d.date>=? THEN l.credit ELSE 0 END),0) credit,
+ COALESCE(SUM(CASE WHEN d.date>=? THEN l.debit ELSE 0 END),0) operatingDebit,COALESCE(SUM(CASE WHEN d.date>=? THEN l.credit ELSE 0 END),0) operatingCredit
+ FROM p_doc d JOIN p_gl l ON l.tenant=d.tenant AND l.id=d.id WHERE d.tenant=? AND d.sealed=1 AND d.date<=? GROUP BY l.account
+ UNION ALL SELECT 'G',l.account,COALESCE(SUM(CASE WHEN j.date<? THEN l.debit-l.credit ELSE 0 END),0),
+ COALESCE(SUM(CASE WHEN j.date>=? THEN l.debit ELSE 0 END),0),COALESCE(SUM(CASE WHEN j.date>=? THEN l.credit ELSE 0 END),0),
+ COALESCE(SUM(CASE WHEN j.date>=? AND j.request NOT LIKE 'NEXT-FISCAL-CLOSE:%' THEN l.debit ELSE 0 END),0),COALESCE(SUM(CASE WHEN j.date>=? AND j.request NOT LIKE 'NEXT-FISCAL-CLOSE:%' THEN l.credit ELSE 0 END),0)
+ FROM g_journal j JOIN g_line l ON l.tenant=j.tenant AND l.id=j.id WHERE j.tenant=? AND j.sealed=1 AND j.date<=? GROUP BY l.account`,...Array(5).fill(q.from),a.tenant,q.to,...Array(5).fill(q.from),a.tenant,q.to);
+ const grouped=new Map();
+ for(const r of rows){const ac=legacy?lookup.get(r.code):r.source==='P'?labels.get(r.account):lookup.get(r.account);ok(ac&&ROOTS.includes(ac.root),'Invalid accounting ledger classification');const x=grouped.get(ac.code)??{opening:0,debit:0,credit:0,operatingDebit:0,operatingCredit:0};for(const k of Object.keys(x))x[k]=safe(x[k]+safe(r[k]));grouped.set(ac.code,x);}
+
+ return accounts.map(ac=>{
+  const x=grouped.get(ac.code)??{opening:0,debit:0,credit:0,operatingDebit:0,operatingCredit:0},opening=safe(x.opening),movement=signed(x),ending=safe(opening+movement);
   return {...ac,label:ac.code+' - '+ac.name,openingDebit:debit(opening),openingCredit:credit(opening),debit:safe(x.debit),credit:safe(x.credit),endingDebit:debit(ending),endingCredit:credit(ending),openingMinor:opening,endingMinor:ending,periodResultMinor:safe(x.operatingCredit-x.operatingDebit)};
  });
 }
@@ -53,7 +63,14 @@ function summary(rows){
 }
 function paginate(rows,page){const pages=Math.max(1,Math.ceil(rows.length/PAGE));page=Math.min(page,pages);return {rows:rows.slice((page-1)*PAGE,page*PAGE),count:rows.length,page,pages};}
 function sqlPage(db,sql,params,page,all=false){const n=db.rows('SELECT COUNT(*) n FROM ('+sql+')',...params)[0].n,pages=Math.max(1,Math.ceil(n/PAGE));page=Math.min(page,pages);return {rows:all?db.rows(sql,...params):db.rows(sql+' LIMIT ? OFFSET ?',...params,PAGE,(page-1)*PAGE),count:n,page,pages};}
-function journals(db,a,q,all=false){
+function journals(db,a,q,all=false,legacy=false){
+ if(!all&&!legacy){
+ const headers=`WITH headers AS (SELECT 'P' source,d.id,d.date,COALESCE(m.created,'') created,d.kind,COALESCE(m.party_code,'') reference,COALESCE(json_extract(m.party_json,'$.name'),'') memo,0 closing FROM p_doc d LEFT JOIN w_meta m ON m.tenant=d.tenant AND m.id=d.id WHERE d.tenant=? AND d.sealed=1 AND d.date BETWEEN ? AND ? AND EXISTS(SELECT 1 FROM p_gl l WHERE l.tenant=d.tenant AND l.id=d.id) UNION ALL SELECT 'G',j.id,j.date,j.created,j.kind,COALESCE(j.original,''),j.memo,CASE WHEN j.request LIKE 'NEXT-FISCAL-CLOSE:%' THEN 1 ELSE 0 END FROM g_journal j WHERE j.tenant=? AND j.sealed=1 AND j.date BETWEEN ? AND ? AND EXISTS(SELECT 1 FROM g_line l JOIN g_account ac ON ac.tenant=l.tenant AND ac.code=l.account WHERE l.tenant=j.tenant AND l.id=j.id))`,bound=[a.tenant,q.from,q.to,a.tenant,q.from,q.to,...Array(5).fill(q.query)],where=' FROM headers WHERE '+qmatch();
+ const count=db.rows(headers+' SELECT COUNT(*) n'+where,...bound)[0].n,pages=Math.max(1,Math.ceil(count/PAGE)),page=Math.min(q.page,pages),offset=(page-1)*PAGE,n=Math.min(PAGE,Math.max(0,count-offset)),tail=count-offset-n,reverse=tail<offset;
+ const rows=n?db.rows(headers+' SELECT *'+where+' ORDER BY '+(reverse?'date ASC,created ASC,source DESC,id ASC':'date DESC,created DESC,source ASC,id DESC')+' LIMIT ? OFFSET ?',...bound,n,reverse?tail:offset):[];if(reverse)rows.reverse();
+ const totals=new Map();for(const source of ['P','G']){const ids=rows.filter(r=>r.source===source).map(r=>r.id);if(!ids.length)continue;const table=source==='P'?'p_gl':'g_line',join=source==='G'?' JOIN g_account ac ON ac.tenant=l.tenant AND ac.code=l.account':'',sql='SELECT l.id,SUM(l.debit) debit,SUM(l.credit) credit,COUNT(*) lineCount FROM '+table+' l'+join+' WHERE l.tenant=? AND l.id IN ('+ids.map(()=>'?').join(',')+') GROUP BY l.id';for(const r of db.rows(sql,a.tenant,...ids))totals.set(source+':'+r.id,r);}
+ const manualIds=rows.filter(r=>r.source==='G').map(r=>r.id),reversed=new Set(manualIds.length?db.rows('SELECT original FROM g_journal WHERE tenant=? AND sealed=1 AND original IN ('+manualIds.map(()=>'?').join(',')+')',a.tenant,...manualIds).map(r=>r.original):[]);return {count,pages,page,rows:rows.map(r=>{const t=totals.get(r.source+':'+r.id);ok(t,'Invalid journal source');return {...r,debit:safe(t.debit),credit:safe(t.credit),lineCount:t.lineCount,reversed:r.source==='G'&&reversed.has(r.id)};})};
+ }
  const group=CTE+` SELECT source,id,date,created,kind,reference,memo,closing,EXISTS(SELECT 1 FROM g_journal rev WHERE rev.tenant=? AND rev.original=ledger.id AND rev.sealed=1) reversed,SUM(debit) debit,SUM(credit) credit,COUNT(*) lineCount FROM ledger WHERE date>=? AND ${qmatch()} GROUP BY source,id,date,created,kind,reference,memo,closing ORDER BY date DESC,created DESC,source,id DESC`,params=[...args(a.tenant,q.to),a.tenant,q.from,...Array(5).fill(q.query)];
  const p=sqlPage(db,group,params,q.page,all);return {...p,rows:p.rows.map(r=>({...r,reversed:r.source==='G'&&!!r.reversed}))};
 }
@@ -88,16 +105,16 @@ function reports(db,a,q,rows,metrics,all=false,state={policy:null,mappings:[],ca
  const {rows:discard,...classifiedSummary}=classification;
  return {report:'cash',...meta,rows:c.cash,opening:c.opening,closing:c.closing,net:c.net,receipts:sum(c.movements.filter(r=>r.netMinor>0),r=>r.netMinor),payments:-sum(c.movements.filter(r=>r.netMinor<0),r=>r.netMinor),internalTransfers:c.movements.filter(r=>r.nonCashLines===0&&r.cashDebit===r.cashCredit).length,movements:page,cashScope:q.cashScope==='comparative'&&priorClassification?'comparative':'current',...classifiedSummary,priorCash:priorCash?{opening:priorCash.opening,closing:priorCash.closing,net:priorCash.net,categories:priorClassification.categories,openingAdjustment:priorClassification.openingAdjustment,unclassifiedCount:priorClassification.unclassifiedCount,unclassifiedReceipts:priorClassification.unclassifiedReceipts,unclassifiedPayments:priorClassification.unclassifiedPayments}:null};
 }
-export function accountingPage(db,a,company,input,all=false){
+export function accountingPage(db,a,company,input,all=false,{legacy=false}={}){
  const q=accountingInput(input,company);
  if(q.tab==='budgets'){const accounts=db.rows("SELECT code,name,root,control,active FROM g_account WHERE tenant=? ORDER BY code",a.tenant);return {query:q,accounts,metrics:null,data:financialBudgetPage(db,{...a,capabilities:['budget:read',...((['owner','accountant'].includes(a.role)&&(!a.roleProfile||a.roleProfile.operations.includes('journal')))?['budget:write']:[])]},q,all)};}
- const rows=allAccounts(db,a,q),metrics=summary(rows),restricted=new Set(db.rows('SELECT account FROM h_payroll_control WHERE tenant=? UNION SELECT account FROM h_claim_control WHERE tenant=? UNION SELECT account FROM a_asset_control WHERE tenant=?',a.tenant,a.tenant,a.tenant).map(r=>r.account)),accounts=rows.map(({code,name,root,control,active})=>({code,name,root,control,active,manualAllowed:active===1&&['ordinary','cash','bank'].includes(control)&&!restricted.has(code)}));let data;
+ const rows=allAccounts(db,a,q,legacy),metrics=summary(rows),restricted=new Set(db.rows('SELECT account FROM h_payroll_control WHERE tenant=? UNION SELECT account FROM h_claim_control WHERE tenant=? UNION SELECT account FROM a_asset_control WHERE tenant=?',a.tenant,a.tenant,a.tenant).map(r=>r.account)),accounts=rows.map(({code,name,root,control,active})=>({code,name,root,control,active,manualAllowed:active===1&&['ordinary','cash','bank'].includes(control)&&!restricted.has(code)}));let data;
  if(q.tab==='chart'){const filtered=rows.filter(r=>(!q.root||r.root===q.root)&&(!q.query||r.label.toLowerCase().includes(q.query.toLowerCase())));data=all?{rows:filtered,count:filtered.length,page:1,pages:1}:paginate(filtered,q.page);}
- else if(q.tab==='journals')data=journals(db,a,q,all);
+ else if(q.tab==='journals')data=journals(db,a,q,all,legacy);
  else if(q.tab==='ledger')data=accountLedger(db,a,q,rows,all);
  else if(q.tab==='reports')data=reports(db,a,q,rows,metrics,all,reportingState(db,a,q.from,q.to));
  else if(q.tab==='presentation'){const r=reportingState(db,a,q.from,q.to);data={policy:r.policy,mappings:r.mappings,cashRevisionCount:r.cash.length};}
- else data={rows:rows.filter(r=>r.debit||r.credit||r.openingMinor).slice(0,10),recent:journals(db,a,{...q,query:'',page:1}).rows.slice(0,5)};
+ else data={rows:rows.filter(r=>r.debit||r.credit||r.openingMinor).slice(0,10),recent:journals(db,a,{...q,query:'',page:1},false,legacy).rows.slice(0,5)};
  return {query:q,accounts,metrics,data};
 }
 export function protectedJournalSource(db,a,id){
