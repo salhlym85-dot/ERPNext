@@ -60,7 +60,10 @@ function history(db,a,id,cap){
   const sql=table==='x_time'?'SELECT id,actor,created,input FROM x_time WHERE tenant=? AND project=?':'SELECT r.id,r.actor,r.created,r.input FROM x_time_void r JOIN x_time t ON t.tenant=r.tenant AND t.id=r.original WHERE r.tenant=? AND t.project=?';
   for(const r of db.rows(sql,a.tenant,id))events.push({...r,kind,details:JSON.parse(r.input)});
  }}
- return events.sort((x,y)=>y.created.localeCompare(x.created)||y.id.localeCompare(x.id)).map(({input,...r})=>{if(!cap.costs){const {budgetMinor,...details}=r.details;if(r.kind==='revision')delete details.reason;return {...r,details};}return r;});
+ // Audit sequence, not wall-clock ties or incomparable document prefixes,
+ // is the authoritative order of business events.
+ const seq=new Map(db.rows("SELECT entity,seq FROM w_audit WHERE tenant=? AND action IN('project.create','project.revise','project.status','project.assign','project.release','task.create','task.revise','task.status','time.record','time.void')",a.tenant).map(r=>[r.entity,r.seq]));
+ return events.map(r=>{const sequence=seq.get(r.id);ok(Number.isSafeInteger(sequence),'Missing project audit event');return {...r,sequence};}).sort((x,y)=>y.sequence-x.sequence).map(({input,...r})=>{if(!cap.costs){const {budgetMinor,...details}=r.details;if(r.kind==='revision')delete details.reason;return {...r,details};}return r;});
 }
 function financialDetail(db,a,p,report,v){
  const ledger=report.rows.filter(r=>r.allocations.some(x=>x.project===p.id)).sort(order).flatMap(r=>r.allocations.filter(x=>x.project===p.id).map(x=>({...readyLeg(r),assignedMinor:x.amountMinor,allocation:x.allocation,derived:x.derived,released:null,status:x.derived?'Derived':'Active',link:sourceLink(db,a,r)})));
