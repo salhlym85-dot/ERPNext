@@ -43,7 +43,7 @@ assert.equal((await data('pos-supervised',{action:'pos-cart-cancel',command:canc
 const c2=(await data('pos-cart',{requestId:'credit-cart',shift:s2.id,table:t2Table.id,customer:'NAMED',lines:[{item:'MEAL',quantity:'2'}]},cashier)).result;
 await data('pos-kitchen',{requestId:'credit-kitchen',cart:c2.id,expectedRevision:1},cashier);
 const checkout={requestId:'credit-checkout',cart:c2.id,expectedRevision:1,payments:[{method:'CASH',amountMinor:500,tenderedMinor:1000},{method:'CREDIT',amountMinor:1800,tenderedMinor:0}]};
-const concurrent=await Promise.all(Array.from({length:100},()=>req('pos-cart-checkout',checkout,cashier)));assert.ok(concurrent.every(r=>r.status===200));const all=await Promise.all(concurrent.map(r=>r.json()));assert.equal(all.filter(x=>!x.result.replayed).length,1);const receipt=JSON.parse(all[0].result.result).sale;
+const concurrent=await Promise.all(Array.from({length:100},()=>req('pos-cart-checkout',checkout,cashier)));assert.ok(concurrent.every(r=>r.status===200));const all=await Promise.all(concurrent.map(r=>r.clone().json()));assert.equal(all.filter(x=>!x.result.replayed).length,1);const receipt=JSON.parse(all[0].result.result).sale;
 assert.equal((await data('pos-detail',{id:receipt},cashier)).accountBalanceMinor,1800);
 const quote=await data('pos-refund-quote',{shift:s2.id,sale:receipt,lines:[{originalLineIndex:0,quantity:'1'}]},cashier);assert.equal(quote.totalMinor,1150);
 const refund={requestId:'credit-refund',shift:s2.id,sale:receipt,lines:[{originalLineIndex:0,quantity:'1'}],payments:[{method:'CREDIT',amountMinor:1150}],reason:'Returned'};
