@@ -1,3 +1,4 @@
+import {rentalDirectoryView,rentalDetailView,rentalLookups} from './rental-view.mjs';
 import {assetDirectoryView,assetDetailView,assetLookups} from './asset-view.mjs';
 import {projectDirectoryView,projectDetailView,projectCandidates,projectLookups} from './project-view.mjs';
 import {initializePayrollView,payrollList,payrollDetail,payrollSlip,payrollRoster,payrollAccounts,preparePayrollView,previewResult,confirmPayrollView,payrollCommandStatus,payrollPreviewSlip,cancelPayrollPreview,payrollPaymentDetail,payrollRegister,stagePayrollCommand,executePayrollCommand,cancelPayrollCommand,payrollApprovalQueue} from './payroll-view.mjs';
@@ -1048,6 +1049,14 @@ export function workspaceProjectDetail(db,a,v,all=false){const cap=projectScreen
 export function workspaceProjectCandidates(db,a,v){const cap=projectScreenCapabilities(a);company(db,a);return projectCandidates(db,a,v,cap);}
 export function workspaceProjectLookups(db,a,v){const cap=projectScreenCapabilities(a);company(db,a);return projectLookups(db,a,v,cap);}
 function rentalAuthority(a){need(a,'accounting');return {...a,capabilities:['rental:post']};}
+function rentalScreenVisible(a){return financial(a)&&(can(a,'accounting')||a.role==='viewer'&&!!a.roleProfile)&&hasModule(a,'rental')&&!scopedBranch(a)&&a.roleProfile?.costs!==false&&(!a.roleProfile||a.roleProfile.operations.includes('rental-read'));}
+function rentalScreenAuth(a){actor(a);ok(rentalScreenVisible(a),'Permission denied');}
+function rentalScreenCapabilities(a){rentalScreenAuth(a);const op=p=>!a.roleProfile||a.roleProfile.operations.includes(p),write=a.entitlement?.canWrite!==false&&can(a,'accounting');return {register:write&&op('rental-unit'),book:write&&op('rental-book'),event:write&&op('rental-event'),invoice:write&&op('rental-invoice'),print:op('print'),export:['owner','accountant'].includes(a.role)&&op('export')};}
+export function workspaceRentalView(db,a,v,all=false){const cap=rentalScreenCapabilities(a),base=salesBase(db,a);if(!base.company)return base;return {...base,rental:rentalDirectoryView(db,a,v,cap,all)};}
+export function workspaceRentalDetail(db,a,v,all=false){const cap=rentalScreenCapabilities(a);company(db,a);return rentalDetailView(db,a,v,cap,all);}
+export function workspaceRentalLookups(db,a,v){const cap=rentalScreenCapabilities(a);company(db,a);return rentalLookups(db,a,v,cap);}
+export function workspaceRentalInvoicePreview(db,a,id){const cap=rentalScreenCapabilities(a);ok(cap.print&&typeof id==='string'&&(db.rows('SELECT 1 FROM r_invoice WHERE tenant=? AND id=?',a.tenant,id).length||db.rows("SELECT 1 FROM p_doc d JOIN r_invoice i ON i.tenant=d.tenant AND i.id=json_extract(d.result,'$.original') WHERE d.tenant=? AND d.id=? AND d.sealed=1 AND d.kind IN('Sales Return','Sales Credit Note','Sales Debit Note')",a.tenant,id).length),'Permission denied');return workspacePrint(db,a,id);}
+
 function workspaceRentalMutation(db,a,v,op,action){
  const auth=rentalAuthority(a);company(db,a);
  return db.transaction(()=>{const r=op(nested(db),auth,v);if(!r.replayed)audit(db,a,action,r.id);return r;});
@@ -1055,7 +1064,7 @@ function workspaceRentalMutation(db,a,v,op,action){
 export function registerWorkspaceRentalUnit(db,a,v){return workspaceRentalMutation(db,a,v,registerRentalUnit,'rental.unit');}
 export function bookWorkspaceRental(db,a,v){return workspaceRentalMutation(db,a,v,bookRental,'rental.book');}
 export function operateWorkspaceRental(db,a,v){return workspaceRentalMutation(db,a,v,operateRental,'rental.event');}
-export function readWorkspaceRentals(db,a){return rentalState(db,rentalAuthority(a));}
+export function readWorkspaceRentals(db,a){rentalScreenAuth(a);return rentalState(db,{...a,capabilities:['rental:post']});}
 export function invoiceWorkspaceRental(db,a,v){
  const auth=rentalAuthority(a);company(db,a);
  return db.transaction(()=>{
@@ -1298,6 +1307,8 @@ export function workspaceHomeSource(db,a,input={},now=Date.now()){
  if(hasModule(a,'pos')&&(can(a,'sales')||can(a,'accounting')))base.posHome=POSHomeTotals(db,posAuthority(a));
  if(hrReadOperation(a,'hr-read')&&input.query===undefined){const h=hrDirectoryView(db,a,{date:new Date(now+10800000).toISOString().slice(0,10)});base.hrHome={active:h.summary.active};}
  if(payrollReadOperation(a)&&input.query===undefined){const today=new Date(now+10800000).toISOString().slice(0,10),scope=input.scope??'period';if(['period','today','month','all'].includes(scope)){const from=scope==='period'?c.open_from:scope==='today'?today:scope==='month'?today.slice(0,7)+'-01':'0001-01-01',to=scope==='period'?c.open_to:scope==='all'?'9999-12-31':today;const r=db.rows("SELECT COUNT(*) count,COALESCE(SUM(json_extract(r.result,'$.totals.netMinor')),0) amountMinor FROM h_payroll_run r JOIN g_journal j ON j.tenant=r.tenant AND j.id=r.id WHERE r.tenant=? AND j.date BETWEEN ? AND ? AND NOT EXISTS(SELECT 1 FROM h_payroll_void x JOIN g_journal q ON q.tenant=x.tenant AND q.id=x.id WHERE x.tenant=r.tenant AND x.original=r.id AND q.date<=?)",a.tenant,from,to,to)[0];base.payrollHome={scope,...r};}}
+ if(rentalScreenVisible(a)&&input.query!==undefined)base.rentalSearch=[...db.rows("SELECT c.id,c.created,json_extract(c.input,'$.from') date,u.number||' · '||json_extract(u.input,'$.name')||' · '||COALESCE(p.name,'') name FROM r_contract c JOIN r_unit u ON u.tenant=c.tenant AND u.id=c.unit LEFT JOIN w_party p ON p.tenant=c.tenant AND p.code=json_extract(c.input,'$.customer') AND p.kind='Customer' WHERE c.tenant=? ORDER BY c.id DESC",a.tenant).map(r=>({id:r.id,kind:'Rental',date:r.date,created:r.created,party:{name:r.name},totalMinor:null,view:'rental'})),...db.rows("SELECT id,number,created,json_extract(input,'$.name') name FROM r_unit WHERE tenant=? ORDER BY number",a.tenant).map(r=>({id:r.id,kind:'RentalUnit',date:r.created.slice(0,10),created:r.created,party:{name:r.number+' · '+r.name},totalMinor:null,view:'rental'}))];
+ if(rentalScreenVisible(a)&&input.query===undefined){const r=db.rows("SELECT COUNT(*) n FROM r_contract c WHERE c.tenant=? AND NOT EXISTS(SELECT 1 FROM r_event e WHERE e.tenant=c.tenant AND e.contract=c.id AND e.kind IN('Return','Cancel'))",a.tenant)[0];base.rentalHome={active:r.n};}
  if(assetScreenVisible(a)&&input.query!==undefined)base.assetSearch=db.rows("SELECT id,number,created,json_extract(input,'$.name') name,json_extract(input,'$.date') date FROM a_asset WHERE tenant=? ORDER BY number",a.tenant).map(x=>({id:x.id,kind:'Asset',date:x.date,created:x.created,party:{name:x.number+' · '+x.name},totalMinor:null,view:'assets'}));
  if(assetScreenVisible(a)&&input.query===undefined){const r=db.rows("SELECT COUNT(*) n FROM a_asset a WHERE a.tenant=? AND NOT EXISTS(SELECT 1 FROM a_asset_event e WHERE e.tenant=a.tenant AND e.asset=a.id AND e.kind='Dispose')",a.tenant)[0];base.assetHome={active:r.n};}
  if(projectScreenVisible(a)&&input.query!==undefined)base.projectSearch=projectMasterRows(db,projectAuthority(a)).map(p=>({id:p.id,kind:'Project',date:p.details.start,created:p.created,party:{name:p.number+' · '+p.details.name},totalMinor:null,view:'projects'}));
@@ -1396,8 +1407,8 @@ export function workspacePrint(db,a,id){
   const record=manufacturingRecord(db,manufacturingAuthority(a),id);return record?renderReferenceManufacturingRecord({...record,tenant:a.tenant},{tenant:a.tenant,capabilities:['print:preview']}):null;
  }
  if(id.startsWith('RCN-')){
-  if(!can(a,'accounting'))return null;
-  const record=rentalRecord(db,rentalAuthority(a),id);return record?renderReferenceRentalRecord(record,{tenant:a.tenant,capabilities:['print:preview']}):null;
+  try{rentalScreenAuth(a);}catch{return null;}
+  const record=rentalRecord(db,{...a,capabilities:['rental:post']},id);return record?renderReferenceRentalRecord(record,{tenant:a.tenant,capabilities:['print:preview']}):null;
  }
  const assetEvent=db.rows('SELECT * FROM a_asset_event WHERE tenant=? AND id=?',a.tenant,id)[0],asset=db.rows('SELECT * FROM a_asset WHERE tenant=? AND id=?',a.tenant,assetEvent?.asset??id)[0];
  if(asset){

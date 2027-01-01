@@ -32,7 +32,7 @@ export function registerRentalUnit(db,a,v,created=new Date().toISOString(),histo
  return db.transaction(()=>{const old=replay(db,a,'r_unit',v);if(old)return old;
   ok(db.rows('SELECT 1 FROM w_item WHERE tenant=? AND code=? AND stock=0',a.tenant,v.serviceItem).length,'Rental billing item must be a service');
   unitAvailable(db,a,v,historical);ok(!read(db,a,'r_unit','number',v.number.toUpperCase())&&(!v.asset||!read(db,a,'r_unit','asset',v.asset)),'Duplicate rental unit');
-  const id=next(db,a,'r_unit','RU-',1000);db.run('INSERT INTO r_unit VALUES(?,?,?,?,?,?,?,?)',a.tenant,id,v.number.toUpperCase(),v.requestId,v.asset,canonical(v),a.login,created);return {...read(db,a,'r_unit','id',id),replayed:false};
+  const id=next(db,a,'r_unit','RU-',99999999);db.run('INSERT INTO r_unit VALUES(?,?,?,?,?,?,?,?)',a.tenant,id,v.number.toUpperCase(),v.requestId,v.asset,canonical(v),a.login,created);return {...read(db,a,'r_unit','id',id),replayed:false};
  });
 }
 export function bookRental(db,a,v,created=new Date().toISOString(),historical=false){
@@ -42,7 +42,7 @@ export function bookRental(db,a,v,created=new Date().toISOString(),historical=fa
   ok(db.rows("SELECT 1 FROM w_party WHERE tenant=? AND code=? AND kind='Customer'",a.tenant,v.customer).length,'Unknown rental customer');
   if(v.project){const p=read(db,a,'x_project','id',v.project),s=db.rows('SELECT input FROM x_project_status WHERE tenant=? AND project=? ORDER BY id DESC LIMIT 1',a.tenant,v.project)[0];ok(p&&(historical||!s||JSON.parse(s.input).status==='Open')&&(!JSON.parse(p.input).customer||JSON.parse(p.input).customer===v.customer),'Unknown, closed or mismatched rental project');}
   validateRentalBooking(v.unit,v.from,v.to,contractsFor(db,a,v.unit));
-  const estimate=dailyRentalAmount(v.from,v.to,v.rateMinor),id=next(db,a,'r_contract','RCN-',1000);
+  const estimate=dailyRentalAmount(v.from,v.to,v.rateMinor),id=next(db,a,'r_contract','RCN-',99999999);
   db.run('INSERT INTO r_contract VALUES(?,?,?,?,?,?,?,?)',a.tenant,id,v.unit,v.requestId,canonical(v),canonical({...estimate,serviceItem:JSON.parse(unit.input).serviceItem}),a.login,created);
   return {...read(db,a,'r_contract','id',id),replayed:false};
  });
@@ -54,7 +54,7 @@ export function operateRental(db,a,v,created=new Date().toISOString(),historical
   if(v.kind==='Dispatch'){unitAvailable(db,a,unit,historical,v.date);validateRentalDispatch(c,v.date,contractsFor(db,a,c.unit));result={dispatched:v.date};}
   else if(v.kind==='Return'){result=planRentalReturn(c,v.date);}
   else{ok(c.status==='Booked','Only undelivered booking may be cancelled');result={cancelled:v.date};}
-  const id=next(db,a,'r_event','RE-',3000);db.run('INSERT INTO r_event VALUES(?,?,?,?,?,?,?,?,?)',a.tenant,id,c.id,v.requestId,v.kind,canonical(v),canonical(result),a.login,created);return {...read(db,a,'r_event','id',id),replayed:false};
+  const id=next(db,a,'r_event','RE-',99999999);db.run('INSERT INTO r_event VALUES(?,?,?,?,?,?,?,?,?)',a.tenant,id,c.id,v.requestId,v.kind,canonical(v),canonical(result),a.login,created);return {...read(db,a,'r_event','id',id),replayed:false};
  });
 }
 export function rentalState(db,a){
