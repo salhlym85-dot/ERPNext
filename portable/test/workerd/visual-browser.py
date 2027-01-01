@@ -18,6 +18,13 @@ with sync_playwright() as pw:
   if width==1440:page.screenshot(path=str(out/f'{name}-full.png'),full_page=True)
   result=page.evaluate("""()=>({width:innerWidth,scrollWidth:document.documentElement.scrollWidth,heading:document.querySelector('#screen h1')?.textContent||document.title,buttons:[...document.querySelectorAll('button')].filter(x=>x.getClientRects().length&&getComputedStyle(x).visibility==='visible').map(x=>({text:x.innerText.trim()||x.getAttribute('aria-label')||'',width:Math.round(x.getBoundingClientRect().width),height:Math.round(x.getBoundingClientRect().height),disabled:x.disabled})),brokenImgs:[...document.images].filter(x=>x.getClientRects().length&&(!x.complete||!x.naturalWidth)).map(x=>x.getAttribute('src')),tables:[...document.querySelectorAll('#screen table')].map(x=>({width:x.offsetWidth,parent:x.parentElement.clientWidth,overflow:getComputedStyle(x.parentElement).overflowX}))})""")
   result['view']=name;metrics.append(result)
+  if os.getenv('NEXT_FILTER_PROOF') and width<=760:
+   filters=page.evaluate("""()=>[...document.querySelectorAll('form.workspace-filter-form')].filter(f=>f.getClientRects().length).map(f=>{const columns=getComputedStyle(f).gridTemplateColumns.split(' ').length,height=f.getBoundingClientRect().height,controls=[...f.querySelectorAll('input,select,button[type=submit]')].filter(x=>x.getClientRects().length).map(x=>{const r=x.getBoundingClientRect();return {name:x.name,width:r.width,height:r.height,left:r.left,right:r.right}});f.classList.remove('workspace-filter-form');const baseline=f.getBoundingClientRect().height;f.classList.add('workspace-filter-form');return {columns,height,baseline,controls}})""")
+   for f in filters:
+    assert f['columns']==2,(name,width,f)
+    assert f['height']<=f['baseline']+12,(name,width,f)
+    assert all(c['left']>=-1 and c['right']<=width+1 and c['height']>=40 for c in f['controls']),(name,width,f)
+   result['filterForms']=filters
   print(name,width,result['scrollWidth'],len(result['buttons']),len(result['brokenImgs']),flush=True)
  def go(v):
   page.set_viewport_size({'width':1440,'height':900})
