@@ -739,3 +739,5 @@ body:not(.launcher) .content{padding-block:14px}
 @media(min-width:1000px){.pos-editor-grid>section:last-child{position:sticky;top:calc(var(--bar) + 10px);align-self:start}}
 
 .pos-category-tabs{display:flex;gap:6px;overflow-x:auto;scrollbar-width:thin;padding:3px 0 8px;flex-wrap:nowrap}.pos-category-tabs>.btn{flex:none;white-space:nowrap;min-height:34px;padding:6px 11px;font-size:12px}
+
+.hr-record-action{border:1px solid #ead9c9;border-radius:12px;padding:10px 14px;margin:9px 0;background:rgba(255,252,247,.78)}.hr-record-action>summary{cursor:pointer;font-weight:700;color:#78451f;padding:3px 0}.hr-record-action[open]>summary{margin-bottom:12px}.hr-record-action:focus-within{border-color:#a76c47}

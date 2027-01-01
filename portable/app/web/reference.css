@@ -46,5 +46,3 @@ thead th,table th{background:#f4e4cfbf;color:#694832}tbody tr:nth-child(even){ba
 .modulegrid .shortcut:nth-child(12) .module-icon{background-image:url(icon9.svg)!important}.modulegrid .shortcut:nth-child(12) .module-icon svg{display:none}
 .modulegrid .shortcut:nth-child(13) .module-icon{background-image:url(icon10.svg)!important}.modulegrid .shortcut:nth-child(13) .module-icon svg{display:none}
 .modulegrid .shortcut:nth-child(14) .module-icon{background-image:url(icon11.svg)!important}.modulegrid .shortcut:nth-child(14) .module-icon svg{display:none}
-
-.hr-record-action{border:1px solid #ead9c9;border-radius:12px;padding:10px 14px;margin:9px 0;background:rgba(255,252,247,.78)}.hr-record-action>summary{cursor:pointer;font-weight:700;color:#78451f;padding:3px 0}.hr-record-action[open]>summary{margin-bottom:12px}.hr-record-action:focus-within{border-color:#a76c47}
