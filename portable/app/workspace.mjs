@@ -1,3 +1,4 @@
+import {documentRegister} from './document-register.mjs';
 import {manufacturingDirectoryView,manufacturingDetailView,manufacturingLookups,manufacturingSourceRecord} from './manufacturing-view.mjs';
 import {rentalDirectoryView,rentalDetailView,rentalLookups} from './rental-view.mjs';
 import {assetDirectoryView,assetDetailView,assetLookups} from './asset-view.mjs';
@@ -1072,6 +1073,16 @@ export function workspaceApprovalsView(db,a,v){
  if(kind==='payroll'){const x=workspacePayrollQueue(db,a,{page:v.page});source={rows:x.rows.map(r=>({token:r.token,preparer:r.preparer,month:r.month,totals:r.totals,expires:r.expires})),count:x.count,page:x.page,pages:x.pages};}
  if(kind==='fiscal'){const rows=fiscalState(db,a).periods.filter(p=>!p.financiallyClosed&&p.to<new Date(Date.now()+10800000).toISOString().slice(0,10)),count=rows.length,pages=Math.max(1,Math.ceil(count/25)),page=Math.min(v.page,pages);source={rows:rows.slice((page-1)*25,page*25),count,pages,page};}
  return {...base,approvals:{kind,available,counts,...source}};
+}
+// The register is a virtual read-only view. Every source follows the
+// original role, plan, field visibility and branch attribution.
+export function workspaceDocumentsView(db,a,v,all=false){
+ actor(a);const op=x=>!a.roleProfile||a.roleProfile.operations.includes(x),f=financial(a),unscoped=!scopedBranch(a),sales=(f||a.role==='sales')&&hasModule(a,'sales'),purchasing=(f||a.role==='purchasing')&&hasModule(a,'purchasing'),accounting=f&&unscoped&&hasModule(a,'accounting')&&a.roleProfile?.costs!==false&&a.roleProfile?.profits!==false;
+ const cap={sales,purchasing,payments:f&&(sales||purchasing),inventory:f&&hasModule(a,'inventory'),stockCosts:f&&a.roleProfile?.costs!==false,pos:hasModule(a,'pos')&&(can(a,'sales')||can(a,'accounting'))&&op('pos-read'),posAdmin:can(a,'accounting'),accounting,confirmations:accounting&&(sales||purchasing)&&op('confirmation-list'),expenses:f&&unscoped&&hasModule(a,'expenses'),claims:claimOperation(a,'claim-read'),expenseFiles:op('expense-attachment'),payroll:payrollReadOperation(a),hr:hrReadOperation(a,'hr-read')&&hrReadOperation(a,'hr-file-read'),projects:projectScreenVisible(a),assets:assetScreenVisible(a),rental:rentalScreenVisible(a),manufacturing:manufacturingScreenVisible(a),print:op('print'),export:['owner','accountant'].includes(a.role)&&op('export')};
+ if(all)ok(all==='print'?cap.print:cap.export,'Permission denied');
+ const base=salesBase(db,a);if(!base.company)return base;
+ const scoped=branchScopedReadStore(db,a),scope={document:id=>unscoped||branchScopeAllows(a,businessDocumentBranches(scoped,a,id)),pos:id=>unscoped||branchScopeAllows(a,posDocumentBranches(scoped,a,id)),warehouse:id=>warehouseAllowedByBranch(db,a,id)};
+ return {...base,documentRegister:documentRegister(db,a,v,cap,scope,all)};
 }
 function rentalAuthority(a){need(a,'accounting');return {...a,capabilities:['rental:post']};}
 function rentalScreenVisible(a){return financial(a)&&(can(a,'accounting')||a.role==='viewer'&&!!a.roleProfile)&&hasModule(a,'rental')&&!scopedBranch(a)&&a.roleProfile?.costs!==false&&(!a.roleProfile||a.roleProfile.operations.includes('rental-read'));}
