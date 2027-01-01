@@ -1,6 +1,6 @@
 import test from 'node:test';import assert from 'node:assert/strict';import {WorkspaceReadCache} from '../app/workspace-read-cache.mjs';
 import {nodeStore} from '../src/node-store.mjs';
-import {initializeWorkspace,saveCompany,saveParty,saveItem,createWorkspacePOSTerminal,setWorkspacePOSPrice,openWorkspacePOSShift,saveWorkspacePOSCatalog,workspacePOSViewSource,workspacePOSProductPage,createWorkspacePOSCart,postWorkspacePOSSale} from '../app/workspace.mjs';
+import {initializeWorkspace,saveCompany,saveParty,saveItem,createWorkspacePOSTerminal,setWorkspacePOSPrice,openWorkspacePOSShift,saveWorkspacePOSCatalog,workspacePOSViewSource,workspacePOSProductPage,workspacePOSMasterLookup,createWorkspacePOSCart,postWorkspacePOSSale} from '../app/workspace.mjs';
 const a={tenant:'WS-00000001-0000-4000-8000-000000000000',login:'owner',role:'owner'},cashier={...a,login:'cashier',role:'sales'},other={...a,login:'other',role:'sales'},date='2027-01-01';
 test('large priced POS catalog returns bounded pages, exact current barcode and shift price, preserves checkout totals',()=>{const db=nodeStore();try{
  initializeWorkspace(db);saveCompany(db,a,{name:'POS',legalName:'POS',vat:'',city:'',openFrom:date,openTo:'2027-12-31',taxRateBps:1500});saveParty(db,a,{code:'WALK',kind:'Customer',name:'Walk-in',vat:'',city:''});
@@ -12,4 +12,15 @@ test('large priced POS catalog returns bounded pages, exact current barcode and 
  assert.equal(workspacePOSProductPage(db,cashier,{...q,category:'مواد'}).total,1);assert.deepEqual(workspacePOSProductPage(db,cashier,{...q,exact:true,query:'last210'}).rows,last.rows);assert.throws(()=>workspacePOSProductPage(db,other,q),/Permission/);
  const cache=new WorkspaceReadCache({maxBytes:1024*1024}),warm=workspacePOSProductPage(db,cashier,q,{readCache:cache});assert.deepEqual(warm,first);saveWorkspacePOSCatalog(db,a,{requestId:'cat2',item:'P210',expectedRevision:1,category:'جديد',barcode:'LAST210'});assert.equal(workspacePOSProductPage(db,cashier,{...q,category:'جديد'},{readCache:cache}).total,1);
  const cart=createWorkspacePOSCart(db,cashier,{requestId:'cart',shift:shift.id,table:null,customer:null,lines:[{item:'P210',quantity:'1'}]});assert.ok(cart.id);assert.equal(workspacePOSViewSource(db,cashier,{page:1,mode:'till'}).items[0].code,'P210');const sale=postWorkspacePOSSale(db,cashier,{requestId:'sale',shift:shift.id,customer:null,lines:[{item:'P210',quantity:'1'}],payments:[{method:'CASH',amountMinor:357,tenderedMinor:357}]});assert.equal(JSON.parse(sale.result).totalMinor,357);
+ }finally{db.close();}});
+
+test('large POS settings and till customer selectors remain bounded and POS-only scopes cannot inspect suppliers or edit prices',()=>{const db=nodeStore();try{
+ initializeWorkspace(db);saveCompany(db,a,{name:'POS',legalName:'POS',vat:'',city:'',openFrom:date,openTo:'2027-12-31',taxRateBps:1500});
+ for(let i=0;i<151;i++){const n=String(i).padStart(3,'0');saveItem(db,a,{code:'I'+n,name:'صنف '+i,stock:false,wholeUnit:true,warehouse:''});saveParty(db,a,{code:'C'+n,kind:'Customer',name:'عميل '+i,vat:'',city:''});}saveParty(db,a,{code:'PRIVATE-S',kind:'Supplier',name:'Private Supplier',vat:'',city:''});
+ const term=createWorkspacePOSTerminal(db,a,{requestId:'term',number:'T',name:'Till',warehouse:'MAIN',customer:'C150',taxInclusive:true,operators:['cashier'],methods:[{method:'CASH',kind:'Cash',account:'1102'}]});
+ saveWorkspacePOSCatalog(db,a,{requestId:'catalog',item:'I150',expectedRevision:0,category:'قسم',barcode:'BAR150'});
+ const settings=workspacePOSViewSource(db,a,{page:1,mode:'settings'});assert.equal(settings.pos.itemLookup,true);assert.equal(settings.items.length,100);assert.equal(settings.pos.customerLookup,true);assert.equal(settings.parties.length,101);assert.ok(settings.parties.some(p=>p.code==='C150'));
+ const found=workspacePOSMasterLookup(db,a,{type:'item',query:'صنف ١٥٠',page:1});assert.equal(found.rows[0].barcode,'BAR150');assert.throws(()=>workspacePOSMasterLookup(db,cashier,{type:'item',query:'I150',page:1}),/Permission/);
+ const posOnly={...cashier,entitlement:{managed:true,modules:['pos'],canWrite:true}};assert.equal(workspacePOSMasterLookup(db,posOnly,{type:'party',query:'عميل ١٥٠',page:1}).rows[0].code,'C150');assert.equal(workspacePOSMasterLookup(db,posOnly,{type:'party',query:'PRIVATE-S',page:1}).total,0);
+ setWorkspacePOSPrice(db,a,{requestId:'price',terminal:term.id,item:'I150',date,priceMinor:100});const sh=openWorkspacePOSShift(db,cashier,{requestId:'shift',terminal:term.id,date,openingCashMinor:0});const till=workspacePOSViewSource(db,posOnly,{page:1,mode:'till'});assert.equal(till.pos.customerLookup,true);assert.ok(till.parties.some(p=>p.code==='C150'));assert.ok(sh.id);
  }finally{db.close();}});

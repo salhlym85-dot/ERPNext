@@ -1233,14 +1233,18 @@ export function workspacePOSHistoryCSV(db,a,query){ok(hasModule(a,'pos'),'Permis
 export function workspacePOSViewSource(db,a,query){
  posAuthority(a);ok(hasModule(a,'pos'),'Permission denied');const base=salesBase(db,a),pos=POSScreenPage(db,posAuthority(a),query);if(!base.company)return {...base,pos};
  const admin=can(a,'profile'),mode=query.mode??'full',master=admin&&['settings','full'].includes(mode),selling=['till','full'].includes(mode),config=['settings','full'].includes(mode),priced=[...new Set(pos.prices.map(p=>p.item))];
- const products=master?itemRows(db,a):selling?db.rows('SELECT code,name,stock,whole,warehouse FROM w_item WHERE tenant=? AND code IN(SELECT value FROM json_each(?)) ORDER BY code',a.tenant,JSON.stringify(priced)):[],catalog=new Map((master||selling?POSCatalog(db,posAuthority(a),master?null:priced):[]).map(r=>[r.item,r]));
+ const rawMaster=master?(mode==='full'?itemRows(db,a):db.rows('SELECT code,name,stock,whole,warehouse FROM w_item WHERE tenant=? ORDER BY code LIMIT 101',a.tenant)):[],products=master?(mode==='full'?rawMaster:rawMaster.slice(0,100)):selling?db.rows('SELECT code,name,stock,whole,warehouse FROM w_item WHERE tenant=? AND code IN(SELECT value FROM json_each(?)) ORDER BY code',a.tenant,JSON.stringify(priced)):[],catalog=new Map((master||selling?POSCatalog(db,posAuthority(a),master?products.map(i=>i.code):priced):[]).map(r=>[r.item,r]));if(master&&mode!=='full'&&rawMaster.length>100)pos.itemLookup=true;
  base.items=products.map(i=>({code:i.code,name:i.name,stock:!!i.stock,wholeUnit:!!i.whole,warehouse:i.warehouse,category:catalog.get(i.code)?.category??'',barcode:catalog.get(i.code)?.barcode??'',catalogRevision:catalog.get(i.code)?.revision??0}));
- if(selling||config)base.parties=db.rows("SELECT code,kind,name FROM w_party WHERE tenant=? AND kind='Customer' ORDER BY code",a.tenant);
+ if(selling||config){const all=db.rows("SELECT code,kind,name FROM w_party WHERE tenant=? AND kind='Customer' ORDER BY code"+(mode==='full'?'':' LIMIT 101'),a.tenant);base.parties=mode==='full'?all:all.slice(0,100);if(mode!=='full'&&all.length>100){pos.customerLookup=true;const selected=[...new Set([...pos.terminals.map(t=>JSON.parse(t.input).customer),...pos.carts.map(c=>c.current.customer)].filter(Boolean))].filter(code=>!base.parties.some(p=>p.code===code));if(selected.length)base.parties.push(...db.rows("SELECT code,kind,name FROM w_party WHERE tenant=? AND kind='Customer' AND code IN(SELECT value FROM json_each(?)) ORDER BY code",a.tenant,JSON.stringify(selected)));}}
  if(selling||config)base.warehouses=db.rows('SELECT code,name FROM w_warehouse WHERE tenant=? ORDER BY code',a.tenant);
  base.posAccounts=(config||mode==='shifts')&&can(a,'accounting')&&!scopedBranch(a)&&a.roleProfile?.costs!==false?db.rows("SELECT code,name,control FROM g_account WHERE tenant=? AND active=1 AND root='Asset' AND control IN('cash','bank') ORDER BY code",a.tenant):[];
  return {...base,pos};
 }
 
+export function workspacePOSMasterLookup(db,a,v){
+ const auth=posAuthority(a);ok(hasModule(a,'pos'),'Permission denied');ok(v?.type!=='item'||can(a,'profile')&&!scopedBranch(a),'Permission denied');
+ const page=boundedMasterLookup(db,a,v,'Customer');if(v.type==='item'){const catalog=new Map(POSCatalog(db,auth,page.rows.map(r=>r.code)).map(r=>[r.item,r]));page.rows=page.rows.map(r=>({...r,category:catalog.get(r.code)?.category??'',barcode:catalog.get(r.code)?.barcode??'',catalogRevision:catalog.get(r.code)?.revision??0}));}return page;
+}
 export function workspacePOSProductPage(db,a,v,options={}){posAuthority(a);ok(hasModule(a,'pos'),'Permission denied');return POSProductPage(db,posAuthority(a),v,options);}
 export function postWorkspacePOSSale(db,a,v,cart=false){
  ok(cart||!String(v?.requestId??'').startsWith('pos-cart:'),'Reserved POS draft checkout request');
@@ -1478,9 +1482,10 @@ export function workspaceSalesFormSource(db,a,purchase=false,selection={}){
  const printed=companyPrintProfile(db,a.tenant);base.printDefaults=printed?{quoteValidityDays:printed.quoteValidityDays,quotation:printed.quotation,salesOrder:printed.salesOrder,purchaseOrder:printed.purchaseOrder,invoice:printed.invoice}:null;
  return base;
 }
-export function workspaceCommercialMasterLookup(db,a,v,purchase=false){
- salesActor(a,purchase);ok(allKeys(v,['type','query','page'])&&['item','party'].includes(v.type)&&typeof v.query==='string'&&v.query.length<=120&&Number.isSafeInteger(v.page)&&v.page>=1&&v.page<=100000,'Invalid commercial master lookup');
- const item=v.type==='item',kind=purchase?'Supplier':'Customer',params=item?[a.tenant]:[a.tenant,kind],fields=item?'code,name,stock,whole,warehouse':'code,kind,name,vat,city',from=item?' FROM w_item WHERE tenant=?':' FROM w_party WHERE tenant=? AND kind=?',raw="code||' '||name",q=normalizeSearch(v.query),size=50,sort=' ORDER BY code';
+export function workspaceCommercialMasterLookup(db,a,v,purchase=false){salesActor(a,purchase);return boundedMasterLookup(db,a,v,purchase?'Supplier':'Customer');}
+function boundedMasterLookup(db,a,v,kind){
+ ok(allKeys(v,['type','query','page'])&&['item','party'].includes(v.type)&&typeof v.query==='string'&&v.query.length<=120&&Number.isSafeInteger(v.page)&&v.page>=1&&v.page<=100000,'Invalid commercial master lookup');
+ const item=v.type==='item',params=item?[a.tenant]:[a.tenant,kind],fields=item?'code,name,stock,whole,warehouse':'code,kind,name,vat,city',from=item?' FROM w_item WHERE tenant=?':' FROM w_party WHERE tenant=? AND kind=?',raw="code||' '||name",q=normalizeSearch(v.query),size=50,sort=' ORDER BY code';
  const map=list=>item?list.map(r=>({code:r.code,name:r.name,stock:!!r.stock,wholeUnit:!!r.whole,warehouse:scopedBranch(a)&&r.warehouse&&!warehouseAllowedByBranch(db,a,r.warehouse)?'':r.warehouse})):list;
  let rows,total,page,pages;const unsafe=q&&db.rows('SELECT 1'+from+' AND '+sqlUnsupportedSearch(raw)+' LIMIT 1',...params).length;
  if(unsafe){const candidates=db.rows('SELECT '+fields+from+' AND (instr('+sqlSearchKey(raw)+',?)>0 OR '+sqlUnsupportedSearch(raw)+')'+sort,...params,q).filter(r=>normalizeSearch(r.code+' '+r.name).includes(q));total=candidates.length;pages=Math.max(1,Math.ceil(total/size));page=Math.min(v.page,pages);rows=candidates.slice((page-1)*size,page*size);}
