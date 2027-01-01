@@ -39,7 +39,7 @@ import {initializeNotifications,notificationInbox,markNotification,emitNotificat
 import {initializeCollaboration,sendInternalMessage,markInternalMessage,internalMessages,createNote,reviseNote,notesInbox} from './collaboration-engine.mjs';
 import {initializeSettings,settingsState,saveSettings,settingsHistory} from './settings-engine.mjs';
 import {initializePOSCarts,createPOSTable,createPOSCart,revisePOSCart,checkoutPOSCart,cancelPOSCart,dispatchPOSKitchen,POSCartState,POSKitchenRecord} from './pos-cart-engine.mjs';
-import {POSScreenPage,POSHomeTotals} from './pos-view.mjs';
+import {POSScreenPage,POSHomeTotals,POSHistoryCSV} from './pos-view.mjs';
 import {initializePOS,createPOSTerminal,setPOSPrice,openPOSShift,postPOSSale,postPOSRefund,closePOSShift,postPOSDrawer,postPOSSettlement,POSState,POSRecord,POSRefundQuote,POSOperationalSummary} from './pos-engine.mjs';
 import {initializePosting,postReferencePhysicalFulfillment,postReferencePhysicalReturn,postReferenceFulfillmentBilling,postReferenceFulfillmentCredit,postReferenceAllocatedPayment,postReferenceCreditAllocation,postReferenceCreditRefund,postReferenceAdvance,postReferencePaymentReversal,referenceAdvanceBalance,postReferenceInvoice,postReferencePriceNote,postReferenceReceipt,postReferenceSupplierPayment,postReferenceStockEntry,postReferenceReturn,invoiceOutstanding,referenceReturnBalance} from '../src/reference-posting.mjs';
 import {initializeAccountingView,accountingPage,accountingDetail,protectedJournalSource} from './accounting-view.mjs';
@@ -1185,6 +1185,7 @@ export function postWorkspacePOSSettlement(db,a,v){
 }
 export function closeWorkspacePOSShift(db,a,v){return posMutation(db,a,v,closePOSShift,'pos.close');}
 export function readWorkspacePOS(db,a){return POSState(db,posAuthority(a));}
+export function workspacePOSHistoryCSV(db,a,query){ok(hasModule(a,'pos'),'Permission denied');return POSHistoryCSV(db,posAuthority(a),query);}
 export function workspacePOSViewSource(db,a,query){
  posAuthority(a);ok(hasModule(a,'pos'),'Permission denied');const base=salesBase(db,a),pos=POSScreenPage(db,posAuthority(a),query);if(!base.company)return {...base,pos};
  const admin=can(a,'profile'),priced=new Set(pos.prices.map(p=>p.item));
@@ -1231,7 +1232,13 @@ export function checkoutWorkspacePOSCart(db,a,v){
 }
 export function dispatchWorkspacePOSKitchen(db,a,v){return posMutation(db,a,v,dispatchPOSKitchen,'pos.kitchen');}
 export function readWorkspacePOSCarts(db,a){return POSCartState(db,posAuthority(a));}
-export function workspacePOSDetail(db,a,id){ok(hasModule(a,'pos')&&branchScopeAllows(a,businessDocumentBranches(db,a,id)),'Permission denied');const record=POSRecord(db,posAuthority(a),id);ok(record,'Permission denied');return record;}
+export function workspacePOSDetail(db,a,id){
+ ok(hasModule(a,'pos')&&branchScopeAllows(a,businessDocumentBranches(db,a,id)),'Permission denied');const auth=posAuthority(a),record=POSRecord(db,auth,id);ok(record,'Permission denied');
+ if(!['Sale','Refund'].includes(record.kind))return record;
+ const refs=record.kind==='Sale'?db.rows('SELECT id FROM ps_refund WHERE tenant=? AND sale=? ORDER BY id',a.tenant,id):db.rows('SELECT sale id FROM ps_refund WHERE tenant=? AND id=?',a.tenant,id),related=[];
+ for(const ref of refs){if(!branchScopeAllows(a,businessDocumentBranches(db,a,ref.id)))continue;try{const r=POSRecord(db,auth,ref.id);if(r)related.push({id:r.id,kind:r.kind,date:r.date});}catch(e){if(e.message!=='Permission denied')throw e;}}
+ return {...record,related};
+}
 export function workspacePOSRefundQuote(db,a,v){ok(hasModule(a,'pos')&&branchScopeAllows(a,businessDocumentBranches(db,a,v?.sale)),'Permission denied');return POSRefundQuote(db,posAuthority(a),v);}
 function settingsAuthority(a){actor(a);return {...a,capabilities:['settings:read',...(can(a,'profile')?['settings:company']:[])]};}
 export function readWorkspaceSettings(db,a){const auth=settingsAuthority(a);return {...settingsState(db,auth),fiscal:company(db,a,false),fiscalLocked:a.role==='owner'?companyPolicyLocked(db,a):undefined};}

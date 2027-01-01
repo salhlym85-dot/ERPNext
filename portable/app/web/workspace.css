@@ -734,3 +734,6 @@ body:not(.launcher) .content{padding-block:14px}
 .inventory-linked-records{display:flex;flex-wrap:wrap;gap:7px}.inventory-history>div{border-inline-start:2px solid #b48158;padding-inline-start:12px;display:grid;gap:5px}.inventory-history span,.inventory-history small{color:#7e634f}
 @media(max-width:900px){.inventory-detail-grid.inventory-has-preview{grid-template-columns:minmax(0,1fr)}.inventory-detail-facts{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:420px){.inventory-detail-facts{grid-template-columns:minmax(0,1fr)}.inventory-detail-context .actions{width:100%}.inventory-detail-context .actions .btn{flex:1}}
+
+.pos-record-grid .inventory-detail-center>section{min-width:0}.pos-record-grid .document-preview-area iframe{height:clamp(440px,65vh,800px)}.pos-product{min-height:96px;transition:background .15s,border-color .15s;overflow-wrap:anywhere}.pos-product strong{font-size:14px}.pos-product span{font-weight:700;color:#8a4d2c}.pos-table strong{font-size:18px}.pos-table small{font-weight:600}.pos-toolbar .pos-recent-receipt{border-radius:13px;padding:8px 14px}
+@media(min-width:1000px){.pos-editor-grid>section:last-child{position:sticky;top:calc(var(--bar) + 10px);align-self:start}}

@@ -55,10 +55,16 @@ const quote=await data('pos-refund-quote',{shift:s2.id,sale:receipt,lines:[{orig
 const refund={requestId:'credit-refund',shift:s2.id,sale:receipt,lines:[{originalLineIndex:0,quantity:'1'}],payments:[{method:'CREDIT',amountMinor:1150}],reason:'Returned'};
 const credited=(await data('pos-supervised',{action:'pos-refund',command:refund,credential:{login:'posowner',key}},cashier)).result;
 assert.equal(JSON.parse(credited.result).payments[0].appliedMinor,1150);
-assert.equal((await data('pos-detail',{id:receipt},cashier)).accountBalanceMinor,650);
+const adjusted=await data('pos-detail',{id:receipt},cashier);assert.equal(adjusted.accountBalanceMinor,650);assert.ok(adjusted.related.some(x=>x.id===credited.id));assert.ok((await data('pos-detail',{id:credited.id},cashier)).related.some(x=>x.id===receipt));
 const collected=(await data('pos-settlement',{requestId:'collect',shift:s2.id,record:receipt,direction:'Collect',method:'MADA',amountMinor:650,reason:'Collected'},cashier)).result;
 assert.equal((await data('pos-detail',{id:receipt},cashier)).accountBalanceMinor,0);assert.equal((await req('print/'+collected.id,undefined,cashier)).status,200);
 const filtered=await data('pos-screen',{page:1,terminal:t2.id,query:receipt},cashier);assert.equal(filtered.pos.saleCount,1);assert.equal(filtered.pos.sales[0].id,receipt);assert.equal(filtered.pos.shifts[0].summary.expectedCashMinor,500);assert.equal(filtered.pos.shifts[0].summary.collectionMinor,650);
+const till=await data('pos-screen',{page:1,mode:'till'},cashier);assert.equal(till.pos.sales.length,0);assert.equal(till.pos.refunds.length,0);assert.ok(till.pos.prices.length&&till.pos.tables.length&&till.pos.shifts.some(x=>x.id===s2.id));
+const hq={page:1,mode:'history',terminal:t2.id,query:receipt,from:date,to:date},hist=await data('pos-screen',hq,cashier);assert.equal(hist.pos.saleCount,1);assert.equal(hist.pos.sales[0].business_day,date);assert.equal(hist.pos.carts.length,0);assert.equal(hist.pos.prices.length,0);
+assert.equal((await data('pos-screen',{...hq,from:'2026-01-01',to:'2026-01-01'},cashier)).pos.saleCount,0);
+assert.equal((await req('pos-screen',{...hq,from:'2026-02-30'},cashier)).status,409);
+const historyCSV=await req('pos-history-export',hq);assert.equal(historyCSV.status,200);const csvText=await historyCSV.text();assert.ok(csvText.includes(receipt)&&csvText.includes('23.00'));assert.equal((await req('pos-history-export',hq,cashier)).status,403);assert.equal((await req('pos-history-export',hq,foreign)).status,403);
+const preview=await req('commercial-preview/'+receipt,undefined,cashier);assert.equal(preview.status,200);assert.equal(preview.headers.get('x-frame-options'),'SAMEORIGIN');assert.match(await preview.text(),/width:58mm/);assert.equal((await req('commercial-preview/'+receipt,undefined,foreign)).status,404);
 assert.equal((await req('pos-detail',{id:receipt},foreign)).status,403);assert.equal((await req('pos-screen',{page:1,terminal:t2.id},foreign)).status,403);
 if(process.env.NEXT_BROWSER_PROOF==='1'){const r=await promisify(execFile)('python3',[join(here,'pos-cashier-browser.py'),String(await mf.ready).replace('0.0.0.0','127.0.0.1')],{env:{...process.env,NEXT_POS_KEY:key,NEXT_CASHIER_KEY:cashierKey},timeout:150000});console.log(r.stdout);}
 const archive=await data('export',undefined);assert.equal(archive.payload.schemaVersion,45);await data('restore',archive,foreign);assert.equal((await data('pos-detail',{id:receipt},foreign)).accountBalanceMinor,0);
