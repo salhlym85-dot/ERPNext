@@ -49,3 +49,62 @@ test('rental invoice posts actual service once, exact VAT and project revenue; a
  assert.throws(()=>db.run('DELETE FROM r_invoice WHERE tenant=?',owner.tenant),/Immutable/);
  }finally{db.close();target.close();bad.close();}
 });
+
+test('periodic daily invoices post once, reconcile final quantity, preserve original history and restore v73',()=>{
+ const db=nodeStore(),target=nodeStore(),bad=nodeStore();try{
+ setup(db);initializeWorkspace(target);initializeWorkspace(bad);const owner2={...owner,tenant:'WS-00000002-0000-4000-8000-000000000000'};
+ const u=registerWorkspaceRentalUnit(db,owner,{requestId:'unit-progress',number:'EQ-2',name:'Equipment',asset:null,serviceItem:'RENT'});
+ const b=bookWorkspaceRental(db,owner,{requestId:'book-progress',unit:u.id,customer:'C',project:null,from:'2026-12-01',to:'2026-12-10',rateMinor:12345});
+ operateWorkspaceRental(db,owner,{requestId:'dispatch-progress',contract:b.id,kind:'Dispatch',date:'2026-12-03',reason:'Delivered'});
+ const cmd={requestId:'progress-1',contract:b.id,date:'2026-12-05',through:'2026-12-05',actualQuantity:null,usageReference:'Signed attendance'};
+ const first=invoiceWorkspaceRental(db,owner,cmd);assert.equal(JSON.parse(first.result).netMinor,37035);assert.equal(invoiceWorkspaceRental(db,owner,cmd).replayed,true);
+ assert.throws(()=>invoiceWorkspaceRental(db,owner,{...cmd,requestId:'dup'}),/already billed/);
+ operateWorkspaceRental(db,owner,{requestId:'return-progress',contract:b.id,kind:'Return',date:'2026-12-08',reason:'Returned'});
+ assert.equal(invoiceWorkspaceRental(db,owner,cmd).replayed,true);
+ const final=invoiceWorkspaceRental(db,owner,{requestId:'final-progress',contract:b.id,date:'2026-12-10'});assert.equal(JSON.parse(final.result).quantity,'3');assert.equal(JSON.parse(final.result).netMinor,37035);assert.equal(db.rows('SELECT COUNT(*) n FROM p_doc')[0].n,2);
+ assert.throws(()=>invoiceWorkspaceRental(db,owner,{requestId:'final-repeat',contract:b.id,date:'2026-12-10'}),/finally billed/);
+ assert.equal(db.rows('SELECT COUNT(*) n FROM p_stock')[0].n,0);
+ const archive=workspaceExport(db,owner);assert.equal(archive.schemaVersion,73);assert.equal(archive.data.r_progress.length,2);
+ restoreWorkspace(target,owner2,archive);assert.equal(target.rows('SELECT COUNT(*) n FROM r_progress')[0].n,2);
+ const tamper=structuredClone(archive);tamper.data.r_progress[0].result=JSON.stringify({...JSON.parse(first.result),netMinor:100});assert.throws(()=>restoreWorkspace(bad,owner2,tamper),/rental archive event parity/);
+ }finally{db.close();target.close();bad.close();}
+});
+
+import {workspaceRentalDetail,workspaceRentalInvoicePreview} from '../app/workspace.mjs';
+test('periodic measured invoice preview links actual service dates, project accounting and excess usage correction',()=>{
+ const db=nodeStore(),target=nodeStore();try{
+ setup(db);initializeWorkspace(target);
+ const project=createWorkspaceProject(db,owner,{requestId:'p-progress',number:'P2',name:'Project',customer:'C',start:'2026-01-01',end:'2026-12-31',budgetMinor:500000});
+ const u=registerWorkspaceRentalUnit(db,owner,{requestId:'unit-measured-progress',number:'EQ-3',name:'Equipment',asset:null,serviceItem:'RENT'});
+ const b=bookWorkspaceRental(db,owner,{requestId:'book-measured-progress',unit:u.id,customer:'C',project:project.id,from:'2026-12-01',to:'2026-12-10',rateMinor:12345,billingUnit:'hour',plannedQuantity:'8'});
+ operateWorkspaceRental(db,owner,{requestId:'dispatch-measured-progress',contract:b.id,kind:'Dispatch',date:'2026-12-03',reason:'Delivered'});
+ const first=invoiceWorkspaceRental(db,owner,{requestId:'progress-measured-1',contract:b.id,date:'2026-12-05',through:'2026-12-05',actualQuantity:'4',usageReference:'PRIVATE USAGE RECORD'});
+ const detail=()=>workspaceRentalDetail(db,owner,{kind:'contract',id:b.id,page:1});
+ assert.equal(detail().contract.billingStatus,'PartiallyBilled');assert.equal(detail().contract.progress[0].id,first.id);
+ const html=workspaceRentalInvoicePreview(db,owner,first.id);assert.match(html,/2026-12-03 — 2026-12-05/);assert.doesNotMatch(html,/PRIVATE USAGE RECORD/);
+ operateWorkspaceRental(db,owner,{requestId:'return-measured-progress',contract:b.id,kind:'Return',date:'2026-12-06',reason:'Returned',actualQuantity:'3',usageReference:'Signed final reading'});
+ assert.equal(detail().contract.billingStatus,'CorrectionRequired');assert.equal(detail().contract.remaining.excessQuantity,'1');
+ assert.throws(()=>invoiceWorkspaceRental(db,owner,{requestId:'final-measured-over',contract:b.id,date:'2026-12-07'}),/authorized correction/);
+ const credit=issueReturn(db,owner,{requestId:'adjust-progress',original:first.id,date:'2026-12-07',lines:[{originalLineIndex:0,quantity:'1'}]});
+ assert.equal(credit.calculation.netMinor,-12345);assert.equal(detail().contract.billingStatus,'Billed');
+ assert.equal(detail().adjustments[0].id,credit.id);assert.equal(reportWorkspaceProjects(db,owner,{from:'2026-01-01',to:'2026-12-31'}).projects[0].revenueMinor,37035);
+ const archive=workspaceExport(db,owner);const owner2={...owner,tenant:'WS-00000002-0000-4000-8000-000000000000'};restoreWorkspace(target,owner2,archive);
+ assert.equal(workspaceRentalDetail(target,owner2,{kind:'contract',id:b.id,page:1}).contract.billingStatus,'Billed');
+ assert.equal(reportWorkspaceProjects(target,owner2,{from:'2026-01-01',to:'2026-12-31'}).projects[0].revenueMinor,37035);
+ }finally{db.close();target.close();}
+});
+
+test('same-day measured final and interim use distinct document requests and archive restores both',()=>{
+ const db=nodeStore(),target=nodeStore();try{
+ setup(db);initializeWorkspace(target);
+ const u=registerWorkspaceRentalUnit(db,owner,{requestId:'same-unit',number:'EQ-SAME',name:'Measured',asset:null,serviceItem:'RENT'});
+ const b=bookWorkspaceRental(db,owner,{requestId:'same-book',unit:u.id,customer:'C',project:null,from:'2026-12-01',to:'2026-12-10',rateMinor:10000,billingUnit:'hour',plannedQuantity:'5'});
+ operateWorkspaceRental(db,owner,{requestId:'same-dispatch',contract:b.id,kind:'Dispatch',date:'2026-12-03',reason:'Delivered'});
+ const i=invoiceWorkspaceRental(db,owner,{requestId:'same-interim',contract:b.id,date:'2026-12-05',through:'2026-12-05',actualQuantity:'2',usageReference:'Measured prior usage'});
+ operateWorkspaceRental(db,owner,{requestId:'same-return',contract:b.id,kind:'Return',date:'2026-12-05',reason:'Returned',actualQuantity:'3',usageReference:'Final measured usage'});
+ const f=invoiceWorkspaceRental(db,owner,{requestId:'same-final',contract:b.id,date:'2026-12-05'});assert.notEqual(i.id,f.id);assert.equal(JSON.parse(f.result).quantity,'1');assert.equal(JSON.parse(f.result).from,'2026-12-05');
+ assert.equal(workspaceRentalDetail(db,owner,{kind:'contract',id:b.id,page:1}).contract.billingStatus,'Billed');
+ const archive=workspaceExport(db,owner),owner2={...owner,tenant:'WS-00000002-0000-4000-8000-000000000000'};restoreWorkspace(target,owner2,archive);
+ assert.equal(workspaceRentalDetail(target,owner2,{kind:'contract',id:b.id,page:1}).contract.progress.length,2);
+ }finally{db.close();target.close();}
+});

@@ -1,6 +1,6 @@
 // Browser-only recovery key generation; the automatic scheduler receives only
 // the public key. Standard RSA-OAEP/SHA-256 + AES-256-GCM envelope encryption.
-import {ARCHIVE_MAX_BYTES,verifyArchivePayload} from './archive-crypto.mjs?v=72';
+import {ARCHIVE_MAX_BYTES,verifyArchivePayload} from './archive-crypto.mjs?v=73';
 export const MONTHLY_FORMAT='NEXT-monthly-backup-v1',RECOVERY_FORMAT='NEXT-backup-recovery-key-v1',MONTHLY_MAX=Math.ceil((ARCHIVE_MAX_BYTES+16)/3)*4+4096;
 const enc=new TextEncoder(),dec=new TextDecoder('utf-8',{fatal:true}),iterations=600000;
 const ok=(v,m)=>{if(!v)throw Error(m);};

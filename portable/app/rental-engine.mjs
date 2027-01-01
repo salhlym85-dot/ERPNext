@@ -1,7 +1,8 @@
 // Operational daily equipment rental, separate from fiscal invoicing.
 // A unit is either linked to an owned fixed asset or independently
 // managed (e.g. leased equipment). No inventory movement is fabricated.
-import {dailyRentalAmount,measuredRentalAmount,RENTAL_MEASURED_UNITS,validateRentalBooking,validateRentalDispatch,planRentalReturn} from './rental-calculation.mjs';
+import {dailyRentalAmount,measuredRentalAmount,RENTAL_MEASURED_UNITS,validateRentalBooking,validateRentalDispatch,planRentalReturn,planRentalInterim,planRentalFinalBalance} from './rental-calculation.mjs';
+import {emptyPrintDetails} from './commercial-print-data.mjs';
 const ok=(v,m)=>{if(!v)throw Error(m);};
 const key=v=>typeof v==='string'&&/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,95}$/.test(v);
 const txt=(v,max=120)=>typeof v==='string'&&v.trim()===v&&v.length>0&&v.length<=max&&!/[\u0000-\u001f\u007f]/.test(v);
@@ -15,7 +16,12 @@ const schema=[
  "CREATE TABLE IF NOT EXISTS r_event(tenant TEXT NOT NULL,id TEXT NOT NULL,contract TEXT NOT NULL,request TEXT NOT NULL,kind TEXT NOT NULL CHECK(kind IN('Dispatch','Return','Cancel')),input TEXT NOT NULL,result TEXT NOT NULL,actor TEXT NOT NULL,created TEXT NOT NULL,PRIMARY KEY(tenant,id),UNIQUE(tenant,request),UNIQUE(tenant,contract,kind),FOREIGN KEY(tenant,contract) REFERENCES r_contract(tenant,id)) STRICT",
   "CREATE TABLE IF NOT EXISTS r_invoice(tenant TEXT NOT NULL,id TEXT NOT NULL,contract TEXT NOT NULL,request TEXT NOT NULL,input TEXT NOT NULL,result TEXT NOT NULL,actor TEXT NOT NULL,created TEXT NOT NULL,PRIMARY KEY(tenant,id),UNIQUE(tenant,contract),UNIQUE(tenant,request),FOREIGN KEY(tenant,contract) REFERENCES r_contract(tenant,id),FOREIGN KEY(tenant,id) REFERENCES p_doc(tenant,id)) STRICT",
  "CREATE TRIGGER IF NOT EXISTS r_invoice_valid BEFORE INSERT ON r_invoice WHEN NOT EXISTS(SELECT 1 FROM p_doc d JOIN r_event e ON e.tenant=d.tenant AND e.contract=NEW.contract AND e.kind='Return' WHERE d.tenant=NEW.tenant AND d.id=NEW.id AND d.kind='Sales Invoice' AND d.sealed=1 AND d.date>=json_extract(e.input,'$.date') AND json_extract(d.result,'$.calculation.netMinor')=json_extract(e.result,'$.amountMinor')) BEGIN SELECT RAISE(ABORT,'Invalid rental invoice source'); END",
- ...['r_unit','r_contract','r_event','r_invoice'].flatMap(t=>["CREATE TRIGGER IF NOT EXISTS "+t+"_update BEFORE UPDATE ON "+t+" BEGIN SELECT RAISE(ABORT,'Immutable rental history'); END","CREATE TRIGGER IF NOT EXISTS "+t+"_delete BEFORE DELETE ON "+t+" BEGIN SELECT RAISE(ABORT,'Immutable rental history'); END"]),
+ "CREATE TABLE IF NOT EXISTS r_progress(tenant TEXT NOT NULL,id TEXT NOT NULL,contract TEXT NOT NULL,request TEXT NOT NULL,kind TEXT NOT NULL CHECK(kind IN('Interim','Final')),through TEXT NOT NULL,input TEXT NOT NULL,result TEXT NOT NULL,actor TEXT NOT NULL,created TEXT NOT NULL,PRIMARY KEY(tenant,id),UNIQUE(tenant,request),UNIQUE(tenant,contract,through,kind),FOREIGN KEY(tenant,contract) REFERENCES r_contract(tenant,id),FOREIGN KEY(tenant,id) REFERENCES p_doc(tenant,id)) STRICT",
+ "CREATE INDEX IF NOT EXISTS r_progress_contract ON r_progress(tenant,contract,through)",
+ "CREATE TRIGGER IF NOT EXISTS r_progress_valid BEFORE INSERT ON r_progress WHEN NOT EXISTS(SELECT 1 FROM p_doc d WHERE d.tenant=NEW.tenant AND d.id=NEW.id AND d.kind='Sales Invoice' AND d.sealed=1 AND d.date>=NEW.through AND json_extract(d.result,'$.calculation.netMinor')=json_extract(NEW.result,'$.netMinor')) OR EXISTS(SELECT 1 FROM r_invoice WHERE tenant=NEW.tenant AND contract=NEW.contract) OR EXISTS(SELECT 1 FROM r_progress WHERE tenant=NEW.tenant AND contract=NEW.contract AND (through>NEW.through OR through=NEW.through AND NEW.kind<>'Final' OR kind='Final')) BEGIN SELECT RAISE(ABORT,'Invalid rental progress invoice'); END",
+ "CREATE TRIGGER IF NOT EXISTS r_invoice_no_periods BEFORE INSERT ON r_invoice WHEN EXISTS(SELECT 1 FROM r_progress WHERE tenant=NEW.tenant AND contract=NEW.contract) BEGIN SELECT RAISE(ABORT,'Periodic rental requires remaining-usage reconciliation'); END",
+ "CREATE TRIGGER IF NOT EXISTS r_progress_event_evidence BEFORE INSERT ON r_progress WHEN NOT EXISTS(SELECT 1 FROM r_event e WHERE e.tenant=NEW.tenant AND e.contract=NEW.contract AND e.kind='Dispatch' AND json_extract(e.input,'$.date')<=json_extract(NEW.result,'$.from')) OR (NEW.kind='Final' AND NOT EXISTS(SELECT 1 FROM r_event e WHERE e.tenant=NEW.tenant AND e.contract=NEW.contract AND e.kind='Return' AND json_extract(e.input,'$.date')=NEW.through)) OR (NEW.kind='Interim' AND EXISTS(SELECT 1 FROM r_event e WHERE e.tenant=NEW.tenant AND e.contract=NEW.contract AND e.kind IN('Return','Cancel'))) BEGIN SELECT RAISE(ABORT,'Invalid periodic rental event evidence'); END",
+ ...['r_unit','r_contract','r_event','r_invoice','r_progress'].flatMap(t=>["CREATE TRIGGER IF NOT EXISTS "+t+"_update BEFORE UPDATE ON "+t+" BEGIN SELECT RAISE(ABORT,'Immutable rental history'); END","CREATE TRIGGER IF NOT EXISTS "+t+"_delete BEFORE DELETE ON "+t+" BEGIN SELECT RAISE(ABORT,'Immutable rental history'); END"]),
  "CREATE TRIGGER IF NOT EXISTS r_event_order BEFORE INSERT ON r_event WHEN (NEW.kind IN('Dispatch','Cancel') AND EXISTS(SELECT 1 FROM r_event WHERE tenant=NEW.tenant AND contract=NEW.contract)) OR (NEW.kind='Return' AND NOT EXISTS(SELECT 1 FROM r_event WHERE tenant=NEW.tenant AND contract=NEW.contract AND kind='Dispatch')) BEGIN SELECT RAISE(ABORT,'Invalid rental event chronology'); END"
 ];
 export function initializeRentals(db){db.transaction(()=>{for(const q of schema)db.run(q);});}
@@ -61,12 +67,14 @@ export function rentalState(db,a){
  auth(a);const units=db.rows('SELECT * FROM r_unit WHERE tenant=? ORDER BY number',a.tenant),byContract=new Map();
  for(const event of db.rows('SELECT * FROM r_event WHERE tenant=? ORDER BY id',a.tenant)){if(!byContract.has(event.contract))byContract.set(event.contract,[]);byContract.get(event.contract).push(event);}
  const invoices=new Map(db.rows('SELECT contract,id FROM r_invoice WHERE tenant=?',a.tenant).map(r=>[r.contract,r.id]));
- return {units,contracts:db.rows('SELECT * FROM r_contract WHERE tenant=? ORDER BY id',a.tenant).map(r=>contractState(db,a,r,{events:byContract.get(r.id)??[],invoice:invoices.get(r.id)??null}))};
+ const periods=new Map();for(const r of db.rows('SELECT contract,id,result FROM r_progress WHERE tenant=? ORDER BY through,kind DESC',a.tenant)){if(!periods.has(r.contract))periods.set(r.contract,[]);periods.get(r.contract).push({...JSON.parse(r.result),id:r.id});}
+ return {units,contracts:db.rows('SELECT * FROM r_contract WHERE tenant=? ORDER BY id',a.tenant).map(r=>{const c=contractState(db,a,r,{events:byContract.get(r.id)??[],invoice:invoices.get(r.id)??null}),progress=periods.get(r.id);return progress?{...c,progress}:c;})};
 }
 export function rentalRecord(db,a,id){
  auth(a);const r=read(db,a,'r_contract','id',id);if(!r)return null;
  const c=contractState(db,a,r),u=read(db,a,'r_unit','id',c.unit),plan=JSON.parse(r.result);
- return {...c,number:u.number,name:JSON.parse(u.input).name,plannedDays:plan.days,plannedMinor:plan.amountMinor,...(plan.billingUnit?{plannedQuantity:plan.quantity}:{})};
+ const progress=rentalProgressHistory(db,a,id).map(r=>({id:r.id,...r.evidence}));
+ return {...c,number:u.number,name:JSON.parse(u.input).name,plannedDays:plan.days,plannedMinor:plan.amountMinor,...(plan.billingUnit?{plannedQuantity:plan.quantity}:{}),...(progress.length?{progress}:{})};
 }
 export function rentalBillEvidence(db,a,id){
  auth(a);const r=read(db,a,'r_contract','id',id);ok(r,'Unknown rental contract');const c=contractState(db,a,r);
@@ -77,7 +85,7 @@ export function rentalBillEvidence(db,a,id){
 // Derive the invoice command from actual immutable return evidence.
 export function rentalInvoiceCommand(db,a,v){
  auth(a);ok(exact(v,['requestId','contract','date'])&&key(v.requestId)&&key(v.contract)&&date(v.date),'Invalid rental invoice');
- const e=rentalBillEvidence(db,a,v.contract);ok(v.date>=e.returned,'Rental invoice precedes actual return');
+ ok(!db.rows('SELECT 1 FROM r_progress WHERE tenant=? AND contract=? LIMIT 1',a.tenant,v.contract).length,'Periodic rental requires remaining-usage reconciliation');const e=rentalBillEvidence(db,a,v.contract);ok(v.date>=e.returned,'Rental invoice precedes actual return');
  const unitPrice=String(Math.floor(e.rateMinor/100))+'.'+String(e.rateMinor%100).padStart(2,'0');
  return {requestId:'rental:'+v.contract,kind:'Sales Invoice',date:v.date,party:e.customer,lines:[{item:e.serviceItem,quantity:e.billingUnit?e.quantity:String(e.days),unitPrice,...(e.billingUnit?{billingUnit:e.billingUnit}:{})}],discount:'0',included:false};
 }
@@ -94,4 +102,36 @@ export function linkRentalInvoice(db,a,v,id,created=new Date().toISOString()){
   db.run('INSERT INTO r_invoice VALUES(?,?,?,?,?,?,?,?)',a.tenant,id,v.contract,v.requestId,canonical(v),canonical({...e,invoice:id,taxMinor:result.calculation.taxMinor,totalMinor:result.calculation.totalMinor}),a.login,created);
   return {...read(db,a,'r_invoice','id',id),replayed:false};
  });
+}
+
+// Immutable periodic rental invoices coexist with the original one-invoice
+// return workflow. Old contracts and archives need no destructive migration.
+export function rentalProgressHistory(db,a,contract){
+ auth(a);return db.rows("SELECT * FROM r_progress WHERE tenant=? AND contract=? ORDER BY through,CASE kind WHEN 'Interim' THEN 0 ELSE 1 END",a.tenant,contract).map(r=>({...r,evidence:JSON.parse(r.result)}));
+}
+export function rentalProgressReplay(db,a,v){auth(a);return replay(db,a,'r_progress',v);}
+export function rentalProgressEvidence(db,a,v,asOf=new Date(Date.now()+10800000).toISOString().slice(0,10)){
+ auth(a);const interim=exact(v,['requestId','contract','date','through','actualQuantity','usageReference']),final=exact(v,['requestId','contract','date']);
+ ok((interim||final)&&key(v.requestId)&&key(v.contract)&&date(v.date),'Invalid periodic rental invoice');
+ const raw=read(db,a,'r_contract','id',v.contract);ok(raw,'Unknown rental contract');const c=contractState(db,a,raw),history=rentalProgressHistory(db,a,c.id);
+ ok(!c.invoice&&!history.some(r=>r.kind==='Final'),'Rental already finally billed');
+ const serviceItem=JSON.parse(raw.result).serviceItem,policy=db.rows('SELECT whole FROM w_item WHERE tenant=? AND code=? AND stock=0',a.tenant,serviceItem)[0];ok(policy,'Rental billing item must be a service');
+ const previous=history.map(r=>r.evidence);let slice;
+ if(interim){ok(date(v.through)&&v.date>=v.through&&v.date<=asOf&&txt(v.usageReference,256),'Invalid interim rental evidence or issue date');slice=planRentalInterim(c,previous,{through:v.through,actualQuantity:v.actualQuantity,asOf,wholeUnit:!!policy.whole});}
+ else{ok(history.length>0&&date(c.returned)&&v.date>=c.returned,'Final periodic rental requires return evidence');slice=planRentalFinalBalance(c,previous,{wholeUnit:!!policy.whole});ok(slice.status==='Remaining',slice.status==='FullyBilled'?'Rental usage fully billed':'Excess billing requires authorized correction');}
+ return {contract:c.id,customer:c.customer,project:c.project,serviceItem,periodKind:interim?'Interim':'Final',from:slice.from,to:slice.to,days:slice.days,billingUnit:slice.billingUnit,quantity:slice.quantity,rateMinor:slice.rateMinor,netMinor:slice.amountMinor,...(interim?{usageReference:v.usageReference}:{returned:c.returned})};
+}
+export function rentalProgressCommand(db,a,v,asOf){
+ const e=rentalProgressEvidence(db,a,v,asOf);
+ const unitPrice=String(Math.floor(e.rateMinor/100))+'.'+String(e.rateMinor%100).padStart(2,'0');
+ return {requestId:'rental:period:'+v.contract+':'+e.to+(e.periodKind==='Final'?':final':''),kind:'Sales Invoice',date:v.date,party:e.customer,lines:[{item:e.serviceItem,quantity:e.quantity,unitPrice,billingUnit:e.billingUnit}],discount:'0',included:false,printDetails:{...emptyPrintDetails(),reference:e.contract,intro:'فترة خدمة التأجير الفعلية / Actual rental service period: '+e.from+' — '+e.to}};
+}
+export function linkRentalProgress(db,a,v,id,created=new Date().toISOString(),asOf){
+ auth(a);
+ return db.transaction(()=>{const old=replay(db,a,'r_progress',v);if(old){ok(old.id===id,'Rental progress invoice conflict');return old;}
+ const command=rentalProgressCommand(db,a,v,asOf),e=rentalProgressEvidence(db,a,v,asOf),req=read(db,a,'w_request','request',command.requestId),doc=read(db,a,'p_doc','id',id),m=read(db,a,'w_meta','id',id);
+ ok(req&&req.doc===id&&req.payload===canonical(command)&&doc?.kind==='Sales Invoice'&&doc.sealed===1&&doc.date===v.date&&m?.party_code===e.customer&&m.party_kind==='Customer'&&m.actor===a.login,'Invalid rental progress invoice evidence');
+ const result=JSON.parse(doc.result);ok(result.calculation.netMinor===e.netMinor&&!db.rows('SELECT 1 FROM p_stock WHERE tenant=? AND id=?',a.tenant,id).length,'Rental progress invoice amount or stock mismatch');
+ db.run('INSERT INTO r_progress VALUES(?,?,?,?,?,?,?,?,?,?)',a.tenant,id,v.contract,v.requestId,e.periodKind,e.to,canonical(v),canonical({...e,invoice:id,taxMinor:result.calculation.taxMinor,totalMinor:result.calculation.totalMinor}),a.login,created);
+ return {...read(db,a,'r_progress','id',id),replayed:false};});
 }

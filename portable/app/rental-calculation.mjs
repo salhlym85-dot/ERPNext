@@ -45,3 +45,53 @@ export function planRentalReturn(contract,day,usage=null){
  if(contract.billingUnit){ok(usage&&typeof usage.quantity==='string'&&typeof usage.wholeUnit==='boolean','Measured rental return requires actual billed quantity');return {...measuredRentalAmount(contract.dispatched,day,contract.rateMinor,contract.billingUnit,usage.quantity,usage.wholeUnit),returned:day,late:day>contract.to};}
  ok(usage===null,'Unexpected measured rental quantity');return {...dailyRentalAmount(contract.dispatched,day,contract.rateMinor),returned:day,late:day>contract.to};
 }
+
+// Billing periods are inclusive actual service dates and are separate from the
+// invoice issuance date. Use fixed precision for measured quantities, never
+// a JS float. An interim billing slice may be created only after service has
+// elapsed; a final reconciliation never silently re-invoices earlier usage.
+const SCALE=1000000n;
+function quantityTicks(value){
+ ok(typeof value==='string'&&/^\d{1,10}(?:\.\d{1,6})?$/.test(value),'Invalid rental billing quantity');
+ const [whole,fraction='']=value.split('.'),n=BigInt(whole)*SCALE+BigInt(fraction.padEnd(6,'0'));ok(n<=1000000000n*SCALE,'Rental billing quantity limit');return n;
+}
+function quantityText(n){ok(n>=0n&&n<=1000000000n*SCALE,'Rental billing quantity limit');const rest=(n%SCALE).toString().padStart(6,'0').replace(/0+$/,'');return (n/SCALE).toString()+(rest?'.'+rest:'');}
+function nextDay(d){return new Date(Date.parse(d)+86400000).toISOString().slice(0,10);}
+function progressHistory(contract,history){
+ ok(date(contract.dispatched)&&Array.isArray(history),'Invalid rental progress history');
+ let from=contract.dispatched,ticks=0n,last=null;
+ for(const entry of history){
+  const sameDayFinal=contract.billingUnit&&contract.billingUnit!=='day'&&entry?.periodKind==='Final'&&last&&entry.from===last&&entry.to===last;ok(entry&&(entry.from===from||sameDayFinal)&&date(entry.to)&&entry.to>=entry.from,'Discontinuous rental billing period');
+  const quantity=quantityTicks(entry.quantity);ok(quantity>0n,'Invalid billed rental quantity');
+  if(!contract.billingUnit||contract.billingUnit==='day')ok(quantity===BigInt(rentalDays(from,entry.to))*SCALE,'Invalid billed daily duration');
+  ok(entry.billingUnit===(contract.billingUnit??'day'),'Rental billing unit mismatch');ticks+=quantity;quantityText(ticks);last=entry.to;from=nextDay(entry.to);
+ }
+ return {from,ticks,last};
+}
+export function planRentalInterim(contract,history,{through,actualQuantity=null,asOf,wholeUnit=false}){
+ ok(contract?.status==='Dispatched'&&date(through)&&date(asOf)&&through<=asOf,'Rental interim service not yet elapsed or unavailable');
+ const previous=progressHistory(contract,history),from=previous.from;ok(through>=from,'Rental service period already billed');
+ rentalDays(contract.dispatched,through);
+ const measured=contract.billingUnit&&contract.billingUnit!=='day';
+ ok(measured?typeof actualQuantity==='string':actualQuantity===null,'Measured quantity required only for measured rental');
+ const result=measured?measuredRentalAmount(from,through,contract.rateMinor,contract.billingUnit,actualQuantity,wholeUnit):dailyRentalAmount(from,through,contract.rateMinor);
+ const quantity=measured?quantityText(quantityTicks(actualQuantity)):String(result.days);
+ return {...result,from,to:through,billingUnit:contract.billingUnit??'day',quantity};
+}
+export function planRentalFinalBalance(contract,history,{wholeUnit=false,creditedQuantity='0'}={}){
+ ok(contract?.status==='Returned'&&contract.actual&&date(contract.returned),'Rental return evidence required');
+ const previous=progressHistory(contract,history),actual=contract.actual,billingUnit=contract.billingUnit??'day',total=quantityTicks(billingUnit==='day'?String(actual.days):actual.quantity);
+ const credited=quantityTicks(creditedQuantity),grossBalance=total-previous.ticks;
+ ok(credited<=previous.ticks,'Invalid credited rental quantity');
+ // Quantity credits correct excess billed usage; never silently convert them
+ // into a new period or re-invoice a returned quantity.
+ const balance=grossBalance+credited;
+ if(balance<0n)return {status:'CorrectionRequired',billingUnit,actualQuantity:quantityText(total),billedQuantity:quantityText(previous.ticks-credited),excessQuantity:quantityText(-balance)};
+ if(balance===0n)return {status:'FullyBilled',billingUnit,actualQuantity:quantityText(total),billedQuantity:quantityText(previous.ticks-credited),quantity:'0',amountMinor:0};
+ if(credited>0n)return {status:'CorrectionRequired',billingUnit,actualQuantity:quantityText(total),billedQuantity:quantityText(previous.ticks-credited),unbilledQuantity:quantityText(balance)};
+ const from=billingUnit!=='day'&&previous.last===contract.returned?contract.returned:previous.from;
+ if(from>contract.returned)return {status:'CorrectionRequired',billingUnit,actualQuantity:quantityText(total),billedQuantity:quantityText(previous.ticks-credited),unbilledQuantity:quantityText(balance)};
+ const quantity=quantityText(balance),result=billingUnit==='day'?dailyRentalAmount(from,contract.returned,contract.rateMinor):measuredRentalAmount(from,contract.returned,contract.rateMinor,billingUnit,quantity,wholeUnit);
+ if(billingUnit==='day')ok(String(result.days)===quantity,'Rental daily balance mismatch');
+ return {...result,status:'Remaining',billingUnit,from,to:contract.returned,quantity,actualQuantity:quantityText(total),billedQuantity:quantityText(previous.ticks)};
+}

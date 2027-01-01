@@ -170,7 +170,7 @@ export function monthlyBackupPanel(ctx){
   const first=E('div',null,'settings-preference-block');first.append(E('h4','1. إنشاء ملف مفتاح الاستعادة'),E('p','احفظ الملف المشفر وعبارة الحماية بشكل منفصل. لا يمكن استعادة النسخ الشهرية دون الملف والعبارة معًا.'));
   if(writeAccess())first.append(form([password('pass','عبارة حماية مفتاح الاستعادة'),password('confirmPass','تأكيد العبارة')],async(v,f)=>{
    const submit=f.querySelector('button[type=submit]');if(submit.disabled)return;submit.disabled=true;
-   try{if(v.pass!==v.confirmPass)throw Error('Mismatch');const {createRecoveryKeyFile}=await import('./monthly-backup-crypto.mjs?v=72');const raw=await createRecoveryKeyFile(v.pass);const id=JSON.parse(raw).keyId.slice(0,16);download('NEXT-recovery-'+id+'.nextkey',raw);control.status.textContent='تم تجهيز ملف المفتاح المشفر. احتفظ به ثم أعد اختياره لتفعيل الجدولة.';}
+   try{if(v.pass!==v.confirmPass)throw Error('Mismatch');const {createRecoveryKeyFile}=await import('./monthly-backup-crypto.mjs?v=73');const raw=await createRecoveryKeyFile(v.pass);const id=JSON.parse(raw).keyId.slice(0,16);download('NEXT-recovery-'+id+'.nextkey',raw);control.status.textContent='تم تجهيز ملف المفتاح المشفر. احتفظ به ثم أعد اختياره لتفعيل الجدولة.';}
    catch{control.status.textContent='تعذر إنشاء المفتاح. تحقق من تطابق العبارتين.';}finally{f.elements.pass.value='';f.elements.confirmPass.value='';submit.disabled=false;}
   },'إنشاء وتنزيل ملف المفتاح'));
   const second=E('div',null,'settings-preference-block');second.append(E('h4','2. تفعيل النسخ الشهرية'),E('p','تحقق من ملف المفتاح المحفوظ قبل التفعيل. إذا غيرت المفتاح، احتفظ بالمفاتيح القديمة لاستعادة النسخ السابقة.'));
@@ -178,7 +178,7 @@ export function monthlyBackupPanel(ctx){
    const fkey=field('keyFile','ملف مفتاح الاستعادة','','file');fkey.querySelector('input').accept='.nextkey,application/json';const acknowledge=checkField(E,'ack','احتفظت بنسخة آمنة من المفتاح وعبارة الحماية',false);
    second.append(form([fkey,password('keyPass','عبارة حماية المفتاح'),acknowledge],async(v,f)=>{
     const submit=f.querySelector('button[type=submit]');if(submit.disabled)return;submit.disabled=true;
-    try{if(!checkValue(f,'ack'))throw Error('Confirm');const file=f.elements.keyFile.files[0];if(!file||file.size>16384)throw Error('File');const {readRecoveryKeyFile,answerBackupChallenge}=await import('./monthly-backup-crypto.mjs?v=72'),key=await readRecoveryKeyFile(await file.text(),v.keyPass);f.elements.keyPass.value='';
+    try{if(!checkValue(f,'ack'))throw Error('Confirm');const file=f.elements.keyFile.files[0];if(!file||file.size>16384)throw Error('File');const {readRecoveryKeyFile,answerBackupChallenge}=await import('./monthly-backup-crypto.mjs?v=73'),key=await readRecoveryKeyFile(await file.text(),v.keyPass);f.elements.keyPass.value='';
      const challenge=await api('backup-challenge',{expectedRevision:plan.revision,spki:key.spki,keyId:key.keyId}),proof=await answerBackupChallenge(key.key,challenge.encrypted);
      await control.send('backup-configure',{requestId:crypto.randomUUID(),expectedRevision:plan.revision,enabled:true,spki:key.spki,keyId:key.keyId,challengeId:challenge.challengeId,proof});
     }catch{control.status.textContent='تعذر التحقق من المفتاح. تحقق من الملف والعبارة وتأكيد الحفظ.';}finally{f.elements.keyPass.value='';submit.disabled=false;}
