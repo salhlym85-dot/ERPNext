@@ -675,3 +675,6 @@ body:not(.launcher) .content{padding-block:14px}
 .document-center .document-context-fields>div{padding:6px 9px}
 .document-center .workspace-panel{padding:12px 15px}
 @media(max-width:760px){body:not(.launcher) .content{padding-block:10px}.document-center .document-progress-step{flex:1 0 80px}.document-center .document-context-fields{grid-template-columns:repeat(2,minmax(0,1fr))}}
+/* Mobile drawer must sit above its blocking scrim. The scrim remains below
+   the menu so taps on domain groups and their links never fall through. */
+@media(max-width:760px){body:not(.launcher) .rail{z-index:22}}
