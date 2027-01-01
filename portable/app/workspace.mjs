@@ -1438,18 +1438,22 @@ export function workspaceReadConfirmation(db,a,id){actor(a);return getBalanceCon
 export function workspaceRecordConfirmation(db,a,v){actor(a);workspaceReadConfirmation(db,a,v.id);return recordBalanceResponse(db,a,v,confirmationStatement(db,a),(action,id)=>audit(db,a,action,id));}
 // Stock screen reads only inventory evidence; no unrelated sales invoices,
 // payable allocations, HR or general-journal rows are hydrated.
-export function workspaceInventorySource(db,a){
+export function workspaceInventorySource(db,a,selection={}){
  actor(a);ok(hasModule(a,'inventory'),'Permission denied');const c=company(db,a,false),base={ok:true,user:{login:a.login,role:a.role,tenant:a.tenant},company:c,capabilities:CAP[a.role],items:[],parties:[],warehouses:[],documents:[],commercial:[],ledger:[],stocks:[],chart:[],journals:[],reservations:[],inventoryCounts:[],accounts:[]};if(!c)return base;
  const costs=financial(a)&&a.roleProfile?.costs!==false;
+ const tab=selection.tab??'all',exact=selection.id??null,detail=!!exact,wants=k=>tab==='all'||tab===k;
+ if(!detail){
+
  base.items=itemRows(db,a).map(r=>({code:r.code,name:r.name,stock:!!r.stock,wholeUnit:!!r.whole,warehouse:r.warehouse}));
  base.warehouses=db.rows("SELECT w.code,w.name,COALESCE(b.branch,'MAIN') branch FROM w_warehouse w LEFT JOIN w_branch_warehouse b ON b.tenant=w.tenant AND b.warehouse=w.code WHERE w.tenant=? ORDER BY w.code",a.tenant);
  const reserved=new Map(db.rows("SELECT json_extract(l.value,'$.item') item,json_extract(l.value,'$.warehouse') warehouse,SUM(CAST(json_extract(l.value,'$.change') AS INTEGER)) qty FROM w_reservation r,json_each(r.result,'$.lines') l WHERE r.tenant=? GROUP BY item,warehouse",a.tenant).map(r=>[JSON.stringify([r.item,r.warehouse]),r.qty]));
  base.stocks=db.rows('SELECT s.item,s.warehouse,s.balance_qty qty,s.balance_value value,s.rate,s.seq,s.date FROM p_stock s WHERE s.tenant=? AND s.seq=(SELECT MAX(x.seq) FROM p_stock x WHERE x.tenant=s.tenant AND x.item=s.item AND x.warehouse=s.warehouse) ORDER BY s.item,s.warehouse',a.tenant).map(r=>{const n=reserved.get(JSON.stringify([r.item,r.warehouse]))??0;return {...r,value:costs?r.value:null,rate:costs?r.rate:null,reserved:n,available:r.qty-n};});
- if(financial(a))base.documents=db.rows("SELECT d.id,d.kind,d.date,d.result,m.lines_json,m.actor,m.created,r.payload FROM p_doc d JOIN w_meta m ON m.tenant=d.tenant AND m.id=d.id JOIN w_request r ON r.tenant=d.tenant AND r.doc=d.id WHERE d.tenant=? AND d.sealed=1 AND d.kind='Stock Entry' ORDER BY d.date DESC,d.id DESC",a.tenant).map(r=>{const x=JSON.parse(r.result);return {id:r.id,kind:r.kind,date:r.date,party:{kind:'Internal'},lines:JSON.parse(r.lines_json),stockPurpose:x.purpose,stockMemo:JSON.parse(r.payload).memo,stockValueMinor:costs?x.valueMinor:null,stocks:x.stocks??[],gl:[],paymentAllocations:[]};});
- if(financial(a))base.inventoryCounts=db.rows('SELECT id,date,input,result FROM w_count WHERE tenant=? ORDER BY date DESC,id DESC',a.tenant).map(r=>({id:r.id,date:r.date,memo:JSON.parse(r.input).memo,...JSON.parse(r.result)}));
+ }
+ if(financial(a)&&wants('entries'))base.documents=db.rows("SELECT d.id,d.kind,d.date,d.result,m.lines_json,m.actor,m.created,r.payload FROM p_doc d JOIN w_meta m ON m.tenant=d.tenant AND m.id=d.id JOIN w_request r ON r.tenant=d.tenant AND r.doc=d.id WHERE d.tenant=? AND d.sealed=1 AND d.kind='Stock Entry'"+(exact?' AND d.id=?':'')+" ORDER BY d.date DESC,d.id DESC",a.tenant,...(exact?[exact]:[])).map(r=>{const x=JSON.parse(r.result);return {id:r.id,kind:r.kind,date:r.date,actor:r.actor,created:r.created,party:{kind:'Internal'},lines:JSON.parse(r.lines_json),stockPurpose:x.purpose,stockMemo:JSON.parse(r.payload).memo,stockValueMinor:costs?x.valueMinor:null,stocks:x.stocks??[],gl:[],paymentAllocations:[]};});
+ if(financial(a)&&wants('counts'))base.inventoryCounts=db.rows('SELECT id,date,input,result,actor,created FROM w_count WHERE tenant=?'+(exact?' AND id=?':'')+' ORDER BY date DESC,id DESC',a.tenant,...(exact?[exact]:[])).map(r=>({id:r.id,date:r.date,actor:r.actor,created:r.created,memo:JSON.parse(r.input).memo,...JSON.parse(r.result)}));
  if(hasModule(a,'sales')&&(financial(a)||a.role==='sales')){
-  base.reservations=db.rows('SELECT id,order_id,date,event,result,invoice_doc FROM w_reservation WHERE tenant=? ORDER BY date DESC,id DESC',a.tenant).map(r=>({id:r.id,order:r.order_id,date:r.date,event:r.event,invoice:r.invoice_doc,...JSON.parse(r.result)}));
-  base.commercial=db.rows("SELECT t.id,t.kind,t.date,t.party_json,t.lines_json FROM w_trade t WHERE t.tenant=? AND t.kind='Sales Order' AND NOT EXISTS(SELECT 1 FROM w_trade_link l WHERE l.tenant=t.tenant AND l.order_id=t.id) ORDER BY t.date DESC,t.id DESC",a.tenant).map(r=>({id:r.id,kind:r.kind,date:r.date,party:JSON.parse(r.party_json),lines:JSON.parse(r.lines_json),fulfillment:[]}));
+  if(wants('reservations'))base.reservations=db.rows('SELECT id,order_id,date,event,result,invoice_doc FROM w_reservation WHERE tenant=? ORDER BY date DESC,id DESC',a.tenant).map(r=>({id:r.id,order:r.order_id,date:r.date,event:r.event,invoice:r.invoice_doc,...JSON.parse(r.result)}));
+  if(wants('form'))base.commercial=db.rows("SELECT t.id,t.kind,t.date,t.party_json,t.lines_json FROM w_trade t WHERE t.tenant=? AND t.kind='Sales Order' AND NOT EXISTS(SELECT 1 FROM w_trade_link l WHERE l.tenant=t.tenant AND l.order_id=t.id) ORDER BY t.date DESC,t.id DESC",a.tenant).map(r=>({id:r.id,kind:r.kind,date:r.date,party:JSON.parse(r.party_json),lines:JSON.parse(r.lines_json),fulfillment:[]}));
  }
  return base;
 }

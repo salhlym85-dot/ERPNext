@@ -17,7 +17,7 @@ import {newPaymentUI,paymentQueryFor,renderPaymentScreen,clearPaymentDraft} from
 import {renderBankScreen} from './bank-screen.mjs?v=2';
 import {newAccountingUI,accountingQueryFor,renderAccountingScreen} from './accounting-screen.mjs?v=4';
 import {newPOSUI,renderPOSScreen} from "./pos-screen.mjs?v=2";
-import {renderInventoryScreen,newInventoryUI,inventoryQueryFor} from './inventory-screen.mjs?v=1';
+import {renderInventoryScreen,newInventoryUI,inventoryQueryFor} from './inventory-screen.mjs?v=2';
 'use strict';
 import {submissionCoordinator,FISCAL_PATHS} from './submission-state.mjs?v=fiscal12';
 import {modules,tradeTypes,tradeStatus,overview} from './overview.mjs';

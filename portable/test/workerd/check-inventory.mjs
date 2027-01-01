@@ -29,6 +29,10 @@ const detail=await data('inventory-detail',{type:'entry',id:transfer.id});assert
 const csv=await req('inventory-export',{...filter,tab:'catalog'});assert.equal(csv.status,200);assert.equal((await csv.text()).trim().split(/\r?\n/).length,32);
 const ledgerCSV=await req('stock-ledger-export',{item:'A',warehouse:'EW',from:'2026-01-01',to:date});assert.equal(ledgerCSV.status,200);assert.match(await ledgerCSV.text(),/25000/);
 assert.equal((await req('inventory-detail',{type:'entry',id:transfer.id},foreign)).status,403);
+const pvPath='inventory-preview?'+new URLSearchParams({type:'entry',id:transfer.id});const pv=await req(pvPath,undefined);assert.equal(pv.status,200);assert.equal(pv.headers.get('x-frame-options'),'SAMEORIGIN');assert.match(await pv.text(),/تحويل مخزني/);assert.equal((await req(pvPath,undefined,foreign)).status,403);assert.equal((await req(pvPath,undefined,'')).status,401);
+const print=await req('inventory-print?'+new URLSearchParams({type:'entry',id:transfer.id}),undefined);assert.equal(print.headers.get('x-frame-options'),'DENY');
+assert.ok(detail.record.actor&&detail.record.created);const counts=await data('inventory',{...filter,tab:'counts'});assert.ok(counts.inventory.rows.some(x=>x.id===count.id&&x.actor));const reservations=await data('inventory',{...filter,tab:'reservations'});assert.ok(reservations.inventory.rows.some(x=>x.order===sale.id));
+
 assert.equal((await req('inventory',filter,'')).status,401);
 assert.equal((await req('item',{code:'A',name:'Incorrect rename',stock:true,wholeUnit:true,warehouse:'EW',expected:'stale'})).status,409);
 await data('item',{code:'A',name:'Materials renamed',stock:true,wholeUnit:true,warehouse:'EW',expected:'Materials'});

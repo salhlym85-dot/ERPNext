@@ -98,7 +98,7 @@ export function unifiedReport(db,a,input,mode='preview'){
  } else if(r.mode==='payment'){
   const v={tab:r.tab,side:r.side??'All',query:q.query,party:'',from:q.from,to:q.to,asOf:q.to,page:q.page,status:q.status},d=workspacePaymentView(db,a,v,all).payments;set(paymentTableModel(d),r.tab==='aging'?d.aging:d.history);nativeCSV=()=>paymentCSV(d);nativePrint=()=>paymentPrint(company,d);source={view:'payments',options:v};links(r.tab==='aging'?d.aging.rows:d.history.rows,x=>link(r.tab==='aging'&&/(Invoice|Return|Credit Note|Debit Note)$/.test(x.kind)?x.partyKind==='Customer'?'sales':'purchases':'payments',x.id));
  } else if(r.mode==='inventory'){
-  const v={tab:r.tab,query:q.query,warehouse:q.selector,status:'All',page:q.page},st=sourceState(workspaceInventorySource(db,a)),controls=workspaceInventoryControls(db,a);
+  const v={tab:r.tab,query:q.query,warehouse:q.selector,status:'All',page:q.page},st=sourceState(workspaceInventorySource(db,a,{tab:v.tab})),controls=workspaceInventoryControls(db,a);
   let d=inventoryDirectory(st,controls,v,true,pageSize).inventory;
   if(r.tab!=='balances'){const rows=d.rows.filter(x=>x.date>=q.from&&x.date<=q.to),count=rows.length,pages=Math.max(1,Math.ceil(count/pageSize)),page=Math.min(q.page,pages);d={...d,rows:all?rows:rows.slice((page-1)*pageSize,page*pageSize),total:count,page,pages};}
   else if(!all){d={...d,rows:d.rows.slice((d.page-1)*pageSize,d.page*pageSize)};}

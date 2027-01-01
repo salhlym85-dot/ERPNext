@@ -164,9 +164,11 @@ export function branchScopedReadStore(db,a){
  const service=new Map(db.rows('SELECT * FROM w_service_branch WHERE tenant=?',a.tenant).map(r=>[r.source_type+':'+r.source_id,r]));
  return {...db,branchScopeCache:{tables,stock,warehouses,service,memo:new Map()}};
 }
-export function projectBranchState(db,a,state){
+export function projectBranchState(db,a,state,exact=false){
  if(!scopedBranch(a))return state;
- db=branchScopedReadStore(db,a);const allowed=b=>branchScopeAllows(a,b),memo=db.branchScopeCache.memo,allowedDoc=id=>{if(!memo.has(id))memo.set(id,businessDocumentBranches(db,a,id));return allowed(memo.get(id));},allowedTrade=id=>allowed(tradeBranches(db,a,id));
+ // For a single document detail, indexed source lookups avoid reading the
+ // complete tenant history merely to evaluate one branch grant.
+ if(!exact)db=branchScopedReadStore(db,a);const allowed=b=>branchScopeAllows(a,b),memo=db.branchScopeCache?.memo??new Map(),allowedDoc=id=>{if(!memo.has(id))memo.set(id,businessDocumentBranches(db,a,id));return allowed(memo.get(id));},allowedTrade=id=>allowed(tradeBranches(db,a,id));
  const warehouses=state.warehouses.filter(w=>warehouseAllowedByBranch(db,a,w.code)),ids=new Set(warehouses.map(w=>w.code));
  return {...state,warehouses,items:state.items.map(i=>({...i,warehouse:ids.has(i.warehouse)?i.warehouse:''})),
   documents:state.documents.filter(d=>allowedDoc(d.id)),

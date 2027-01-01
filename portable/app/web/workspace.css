@@ -723,3 +723,14 @@ body:not(.launcher) .content{padding-block:14px}
 .report-filter-panel .report-quick-dates{margin-top:5px}
 .report-filter-panel .report-quick-dates .btn{min-height:29px;padding:4px 9px}
 @media(max-width:600px){.reports-view .report-filter-panel .report-filters label{flex:1 1 42%;min-width:0}.reports-view .report-filter-panel .report-filters button[type=submit]{flex:1 1 100%}}
+
+/* Approved workbench, shared across fiscal and inventory documents. */
+.inventory-detail-grid{display:grid;grid-template-columns:minmax(0,1fr);gap:14px;align-items:start}
+.inventory-detail-grid.inventory-has-preview{grid-template-columns:minmax(0,1fr) minmax(280px,32%)}
+.inventory-detail-center{min-width:0;display:grid;gap:12px}
+.inventory-detail-context{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;padding:15px;background:#fffaf2;border:1px solid #e3d4c1;border-radius:15px}
+.inventory-detail-context>div:first-child{display:flex;align-items:center;flex-wrap:wrap;gap:8px}.inventory-document-id{font-size:19px;color:#563a28;direction:ltr;overflow-wrap:anywhere}
+.inventory-detail-facts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}.inventory-fact{background:#f7efe4;padding:10px;border-radius:10px;display:grid;gap:4px;overflow-wrap:anywhere}.inventory-fact small{color:#7e634f}
+.inventory-linked-records{display:flex;flex-wrap:wrap;gap:7px}.inventory-history>div{border-inline-start:2px solid #b48158;padding-inline-start:12px;display:grid;gap:5px}.inventory-history span,.inventory-history small{color:#7e634f}
+@media(max-width:900px){.inventory-detail-grid.inventory-has-preview{grid-template-columns:minmax(0,1fr)}.inventory-detail-facts{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:420px){.inventory-detail-facts{grid-template-columns:minmax(0,1fr)}.inventory-detail-context .actions{width:100%}.inventory-detail-context .actions .btn{flex:1}}
