@@ -1,4 +1,3 @@
-import {validateOffer,renderQuotation} from './quotation.mjs';
 import {reportsFor,REPORT_GROUPS} from './report-catalog.mjs';
 import {documentRegister} from './document-register.mjs';
 import {manufacturingDirectoryView,manufacturingDetailView,manufacturingLookups,manufacturingSourceRecord} from './manufacturing-view.mjs';
@@ -437,16 +436,13 @@ const TRADE_SERIES={'Quotation':'QT','Sales Order':'SO','Purchase Order':'PO'};
 function tradeNeeds(a,kind){ok(Object.hasOwn(TRADE_SERIES,kind),'Unsupported commercial document');need(a,kind==='Purchase Order'?'purchasing':'sales');}
 function tradeRow(db,a,id){return db.rows('SELECT * FROM w_trade WHERE tenant=? AND id=?',a.tenant,id)[0];}
 function tradeCalc(db,a,v,c){
- const keys=['requestId','kind','date','party','lines','discount','included','original'];
- if(Object.hasOwn(v,'offer'))keys.push('offer');
- ok(allKeys(v,keys)&&Object.hasOwn(TRADE_SERIES,v.kind)&&Array.isArray(v.lines)&&v.lines.length>0&&v.lines.length<=100&&typeof v.included==='boolean','Invalid commercial document input');
+ ok(allKeys(v,['requestId','kind','date','party','lines','discount','included','original'])&&Object.hasOwn(TRADE_SERIES,v.kind)&&Array.isArray(v.lines)&&v.lines.length>0&&v.lines.length<=100&&typeof v.included==='boolean','Invalid commercial document input');
  code(v.requestId);code(v.party);ok(iso(v.date)>=c.open_from&&v.date<=c.open_to,'Posting period closed');
  const items=itemRows(db,a);
  const lines=v.lines.map(l=>{ok(exact(l,['item','quantity','unitPrice','warehouse']),'Invalid commercial line');const item=items.find(x=>x.code===l.item);ok(item,'Unknown item');
   if(item.stock)ok(typeof l.warehouse==='string'&&db.rows('SELECT 1 FROM w_warehouse WHERE tenant=? AND code=?',a.tenant,l.warehouse).length,'Invalid commercial warehouse');else ok(l.warehouse===undefined,'Invalid service warehouse');
   return {...l,wholeUnit:!!item.whole};
  });
- if(Object.hasOwn(v,'offer'))validateOffer(v,iso);
  const calc=calculateReferenceInvoice({lines,wholeUnit:false,taxRateBps:c.tax_bps,discount:v.discount,included:v.included});ok(calc.totalMinor>0,'Zero document not supported');
  return {calc,display:v.lines.map(l=>{const item=items.find(x=>x.code===l.item);return {...l,name:item.name,uom:item.whole?'Nos':'Unit'};})};
 }
@@ -1519,7 +1515,6 @@ export function workspacePrint(db,a,id){
  if(trade){
   if(!tradeVisible(a,trade.kind))return null;
   const c=JSON.parse(trade.calculation_json),company=JSON.parse(trade.company_json),party=JSON.parse(trade.party_json),lines=JSON.parse(trade.lines_json),cmd=JSON.parse(trade.request_json);
-  if(trade.kind==='Quotation')return renderQuotation(trade,company,party,lines,c,cmd);
   return renderReferencePrintPreview({operationalWorkspace:true,tenant:a.tenant,id,date:trade.date,type:trade.kind,currency:'SAR',company:company.legal_name,party:party.name,subtotalMinor:c.subtotalMinor,discountMinor:c.discountMinor,netMinor:c.netMinor,taxMinor:c.taxMinor,totalMinor:c.totalMinor,taxInclusive:cmd.included===true,lines:lines.map((l,i)=>({code:l.item,name:l.name,uom:l.uom,qty:l.quantity,unitMinor:c.lines[i].unitMinor,amountMinor:c.lines[i].amountMinor,netMinor:c.lines[i].netMinor}))},{tenant:a.tenant,capabilities:['print:preview']});
  }
  const d=db.rows('SELECT kind,date,result FROM p_doc WHERE tenant=? AND id=? AND sealed=1',a.tenant,id)[0],m=meta(db,a,id);
