@@ -64,7 +64,7 @@ test('real posted notes are immutable, balanced, linked, idempotent, and not sto
   assert.equal(db.rows('SELECT COUNT(*) n FROM p_stock')[0].n,0);
   assert.throws(()=>db.run("UPDATE p_doc SET result='{}' WHERE id='CN-1'"),/seal/);
   assert.throws(()=>db.run("DELETE FROM p_gl WHERE id='CN-1'"));
-  assert.equal(initializePosting(db),13);
+  assert.equal(initializePosting(db),14);
  }finally{db.close();}
 });
 test('subsequent physical or service return cannot overcredit a prior financial note',()=>{

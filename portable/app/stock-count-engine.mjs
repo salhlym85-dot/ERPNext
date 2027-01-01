@@ -19,7 +19,7 @@ export function planStockCount(date,lines,getBalance){
   ok(b.date===null||date>=b.date,'Backdated stock count');
   const difference=l.countedQuantity-b.quantity;
   if(difference>0){
-   ok(money(l.receiptRateMinor)&&l.receiptRateMinor>0&&money(difference*l.receiptRateMinor),'Positive count requires explicit valuation');
+   ok(money(l.receiptRateMinor)&&money(difference*l.receiptRateMinor),'Positive count requires explicit valuation');
    receiptLines.push({item:l.item,warehouse:l.warehouse,quantity:String(difference),rateMinor:l.receiptRateMinor});
   }else{
    ok(l.receiptRateMinor===null,'Count does not support rate-only or issue valuation');

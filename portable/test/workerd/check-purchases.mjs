@@ -49,6 +49,19 @@ const fc=(await data('fulfillment-credit',{requestId:'fractional-credit',date,or
 const fRet=(await data('physical-return',{requestId:'fractional-return',date,original:fr.id,reason:'Return exact',lines:[{lineIndex:0,quantity:1}]})).result;assert.equal(fRet.originalValueMinor,10000);
 const fRep=(await data('fulfillment',{requestId:'fractional-replacement',date,order:fractional.id,event:'Receive',lines:[{lineIndex:0,quantity:1}]})).result;assert.equal(fRep.valueMinor,10000);
 const fFinal=(await data('fulfillment',{requestId:'fractional-final',date,order:fractional.id,event:'Bill',lines:[{lineIndex:0,quantity:2}]})).result;assert.equal(fFinal.calculation.netMinor,20000);
-const archive=await data('export',undefined);assert.equal(archive.payload.schemaVersion,41);await data('restore',archive,foreign);assert.deepEqual((await data('purchase-list',filter,foreign)).salesPage,(await data('purchase-list',filter)).salesPage);
+const noteBuy=(await data('invoice',{requestId:'stock-note-buy',date,kind:'Purchase Invoice',party:'SUP',lines:[{item:'A',warehouse:'MAIN',quantity:'2',unitPrice:'100'}],discount:'0',included:false})).result;
+if(process.env.NEXT_BROWSER_PROOF==='1'){
+ const m=(await data('trade',{requestId:'browser-mixed-order',date,kind:'Purchase Order',party:'SUP',lines:[{item:'A',warehouse:'MAIN',quantity:'3',unitPrice:'100'},{item:'S',quantity:'1',unitPrice:'50'}],discount:'0.01',included:false,original:null})).result;
+ const r=await promisify(execFile)('python3',[join(here,'purchase-cost-browser.py'),String(await mf.ready).replace('0.0.0.0','127.0.0.1')],{env:{...process.env,NEXT_PURCHASE_KEY:key,NEXT_PURCHASE_MIXED:m.id,NEXT_PURCHASE_NOTE_SOURCE:noteBuy.id},timeout:120000});console.log(r.stdout);
+}else{
+ const n=(await data('price-note',{requestId:'stock-note',original:noteBuy.id,date,direction:'Credit',reason:'New supplier rebate',lines:[{originalLineIndex:0,netMinor:1000}]})).result;assert.equal(n.stockCostAdjustment,true);assert.equal(n.costAllocation[0].inventoryMinor,-1000);
+}
+const raceBuy=(await data('invoice',{requestId:'stock-race-buy',date,kind:'Purchase Invoice',party:'SUP',lines:[{item:'A',warehouse:'MAIN',quantity:'3',unitPrice:'80'}],discount:'0',included:false})).result;
+const noteCmd={requestId:'stock-rebate-race',original:raceBuy.id,date,direction:'Credit',reason:'Concurrent stock note',lines:[{originalLineIndex:0,netMinor:1001}]};
+const notes=await Promise.all(Array.from({length:100},()=>data('price-note',noteCmd)));assert.equal(notes.filter(n=>!n.result.replayed).length,1);assert.equal(new Set(notes.map(n=>n.result.id)).size,1);
+const note=notes[0].result;assert.equal(note.stocks[0].quantity,0);assert.equal(note.costAllocation[0].inventoryMinor,-1001);
+assert.equal((await req('price-note',{...noteCmd,requestId:'denied-by-role'},staff)).status,403);
+assert.equal((await req('purchase-detail',{id:note.id},foreign)).status,403);
+const archive=await data('export',undefined);assert.equal(archive.payload.schemaVersion,42);await data('restore',archive,foreign);assert.deepEqual((await data('purchase-list',filter,foreign)).salesPage,(await data('purchase-list',filter)).salesPage);
 console.log('PASS: isolated supplier purchase screen routes, partial purchase receipt and invoice, actual payables, allocation and refund, document access and role scope');
 }finally{await mf?.dispose();rmSync(root,{recursive:true,force:true});}

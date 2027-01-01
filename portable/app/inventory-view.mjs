@@ -1,7 +1,7 @@
 const ok=(v,m)=>{if(!v)throw Error(m);};
 const esc=v=>String(v??'—').replace(/[&<>"']/g,k=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[k]));
 const currency=n=>n==null?'—':(n/100).toLocaleString('en-SA',{minimumFractionDigits:2,maximumFractionDigits:2})+' SAR';
-export const stockPurposeLabels={'Material Receipt':'استلام مخزني','Material Issue':'صرف مخزني','Material Transfer':'تحويل مخزني'};
+export const stockPurposeLabels={'Material Receipt':'استلام مخزني','Material Issue':'صرف مخزني','Material Transfer':'تحويل مخزني','Purchase Invoice':'فاتورة مشتريات','Purchase Receipt':'إذن استلام','Purchase Receipt Return':'مرتجع استلام','Purchase Return':'مرتجع مشتريات','Purchase Credit Note':'إشعار دائن من المورد','Purchase Debit Note':'إشعار مدين من المورد','Sales Invoice':'فاتورة مبيعات','Sales Return':'مرتجع مبيعات','Delivery Note':'إذن تسليم','Delivery Return':'مرتجع تسليم'};
 export function inventoryView(state,controls,candidates){
  const entries=state.documents.map(d=>({id:d.id,date:d.date,purpose:d.stockPurpose,memo:d.stockMemo,valueMinor:d.stockValueMinor??null,lines:(d.lines??[]).map((l,i)=>{const movement=d.stocks?.find(x=>x.lineIndex===(d.stockPurpose==='Material Transfer'?2*i:i));return {...l,...(controls.costs&&Number.isSafeInteger(movement?.valueDiffMinor)?{lineValueMinor:Math.abs(movement.valueDiffMinor)}:{})};})}));
  return {...state,documents:[],commercial:[],inventory:{entries,controls,reservationCandidates:candidates}};

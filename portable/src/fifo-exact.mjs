@@ -15,22 +15,22 @@ export function cumulativeMinor(total,quantity,units){
  return Number((BigInt(total)*BigInt(units)*2n+BigInt(quantity))/(2n*BigInt(quantity)));
 }
 export function fifoExactLayer(layer){
- ok(Array.isArray(layer)&&(layer.length===2||layer.length===5)&&int(layer[0],1)&&int(layer[1],1),'Invalid exact FIFO layer');
+ ok(Array.isArray(layer)&&(layer.length===2||layer.length===5)&&int(layer[0],1)&&int(layer[1]),'Invalid exact FIFO layer');
  if(layer.length===2)return {quantity:layer[0],value:bounded(layer[0]*layer[1]),rateNumerator:layer[1],rateDenominator:1};
  const [remaining,rate,quantity,value,consumed]=layer;
- ok(int(quantity,1)&&int(value,quantity)&&int(consumed,0,quantity-1)&&remaining===quantity-consumed&&value%quantity!==0&&rate===cumulativeMinor(value,quantity,1),'Invalid rational FIFO layer');
- return {quantity:remaining,value:bounded(value-cumulativeMinor(value,quantity,consumed)),rateNumerator:value,rateDenominator:quantity};
+ ok(int(quantity,1)&&int(value)&&int(consumed,0,quantity-1)&&remaining<=quantity-consumed&&value%quantity!==0&&rate===cumulativeMinor(value,quantity,1),'Invalid rational FIFO layer');
+ return {quantity:remaining,value:bounded(cumulativeMinor(value,quantity,consumed+remaining)-cumulativeMinor(value,quantity,consumed)),rateNumerator:value,rateDenominator:quantity};
 }
 export function fifoExactTotals(layers){
  ok(Array.isArray(layers),'Invalid exact FIFO queue');
  return layers.reduce((t,l)=>{const x=fifoExactLayer(l);return {quantity:sum(t.quantity,x.quantity),value:sum(t.value,x.value)};},{quantity:0,value:0});
 }
 export function fifoExactReceiptLayer(quantity,value){
- ok(int(quantity,1)&&int(value,quantity),'Receipt must have positive cost of at least one minor unit per unit');
+ ok(int(quantity,1)&&int(value),'Invalid nonnegative receipt cost');
  if(value%quantity===0)return [quantity,value/quantity];
  return [quantity,cumulativeMinor(value,quantity,1),quantity,value,0];
 }
-function rateRatio(rate){if(int(rate,1))return [rate,1];ok(rate&&Object.keys(rate).length===2&&int(rate.numerator,1)&&int(rate.denominator,1),'Invalid exact return rate');return [rate.numerator,rate.denominator];}
+function rateRatio(rate){if(int(rate))return [rate,1];ok(rate&&Object.keys(rate).length===2&&int(rate.numerator)&&int(rate.denominator,1),'Invalid exact return rate');return [rate.numerator,rate.denominator];}
 function sameRate(l,rate){const v=fifoExactLayer(l),[n,d]=rateRatio(rate);return BigInt(v.rateNumerator)*BigInt(d)===BigInt(n)*BigInt(v.rateDenominator);}
 export function stepFifoExact(previous,{quantity,receiptValueMinor,purchaseReturnRateMinor}){
  ok(Number.isSafeInteger(quantity)&&quantity!==0&&Math.abs(quantity)<=cap,'Invalid exact FIFO movement');

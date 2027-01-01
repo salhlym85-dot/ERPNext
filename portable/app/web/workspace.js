@@ -218,15 +218,15 @@ function orderExecutionPanel(d){
   let fulfilled=0,billed=0,reserved=0;
   for(const e of events){if(e.event==='Credit'){for(const x of e.allocations??[])if(x.orderLineIndex===i)billed-=Number(x.quantity);}else for(const x of e.lines??[])if(x.lineIndex===i){if(e.event==='Bill')billed+=Number(x.quantity);else if(e.event==='Return')fulfilled-=Number(x.quantity);else fulfilled+=Number(x.quantity);}}
   for(const r of reservations)for(const x of r.lines??[])if(x.lineIndex===i)reserved+=Number(x.change);
-  return {ordered:Number(l.quantity),fulfilled,billed,reserved,stock:!!state.items.find(x=>x.code===l.item)?.stock,warehouse:l.warehouse};
+  return {ordered:Number(l.quantity),fulfilled,billed,reserved,free:purchase&&d.calculation.lines[i].netMinor===0,stock:!!state.items.find(x=>x.code===l.item)?.stock,warehouse:l.warehouse};
  });
  const eligible=counts.some(x=>x.stock)&&counts.filter(x=>x.stock).every(x=>Number.isSafeInteger(x.ordered));
- const panel=section(purchase?'استلام وفوترة أمر الشراء':'تنفيذ أمر البيع',table(['البند','المطلوب',...(purchase?[]:['محجوز']),purchase?'مستلم':'مسلّم','مفوّتَر','جاهز للفوترة'],lines.map((l,i)=>({l,i})).filter(({i})=>counts[i].stock).map(({l,i})=>[l.name,counts[i].ordered,...(purchase?[]:[counts[i].reserved]),counts[i].fulfilled,counts[i].billed,counts[i].fulfilled-counts[i].billed])));
+ const panel=section(purchase?'استلام وفوترة أمر الشراء':'تنفيذ أمر البيع',table(['البند','المطلوب',...(purchase?[]:['محجوز']),purchase?'مستلم':'مسلّم','مفوّتَر','جاهز للفوترة'],lines.map((l,i)=>({l,i})).filter(({i})=>counts[i].stock).map(({l,i})=>[l.name,counts[i].ordered,...(purchase?[]:[counts[i].reserved]),counts[i].fulfilled,counts[i].free?'مجاني':counts[i].billed,counts[i].free?'لا يتطلب فاتورة':counts[i].fulfilled-counts[i].billed])));
  const make=(label,event,available,path)=>{const ixs=counts.map((x,i)=>({i,x,available:available(x)})).filter(x=>x.available>0&&x.x.stock);if(!ixs.length)return;
   const f=form([field('date','التاريخ',date(),'date'),...ixs.map(v=>field('qty'+v.i,lines[v.i].name+' · المتاح '+v.available,'0'))],v=>{try{const selected=ixs.map(x=>({lineIndex:x.i,quantity:Number(v['qty'+x.i])})).filter(x=>x.quantity>0);if(!selected.length||!selected.every(l=>Number.isSafeInteger(l.quantity)&&l.quantity<=available(counts[l.lineIndex])))throw Error('حدد كمية صحيحة ضمن المتاح.');if(!confirm('تأكيد '+label+'؟'))return;save(path,{requestId:'REQ-'+crypto.randomUUID(),order:d.id,date:v.date,event,lines:selected});}catch(e){$('status').textContent=e.message;}},label);panel.append(f);
  };
  if(!purchase&&can('sales')&&operation('reservation')){make('حجز الكميات','Reserve',x=>x.ordered-x.fulfilled-x.reserved,'reservation');make('تحرير الحجز','Release',x=>x.reserved,'reservation');}
- if(eligible&&can(purchase?'purchasing':'sales')&&operation('fulfillment')){if(purchase&&counts.some((x,i)=>x.stock&&d.calculation.lines[i].netMinor<x.ordered)){panel.append(E('p','الاستلام المنفصل يتطلب تكلفة موجبة لكل وحدة. لا تُرحّل حركة غير متوازنة.','field-note'));}else{make(purchase?'ترحيل إذن استلام جزئي':'ترحيل إذن تسليم جزئي',purchase?'Receive':'Deliver',x=>x.ordered-x.fulfilled,'fulfillment');make(purchase?'فوترة الكميات المستلمة':'فوترة الكميات المسلّمة','Bill',x=>x.fulfilled-x.billed,'fulfillment');}}
+ if(eligible&&can(purchase?'purchasing':'sales')&&operation('fulfillment')){if(purchase&&counts.some((x,i)=>x.stock&&d.calculation.lines[i].netMinor<0)){panel.append(E('p','راجع تكلفة البنود قبل الاعتماد. لا تُرحّل حركة غير متوازنة.','field-note'));}else{make(purchase?'ترحيل إذن استلام جزئي':'ترحيل إذن تسليم جزئي',purchase?'Receive':'Deliver',x=>x.ordered-x.fulfilled,'fulfillment');make(purchase?'فوترة الكميات المستلمة':'فوترة الكميات المسلّمة','Bill',x=>x.free?0:x.fulfilled-x.billed,'fulfillment');}}
  else if(!eligible)panel.append(E('p','التسليم الجزئي المنفصل يتطلب كميات مخزنية صحيحة.','field-note'));
  root.append(panel);
 }
@@ -325,12 +325,18 @@ function documentDetail(d){
  const panel=section(d.id,E('p',(kind[d.kind]??d.kind)+' · '+d.party.name+' · '+d.date));
  if(d.original&&d.original!==d.id)panel.append(E('p','مرجع المستند الأصلي: '+d.original,'field-note'));
  if(d.creditReason)panel.append(E('p','سبب التعديل: '+d.creditReason,'field-note'));
- if(adjustment)panel.append(table(['الصنف المرجعي','التعديل المالي قبل الضريبة'],d.lines.map((l,i)=>[l.name,money(d.adjustmentLines[i].netMinor)])),E('p','تعديل القيمة المالية فقط؛ لا ينتج عنه تغيير في الكميات أو تكلفة المخزون.','field-note'));
+ if(adjustment)panel.append(table(['الصنف المرجعي','التعديل المالي قبل الضريبة'],d.lines.map((l,i)=>[l.name,money(d.adjustmentLines[i].netMinor)])),E('p',d.stockCostAdjustment?'تعديل قيمة الشراء دون تغيير الكميات؛ وُزعت الفروق على المخزون المتبقي والتكلفة المنصرفة وفق المصدر الفعلي.':'تعديل القيمة المالية فقط؛ لا ينتج عنه تغيير في الكميات أو تكلفة المخزون.','field-note'));
  else if(d.allocatedConsideration)panel.append(table(['الصنف','الكمية','المستودع','السعر المرجعي','الصافي المخصص'],d.lines.map((l,i)=>[l.name,l.quantity,l.warehouse||'—',l.unitPrice??'—',money(d.calculation.lines[i].netMinor)])),E('p','الصافي محسوب من القيمة المتفق عليها بعد الخصومات أو فصل الضريبة، حسب الكميات الفعلية المفوترة.','field-note'));
  else panel.append(table(['الصنف','الكمية','المستودع','السعر'],d.lines.map(l=>[l.name,l.quantity,l.warehouse||'—',l.unitPrice??'—'])));
  if(d.calculation)panel.append(table(['الصافي','الضريبة','الإجمالي','المتبقي'],[[money(d.calculation.netMinor),money(d.calculation.taxMinor),money(d.calculation.totalMinor),money(d.outstanding)]]));
  const actions=E('div',null,'actions');if(d.commercialReference&&allow(purchase?'purchaseOrders':'salesOrders'))actions.append(btn((purchase?'أمر الشراء · ':'أمر البيع · ')+d.commercialReference,()=>void go(purchase?'purchaseOrders':'salesOrders',d.commercialReference)));if(operation('print'))actions.append(btn('معاينة وطباعة',()=>window.open('/api/print/'+encodeURIComponent(d.id),'_blank','noopener')));actions.append(btn('رجوع',()=>{detail=null;draw();}));panel.append(actions);root.append(panel);
  if(d.related?.length)root.append(section('المستندات المرتبطة',table(['المستند','النوع','التاريخ','المبلغ',''],d.related.map(r=>{const ops=E('div',null,'actions');if((purchase?purchaseKinds:salesKinds).some(x=>x[0]===r.kind))ops.append(btn('فتح',()=>void go(purchase?'purchases':'sales',r.id)));if(operation('print')&&(financial()||(purchase?purchaseKinds:salesKinds).some(x=>x[0]===r.kind)))ops.append(btn('طباعة',()=>window.open('/api/print/'+encodeURIComponent(r.id),'_blank','noopener')));return [r.id,kind[r.kind]??r.kind,r.date,money(r.totalMinor),ops];}))));
+ if(d.stockCostAdjustment&&d.costAllocation?.length){
+  const inventory=d.costAllocation.reduce((n,c)=>n+c.inventoryMinor,0),expense=d.costAllocation.reduce((n,c)=>n+c.expenses.reduce((v,e)=>v+e.amountMinor,0),0);
+  const parts=[E('p','لا تغيير في الكمية؛ التقييم الجديد ينعكس على تكلفة المخزون والفروقات المعترف بها.','field-note'),table(['تعديل المخزون','تعديل التكلفة المعترف بها'],[[money(inventory),money(expense)]])];
+  if(d.stocks?.length)parts.push(table(['الصنف','المستودع','الكمية الباقية','فرق التقييم','قيمة الرصيد بعد التعديل'],d.stocks.map(s=>[s.item,s.warehouse,s.balanceQty,money(s.valueDiffMinor),money(s.balanceValueMinor)])));
+  root.append(section('أثر تعديل التكلفة',...parts));
+ }
  if(d.gl.length)root.append(section('القيود المرتبطة',table(['الحساب','مدين','دائن'],d.gl.map(g=>[g.account,money(g.debit),money(g.credit)]))));
  if(can(purchase?'supplierPayment':'receipt')&&(purchase?['Purchase Invoice','Purchase Debit Note']:['Sales Invoice','Sales Debit Note']).includes(d.kind)&&d.outstanding>0&&(operation(purchase?'supplier-payment':'receipt')||operation('allocated-payment'))){
   const accounts=d.paymentAccounts??[],allocated=operation('allocated-payment')&&accounts.length>0;
@@ -347,11 +353,11 @@ function documentDetail(d){
  }
  if(can('return')&&operation('price-note')&&invoice){
   const isPurchase=d.kind==='Purchase Invoice', notePanel=section('الإشعارات الدائنة والمدينة',E('p','لتصحيح السعر أو القيمة فقط، دون مرتجع كميات. حدد فروق الصافي قبل الضريبة وسبب التعديل. لا يعد المستند فاتورة ضريبية معتمدة.','field-note'));
-  const eligible=d.lines.map((l,i)=>({l,i})).filter(({l})=>!isPurchase||!l.warehouse);
+  const eligible=d.lines.map((l,i)=>({l,i})).filter(({l})=>!isPurchase||!l.warehouse||!branchRestricted());
   const fields=eligible.map(({l,i})=>field('amount'+i,l.name+' · قيمة التعديل قبل الضريبة','0'));
   const f=form([select('direction','نوع الإشعار',[['Credit','إشعار دائن (تخفيض القيمة)'],['Debit','إشعار مدين (زيادة القيمة)']]),field('date','تاريخ الإشعار',date(),'date'),field('reason','السبب'),...fields],v=>{try{const lines=eligible.map(({i})=>({originalLineIndex:i,netMinor:parseNoteMoney(v['amount'+i])})).filter(x=>x.netMinor>0);if(!lines.length)throw Error('أدخل قيمة تعديل واحدة على الأقل.');if(!confirm('ترحيل '+(v.direction==='Credit'?'الإشعار الدائن':'الإشعار المدين')+' مرتبطًا بفاتورة '+d.id+'؟'))return;save('price-note',{requestId:'REQ-'+crypto.randomUUID(),original:d.id,date:v.date,direction:v.direction,lines,reason:v.reason.trim()},()=>{detail=null;});}catch(e){$('status').textContent=e.message;}},'ترحيل الإشعار');
   f.elements.reason.maxLength=256;
-  if(isPurchase)notePanel.append(E('p','تعديل قيمة الأصناف المخزنية يخضع لإعادة تقييم منفصلة.','field-note'));if(d.progressLinked)notePanel.append(E('p','الإشعار المالي لا يعيد فتح قيمة المستخلص المفوترة من أمر البيع.','field-note'));if(eligible.length)notePanel.append(f);root.append(actionPanel(notePanel,'فتح نموذج الإشعار'));
+  if(isPurchase)notePanel.append(E('p',branchRestricted()?'تعديل تكلفة الأصناف المخزنية يتطلب صلاحية محاسبية غير مقيّدة بفرع.':'إشعار سعر المواد يعالج فرق تكلفة الشراء وفق مصدر المخزون الفعلي، دون تغيير الكمية أو القيود السابقة. للتغييرات التجارية الحالية فقط، وليس تصحيح أخطاء جوهرية لفترات مقفلة.','field-note'));if(d.progressLinked)notePanel.append(E('p','الإشعار المالي لا يعيد فتح قيمة المستخلص المفوترة من أمر البيع.','field-note'));if(eligible.length)notePanel.append(f);root.append(actionPanel(notePanel,'فتح نموذج الإشعار'));
  }
  if(can('return')&&operation('fulfillment-credit')&&d.fulfillmentLinked&&invoice){
   const inputs=d.lines.map((l,i)=>field('qty'+i,l.name+' · '+l.quantity,'0'));

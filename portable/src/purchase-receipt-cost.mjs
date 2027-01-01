@@ -6,15 +6,15 @@ import {calculateReferenceInvoice,calculateReferenceReturn} from './exact-invoic
 const ok=(v,m)=>{if(!v)throw Error(m);};
 const int=(n,min=0,max=1e12)=>Number.isSafeInteger(n)&&n>=min&&n<=max;
 export function allocateReceiptCost(quantity,value,take){
- ok(int(quantity,1,1e9)&&int(value,quantity)&&int(take,1,quantity),'Invalid available receipt value');
+ ok(int(quantity,1,1e9)&&int(value)&&int(take,1,quantity),'Invalid available receipt value');
  const netMinor=cumulativeMinor(value,quantity,take);
- ok(int(netMinor,take,value),'Invalid allocated receipt cost');return netMinor;
+ ok(int(netMinor,0,value),'Invalid allocated receipt cost');return netMinor;
 }
 export function purchaseCostCalculation(costs,taxRate,{credit=false}={}){
  ok(Array.isArray(costs)&&costs.length>0&&costs.length<=100,'Invalid purchase cost calculation');
  const amounts=costs.map(c=>{
   ok(Array.isArray(c.links)&&c.links.length>0,'Missing purchase cost links');
-  const total=c.links.reduce((n,l)=>{ok(int(l.quantity,1,1e9)&&int(l.netMinor,l.quantity)&&int(n+l.netMinor),'Invalid purchase cost link');return n+l.netMinor;},0);
+  const total=c.links.reduce((n,l)=>{ok(int(l.quantity,1,1e9)&&int(l.netMinor)&&int(n+l.netMinor),'Invalid purchase cost link');return n+l.netMinor;},0);
   const quantity=c.links.reduce((n,l)=>n+l.quantity,0);ok(int(quantity,1,1e9),'Invalid purchase quantity');return {total,quantity};
  });
  const money=n=>String(Math.floor(n/100))+'.'+String(n%100).padStart(2,'0');

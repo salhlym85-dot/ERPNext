@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {nodeStore} from '../src/node-store.mjs';
-import {initializeWorkspace, saveCompany, saveParty,saveItem,issueInvoice,issueReturn,issueTrade,issueFulfillment,issueFulfillmentCredit,issuePhysicalReturn,issueStockEntry,workspaceState,workspaceStockLedger,workspaceExport,restoreWorkspace,createWorkspaceBranch,createWorkspaceBranchWarehouse} from '../app/workspace.mjs';
+import {initializeWorkspace, saveCompany, saveParty,saveItem,issueInvoice,issueReturn,issueTrade,issueFulfillment,issueFulfillmentCredit,issuePhysicalReturn,issueServiceProgress,issueStockEntry,workspaceState,workspaceSalesTradeSource,workspaceStockLedger,workspaceExport,restoreWorkspace,createWorkspaceBranch,createWorkspaceBranchWarehouse} from '../app/workspace.mjs';
 const a={tenant:'WS-00000071-0000-4000-8000-000000000000',login:'owner',role:'owner'},b={...a,tenant:'WS-00000072-0000-4000-8000-000000000000'},date='2026-12-31';
 function setup(){const db=nodeStore();initializeWorkspace(db);saveCompany(db,a,{name:'Exact',legalName:'Exact',vat:'',city:'',openFrom:'2026-01-01',openTo:date,taxRateBps:0});saveParty(db,a,{code:'SUP',kind:'Supplier',name:'Supplier',vat:'',city:''});saveParty(db,a,{code:'C',kind:'Customer',name:'Customer',vat:'',city:''});saveItem(db,a,{code:'A',name:'Stock',stock:true,wholeUnit:true,warehouse:'MAIN'});saveItem(db,a,{code:'S',name:'Service',stock:false,wholeUnit:false,warehouse:''});return db;}
 const buy={requestId:'buy',date,kind:'Purchase Invoice',party:'SUP',lines:[{item:'A',warehouse:'MAIN',quantity:'3',unitPrice:'100'}],discount:'0.01',included:false};
@@ -47,5 +47,16 @@ test('purchase receipt monetary witness tamper is rejected atomically before cle
   assert.throws(()=>issueFulfillment(wrapped,a,{requestId:'bill',date,order:order.id,event:'Bill',lines:[{lineIndex:0,quantity:2}]}),/Invalid purchase cost seal/);
   assert.deepEqual(workspaceExport(db,a).data,prior.data);
   assert.equal(issueFulfillment(db,a,{requestId:'bill',date,order:order.id,event:'Bill',lines:[{lineIndex:0,quantity:2}]}).calculation.netMinor,19999);
+ }finally{db.close();}
+});
+
+test('free material in a mixed purchase order physically completes without a fictional supplier invoice',()=>{
+ const db=setup();try{
+  const order=issueTrade(db,a,{...buy,requestId:'no-charge',kind:'Purchase Order',discount:'0',original:null,lines:[{item:'A',warehouse:'MAIN',quantity:'2',unitPrice:'0'},{item:'S',quantity:'1',unitPrice:'50'}]});
+  const r=issueFulfillment(db,a,{requestId:'free-receipt',date,order:order.id,event:'Receive',lines:[{lineIndex:0,quantity:2}]});assert.equal(r.valueMinor,0);assert.deepEqual(r.gl,[]);
+  assert.equal(workspaceState(db,a).commercial.find(x=>x.id===order.id).billingComplete,false);
+  assert.equal(workspaceSalesTradeSource(db,a,'Purchase Order',true).commercial[0].billingComplete,false);
+  const p=issueServiceProgress(db,a,{requestId:'service',order:order.id,date,reference:'Progress',lines:[{lineIndex:1,netMinor:5000}]},true);assert.equal(p.calculation.totalMinor,5000);assert.equal(workspaceState(db,a).commercial.find(x=>x.id===order.id).billingComplete,true);assert.equal(workspaceSalesTradeSource(db,a,'Purchase Order',true).commercial[0].billingComplete,true);
+  assert.equal(workspaceExport(db,a).schemaVersion,42);
  }finally{db.close();}
 });

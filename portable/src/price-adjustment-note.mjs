@@ -16,7 +16,7 @@ function normalizeLines(lines,count){
   seen.add(r.originalLineIndex);return {originalLineIndex:r.originalLineIndex,netMinor:r.netMinor};
  }).sort((a,b)=>a.originalLineIndex-b.originalLineIndex);
 }
-export function planPriceAdjustment({original,previous=[],direction,lines,reason,date}){
+export function planPriceAdjustment({original,previous=[],direction,lines,reason,date,stockCostPlanner=null}){
  ok(original&&['Sales Invoice','Purchase Invoice'].includes(original.kind)&&original.sealed===1&&typeof original.id==='string'&&typeof date==='string'&&date>=original.date,'Invalid original invoice');
  ok(['Credit','Debit'].includes(direction)&&typeof reason==='string'&&reason.trim()===reason&&reason.length>=1&&reason.length<=256&&!/[\u0000-\u001f\u007f]/.test(reason),'Invalid adjustment direction or reason');
  const sales=original.kind==='Sales Invoice',calc=original.calculation,policy=original.policy;
@@ -26,7 +26,7 @@ export function planPriceAdjustment({original,previous=[],direction,lines,reason
  const input=normalizeLines(lines,base.length);
  // A stocked purchase price correction requires valuation/revaluation
  // rather than posting the whole adjustment to a generic expense.
- ok(sales||input.every(r=>policy.items[r.originalLineIndex]?.stock===false),'Stocked purchase price correction needs inventory valuation');
+ ok(sales||input.every(r=>policy.items[r.originalLineIndex]?.stock===false)||typeof stockCostPlanner==='function','Stocked purchase price correction needs inventory valuation');
  const effective=[...base];let effectiveTax=calc.taxMinor;
  for(const p of previous){
   ok(p&&p.original===original.id&&typeof p.date==='string'&&p.date>=original.date&&p.date<=date&&Array.isArray(p.lines)&&p.lines.length>0&&integer(p.taxMinor,-LIMIT,LIMIT),'Invalid prior adjustment history');
@@ -54,9 +54,22 @@ export function planPriceAdjustment({original,previous=[],direction,lines,reason
  ok(sign*totalMinor>0&&after>=0,'Invalid adjustment total');
  const accounts=policy.accounts??{},party=accounts[sales?'receivable':'payable'],counter=accounts[sales?'revenue':'expense'],vat=accounts[sales?'outputTax':'inputTax'];
  ok([party,counter,vat].every(x=>typeof x==='string'&&x.length>0)&&new Set([party,counter,vat]).size===3,'Invalid original accounting policy');
- const gl=[];
- const leg=(account,dr)=>{if(dr!==0)gl.push({account,debit:Math.max(dr,0),credit:Math.max(-dr,0)});};
- leg(party,sales?totalMinor:-totalMinor);leg(counter,sales?-netMinor:netMinor);leg(vat,sales?-taxMinor:taxMinor);
+ const gl=[],legs=new Map(),stock=[],costAllocation=[];
+ const leg=(account,dr)=>{if(dr!==0){ok(typeof account==='string'&&account.length>0,'Invalid adjustment posting account');legs.set(account,add(legs.get(account)??0,dr));}};
+ leg(party,sales?totalMinor:-totalMinor);
+ if(sales)leg(counter,-netMinor);else for(const l of input){
+  const delta=sign*l.netMinor,index=l.originalLineIndex;
+  if(!policy.items[index]?.stock){leg(counter,delta);continue;}
+  const cost=stockCostPlanner(index,delta,stock);
+  ok(cost&&Array.isArray(cost.stock)&&Array.isArray(cost.expenses)&&integer(cost.inventoryMinor,-LIMIT,LIMIT),'Invalid stocked purchase valuation');
+  ok(cost.stock.reduce((n,s)=>add(n,s.valueDiffMinor),0)===cost.inventoryMinor&&cost.expenses.reduce((n,e)=>add(n,e.amountMinor),cost.inventoryMinor)===delta,'Stocked adjustment cost does not reconcile');
+  ok(typeof accounts.inventory==='string'&&accounts.inventory!==party&&accounts.inventory!==vat,'Invalid original inventory account');
+  leg(accounts.inventory,cost.inventoryMinor);for(const e of cost.expenses){ok(e.account!==party&&e.account!==vat&&e.account!==accounts.inventory,'Invalid cost allocation account');leg(e.account,e.amountMinor);}
+  const start=stock.length;for(const s of cost.stock)stock.push({...s,lineIndex:stock.length});
+  costAllocation.push({originalLineIndex:index,netMinor:delta,inventoryMinor:cost.inventoryMinor,expenses:cost.expenses,stockIndices:stock.slice(start).map(s=>s.lineIndex)});
+ }
+ leg(vat,sales?-taxMinor:taxMinor);
+ for(const [account,dr] of legs)if(dr!==0)gl.push({account,debit:Math.max(dr,0),credit:Math.max(-dr,0)});
  ok(sum(gl.map(x=>x.debit-x.credit))===0,'Unbalanced adjustment');
- return {kind:(sales?'Sales ':'Purchase ')+direction+' Note',original:original.id,date,reason,direction,lines:input.map(l=>({...l,netMinor:sign*l.netMinor})),netMinor,taxMinor,totalMinor,gl,partyAccount:party,stock:null};
+ return {kind:(sales?'Sales ':'Purchase ')+direction+' Note',original:original.id,date,reason,direction,lines:input.map(l=>({...l,netMinor:sign*l.netMinor})),netMinor,taxMinor,totalMinor,gl,partyAccount:party,stock:null,...(costAllocation.length?{stockCostAdjustment:true,costAllocation,stocks:stock}:{})};
 }

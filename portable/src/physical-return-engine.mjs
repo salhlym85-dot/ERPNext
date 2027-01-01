@@ -17,7 +17,7 @@ export function planPhysicalReturn(sourceLines,sourceStock,requested,sourceUsage
  return requested.map(x=>{
   ok(strict(x,['lineIndex','quantity'])&&Number.isInteger(x.lineIndex)&&x.lineIndex>=0&&x.lineIndex<100&&!seen.has(x.lineIndex)&&qty(x.quantity)&&x.quantity>0,'Invalid physical return line');seen.add(x.lineIndex);
   const idx=sourceLines.findIndex(l=>l.lineIndex===x.lineIndex),l=sourceLines[idx],s=sourceStock.find(r=>r.lineIndex===idx);
-  ok(l&&s&&s.item===l.item&&s.warehouse===l.warehouse&&Math.abs(s.quantity)===Number(l.quantity)&&money(Math.abs(s.valueDiffMinor))&&s.valueDiffMinor!==0&&s.fifo,'Invalid original stock evidence');
+  ok(l&&s&&s.item===l.item&&s.warehouse===l.warehouse&&Math.abs(s.quantity)===Number(l.quantity)&&money(Math.abs(s.valueDiffMinor))&&s.fifo,'Invalid original stock evidence');
   const original=Number(l.quantity),usage=sourceUsage(x.lineIndex);
   ok(usage&&qty(usage.billed)&&qty(usage.returned)&&usage.billed+usage.returned<=original,'Invalid physical source usage');
   ok(x.quantity<=original-usage.billed-usage.returned,'Return exceeds unbilled physical quantity');
@@ -25,7 +25,7 @@ export function planPhysicalReturn(sourceLines,sourceStock,requested,sourceUsage
   const exact=originalCost%original!==0||Object.hasOwn(l,'netMinor');
   ok(!exact||typeof exactCost==='function','Fractional original valuation needs native contract');
   const rateMinor=cumulativeMinor(originalCost,original,1),originalValueMinor=exact?exactCost({line:l,stock:s,usage,quantity:x.quantity}):x.quantity*rateMinor;
-  ok(money(originalValueMinor)&&originalValueMinor>=x.quantity,'Physical return value limit');
+  ok(money(originalValueMinor),'Physical return value limit');
   return {lineIndex:x.lineIndex,sourceIndex:idx,item:l.item,warehouse:l.warehouse,quantity:x.quantity,rateMinor,originalValueMinor,returned:usage.returned+x.quantity,...(exact?{sourceValueMinor:originalCost}:{})};
  }).sort((a,b)=>a.lineIndex-b.lineIndex);
 }

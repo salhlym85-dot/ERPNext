@@ -57,6 +57,7 @@ export function businessDocumentBranches(db,a,id,seen=new Set()){
  if(!d)return null;
  const r=JSON.parse(d.result),m=row(db,a,'w_meta','id',id),progress=row(db,a,'w_service_progress','invoice',id);
  if(progress)return tradeBranches(db,a,progress.order_id);
+ if(r.stockCostAdjustment&&scopedBranch(a))return null;
  if(r.priceAdjustment&&r.original)return businessDocumentBranches(db,a,r.original,path);
  const physical=(db.branchScopeCache?(db.branchScopeCache.stock.get(id)??[]):db.rows('SELECT DISTINCT warehouse FROM p_stock WHERE tenant=? AND id=?',a.tenant,id)).map(x=>warehouse(db,a,x.warehouse));
  if(physical.some(x=>!x))return null;

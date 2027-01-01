@@ -11,7 +11,7 @@ async function key(p,salt){const material=await crypto.subtle.importKey('raw',pa
 export async function verifyArchivePayload(raw){
  requireIt(typeof raw==='string'&&utf8.encode(raw).length<=MAX_BYTES,'Archive size limit');
  let v;try{v=JSON.parse(raw);}catch{throw Error('Invalid workspace archive');}
- requireIt(v&&Object.keys(v).sort().join(',')==='payload,sha256'&&/^[a-f0-9]{64}$/.test(v.sha256)&&v.payload?.format==='NEXT-workspace-export-v1'&&[3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41].includes(v.payload.schemaVersion),'Invalid workspace archive');
+ requireIt(v&&Object.keys(v).sort().join(',')==='payload,sha256'&&/^[a-f0-9]{64}$/.test(v.sha256)&&v.payload?.format==='NEXT-workspace-export-v1'&&[3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42].includes(v.payload.schemaVersion),'Invalid workspace archive');
  const hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',utf8.encode(JSON.stringify(v.payload)))),b=>b.toString(16).padStart(2,'0')).join('');
  requireIt(hash===v.sha256,'Workspace archive integrity mismatch');return v;
 }

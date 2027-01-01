@@ -1,0 +1,32 @@
+import os,sys
+from playwright.sync_api import sync_playwright,expect
+url=sys.argv[1].rstrip('/')
+with sync_playwright() as p:
+ browser=p.chromium.launch(executable_path=os.environ['NEXT_CHROMIUM_BINARY'],args=['--no-sandbox','--disable-dev-shm-usage'])
+ ctx=browser.new_context(viewport={'width':1440,'height':950})
+ page=ctx.new_page();errors=[];page.on('pageerror',lambda e:errors.append(str(e)))
+ page.goto(url+'/login');page.locator('#login').fill('purchaseowner');page.locator('#key').fill(os.environ['NEXT_PURCHASE_KEY']);page.locator('#auth-submit').click();page.wait_for_url('**/desk')
+ page.locator('.modulegrid [data-view=purchaseOrders]').click();expect(page.get_by_role('heading',name='أوامر الشراء',exact=True)).to_be_visible()
+ order=os.environ['NEXT_PURCHASE_MIXED']
+ page.get_by_role('button',name=order,exact=True).click();expect(page.get_by_role('heading',name='المستخلصات وفوترة الخدمات المرحلية',exact=True)).to_be_visible()
+ f=page.locator('form').filter(has=page.get_by_role('button',name='ترحيل فاتورة المستخلص',exact=True));f.locator('input[name=date]').fill('2026-12-31');f.locator('input[name=reference]').fill('Browser service milestone');f.locator('input[name=amount1]').fill('40.00')
+ page.once('dialog',lambda d:d.accept());f.get_by_role('button',name='ترحيل فاتورة المستخلص',exact=True).click();expect(page.get_by_text('Browser service milestone',exact=True)).to_be_visible()
+ f=page.locator('form').filter(has=page.get_by_role('button',name='ترحيل إذن استلام جزئي',exact=True));f.locator('input[name=date]').fill('2026-12-31');f.locator('input[name=qty0]').fill('3');page.once('dialog',lambda d:d.accept());f.get_by_role('button',name='ترحيل إذن استلام جزئي').click()
+ expect(page.locator('form').filter(has=page.get_by_role('button',name='ترحيل إذن استلام جزئي',exact=True))).to_have_count(0)
+ f=page.locator('form').filter(has=page.get_by_role('button',name='فوترة الكميات المستلمة',exact=True));f.locator('input[name=date]').fill('2026-12-31');f.locator('input[name=qty0]').fill('3');page.once('dialog',lambda d:d.accept());f.get_by_role('button',name='فوترة الكميات المستلمة').click()
+ expect(page.get_by_role('button',name='فوترة الكميات المستلمة',exact=True)).to_have_count(0)
+ page.locator('.rail [data-view=purchases]').click();expect(page.get_by_role('heading',name='المشتريات',exact=True)).to_be_visible()
+ id=os.environ['NEXT_PURCHASE_NOTE_SOURCE'];page.get_by_role('searchbox',name='بحث برقم المستند، المورد أو مرجع الفاتورة').fill(id)
+ page.get_by_role('button',name=id,exact=True).click();expect(page.get_by_role('heading',name=id,exact=True)).to_be_visible()
+ page.get_by_text('فتح نموذج الإشعار',exact=True).click();f=page.locator('form').filter(has=page.get_by_role('button',name='ترحيل الإشعار',exact=True))
+ f.locator('input[name=date]').fill('2026-12-31');f.locator('input[name=reason]').fill('Browser supplier rebate');f.locator('input[name=amount0]').fill('10.00')
+ page.once('dialog',lambda d:d.accept());f.get_by_role('button',name='ترحيل الإشعار',exact=True).click()
+ expect(page.get_by_role('heading',name='سجل المستندات التجارية',exact=True)).to_be_visible()
+ # Search references include the original invoice ID and new credit note.
+ page.get_by_role('searchbox',name='بحث برقم المستند، المورد أو مرجع الفاتورة').fill(id)
+ row=page.locator('#screen tbody tr').filter(has_text='إشعار دائن من المورد');expect(row).to_have_count(1);row.get_by_role('button',name='فتح',exact=True).click()
+ expect(page.get_by_text('تعديل قيمة الشراء دون تغيير الكميات؛ وُزعت الفروق على المخزون المتبقي والتكلفة المنصرفة وفق المصدر الفعلي.',exact=True)).to_be_visible()
+ with ctx.expect_page() as pop:page.get_by_role('button',name='معاينة وطباعة',exact=True).click()
+ note=pop.value;note.wait_for_load_state();expect(note.get_by_text('Purchase cost adjustment without a quantity change.',exact=False)).to_be_visible();note.pdf(path='/tmp/next-purchase-stock-credit.pdf',prefer_css_page_size=True);note.close()
+ page.set_viewport_size({'width':390,'height':844});assert page.evaluate('document.documentElement.scrollWidth<=innerWidth');page.screenshot(path='/tmp/next-purchase-stock-note-mobile.png',full_page=True)
+ assert not errors,errors;browser.close();print('CHROMIUM PASS: mixed supplier milestone, stock receipt + billing, actual supplier stock credit, exact print and responsive view')

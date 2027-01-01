@@ -1,7 +1,7 @@
 // Focused inventory workspace. All read/write operations use the actual
 // shared accounting, stock, FIFO, count and reservation services.
 const tabs=[['balances','الأرصدة'],['catalog','دليل الأصناف'],['entries','الحركات'],['counts','الجرد'],['reservations','الحجوزات'],['warehouses','المستودعات'],['ledger','بطاقة الصنف']];
-const purposes={ 'Material Receipt':'استلام مخزني','Material Issue':'صرف مخزني','Material Transfer':'تحويل مخزني' };
+const purposes={ 'Material Receipt':'استلام مخزني','Material Issue':'صرف مخزني','Material Transfer':'تحويل مخزني','Purchase Invoice':'فاتورة مشتريات','Purchase Receipt':'إذن استلام','Purchase Receipt Return':'مرتجع استلام','Purchase Return':'مرتجع مشتريات','Purchase Credit Note':'إشعار دائن من المورد','Purchase Debit Note':'إشعار مدين من المورد','Sales Invoice':'فاتورة مبيعات','Sales Return':'مرتجع مبيعات','Delivery Note':'إذن تسليم','Delivery Return':'مرتجع تسليم' };
 const statuses={All:'الكل',Stock:'مخزني',Service:'خدمة',Available:'متاح',Zero:'صفر',Reserved:'محجوز بالكامل',Low:'قليل المخزون'};
 export const newInventoryUI=()=>({tab:'balances',query:'',warehouse:'',status:'All',page:1,epoch:0,timer:null,editor:null,detail:null,master:null,ledger:null,ledgerRequest:null,busy:false,dirty:false});
 export const inventoryQueryFor=ui=>Object.fromEntries(['tab','query','warehouse','status','page'].map(k=>[k,ui[k]]));
@@ -85,7 +85,7 @@ export function renderInventoryScreen(ctx){
   root.append(section('بطاقة حركة الصنف',f));const l=ui.ledger;if(!l)return;
   const ops=E('div',null,'actions');if(printable())ops.append(btn('طباعة كامل التقرير',()=>print('ledger',{item:l.item,warehouse:l.warehouse,from:l.from,to:l.to})));if(exportAllowed)ops.append(btn('تصدير كامل التقرير',()=>void exportCSV('stock-ledger-export',{item:l.item,warehouse:l.warehouse,from:l.from,to:l.to},'NEXT-stock-ledger.csv')));
   const heads=['التاريخ','المستند','الحركة','الكمية','الرصيد',...(l.costs?['فرق القيمة','قيمة الرصيد','معدل تقييم الرصيد']:[])];
-  const rows=l.rows.map(r=>[r.date,r.printable&&printable()?btn(r.id,()=>void openDetail('entry',r.id)):r.id,purposes[r.purpose]??r.kind,r.quantity,r.balance,...(l.costs?[money(r.valueDiff),money(r.value),money(r.rate)]:[])]);
+  const rows=l.rows.map(r=>[r.date,r.printable&&printable()?btn(r.id,()=>void openDetail('entry',r.id)):r.linkedView&&allow(r.linkedView)?btn(r.id,()=>void go(r.linkedView,r.id)):r.id,purposes[r.purpose]??r.kind,r.quantity,r.balance,...(l.costs?[money(r.valueDiff),money(r.value),money(r.rate)]:[])]);
   const pg=E('div',null,'pagination');pg.append(btn('السابق',()=>{if(l.page>1){ui.ledgerRequest.page=l.page-1;void fetchLedger();}}),E('span','صفحة '+l.page+' من '+l.pages+' · '+l.total+' حركة'),btn('التالي',()=>{if(l.page<l.pages){ui.ledgerRequest.page=l.page+1;void fetchLedger();}}));pg.firstChild.disabled=l.page<=1;pg.lastChild.disabled=l.page>=l.pages;
   root.append(section('السجل · '+l.item,table(['الرصيد الافتتاحي','الرصيد الختامي',...(l.costs?['القيمة الافتتاحية','القيمة الختامية']:[])],[[l.opening,l.closing,...(l.costs?[money(l.openingValue),money(l.closingValue)]:[])]]),ops,table(heads,rows),pg,table(['طبقات FIFO المتبقية','الكمية',...(l.costs?['تكلفة الوحدة','القيمة']:[])],l.layers.map((x,i)=>[i+1,x.quantity,...(l.costs?[money(x.rate),money(x.value)]:[])]))));
  }
@@ -143,10 +143,10 @@ export function renderInventoryScreen(ctx){
    f.onsubmit=e=>{e.preventDefault();try{
     if(count||!transfer)if(!d.account)throw Error('حدد حساب فروقات المخزون.');
     const seen=new Set(),withdraw=new Map(),lines=d.rows.map(r=>{
-     if(!r.item)throw Error('حدد الصنف.');if(count){if(!r.warehouse||!r.baseline)throw Error('حدد المستودع والرصيد الدفتري.');const key=r.item+'|'+r.warehouse;if(seen.has(key))throw Error('لا تكرر الصنف في المستودع نفسه.');seen.add(key);const countedQuantity=integer(r.counted),difference=countedQuantity-r.baseline.quantity;if(difference>0&&!costs)throw Error('زيادة المخزون تحتاج صلاحية التكلفة والتقييم.');const receiptRateMinor=difference>0?cents(r.rate):null;if(difference>0&&!receiptRateMinor)throw Error('أدخل تكلفة الزيادة الفعلية.');return {item:r.item,warehouse:r.warehouse,expectedSeq:r.baseline.seq,expectedQuantity:r.baseline.quantity,countedQuantity,receiptRateMinor};}
+     if(!r.item)throw Error('حدد الصنف.');if(count){if(!r.warehouse||!r.baseline)throw Error('حدد المستودع والرصيد الدفتري.');const key=r.item+'|'+r.warehouse;if(seen.has(key))throw Error('لا تكرر الصنف في المستودع نفسه.');seen.add(key);const countedQuantity=integer(r.counted),difference=countedQuantity-r.baseline.quantity;if(difference>0&&!costs)throw Error('زيادة المخزون تحتاج صلاحية التكلفة والتقييم.');const receiptRateMinor=difference>0?cents(r.rate):null;return {item:r.item,warehouse:r.warehouse,expectedSeq:r.baseline.seq,expectedQuantity:r.baseline.quantity,countedQuantity,receiptRateMinor};}
      const quantity=integer(r.quantity);if(!quantity)throw Error('الكمية يجب أن تكون أكبر من صفر.');const warehouse=transfer?r.fromWarehouse:r.warehouse;if(!warehouse)throw Error('حدد المستودع.');if(transfer&&(!r.toWarehouse||r.toWarehouse===warehouse))throw Error('حدد مستودعًا مستلمًا مختلفًا.');
      if(!receipt){const key=r.item+'|'+warehouse;const n=(withdraw.get(key)??0)+quantity;withdraw.set(key,n);if(n>current(r,warehouse).available)throw Error('الكمية تتجاوز الرصيد المتاح بعد الحجوزات.');}
-     if(receipt){const rateMinor=cents(r.rate);if(!rateMinor)throw Error('أدخل تكلفة وحدة موجبة.');return {item:r.item,warehouse,quantity:String(quantity),rateMinor};}
+     if(receipt){const rateMinor=cents(r.rate);return {item:r.item,warehouse,quantity:String(quantity),rateMinor};}
      if(transfer)return {item:r.item,fromWarehouse:warehouse,toWarehouse:r.toWarehouse,quantity:String(quantity)};
      return {item:r.item,warehouse,quantity:String(quantity)};
     });

@@ -1,3 +1,4 @@
+import {planPurchaseStockCost} from "./purchase-origin-store.mjs";
 import {allocateReceiptCost,purchaseCostCalculation,purchaseCreditCosts} from "./purchase-receipt-cost.mjs";
 import {allocatedBillingCalculation,remainingConsideration} from './allocated-consideration.mjs';
 import {planPriceAdjustment} from './price-adjustment-note.mjs';
@@ -111,8 +112,7 @@ const stockPleSeal=` OR (SELECT COUNT(*) FROM p_ple WHERE tenant=OLD.tenant AND 
  OR json_extract(OLD.payload,'$.command.purpose') IS NOT json_extract(OLD.result,'$.purpose')
  OR json_extract(OLD.result,'$.purpose') NOT IN ('Material Receipt','Material Issue')
  OR json_array_length(OLD.payload,'$.command.lines') IS NOT json_array_length(OLD.result,'$.stocks')
- OR json_array_length(OLD.result,'$.gl') IS NOT 2
- OR json_extract(OLD.payload,'$.policy.inventory') IS json_extract(OLD.payload,'$.policy.difference')
+ OR json_array_length(OLD.result,'$.gl') IS NOT 2\n OR json_extract(OLD.payload,'$.policy.inventory') IS json_extract(OLD.payload,'$.policy.difference')
  OR COALESCE(json_extract(OLD.result,'$.valueMinor'),0)<=0
  OR (SELECT COALESCE(SUM(ABS(value_diff)),0) FROM p_stock WHERE tenant=OLD.tenant AND id=OLD.id) IS NOT json_extract(OLD.result,'$.valueMinor')
  OR EXISTS(SELECT 1 FROM p_stock s WHERE s.tenant=OLD.tenant AND s.id=OLD.id AND (s.item IS NOT json_extract(OLD.payload,'$.command.lines['||s.line_idx||'].item') OR s.warehouse IS NOT json_extract(OLD.payload,'$.command.lines['||s.line_idx||'].warehouse') OR ABS(s.quantity) IS NOT CAST(json_extract(OLD.payload,'$.command.lines['||s.line_idx||'].quantity') AS INTEGER) OR (json_extract(OLD.result,'$.purpose')='Material Receipt' AND (s.quantity<=0 OR s.value_diff IS NOT s.quantity*json_extract(OLD.payload,'$.command.lines['||s.line_idx||'].rateMinor'))) OR (json_extract(OLD.result,'$.purpose')='Material Issue' AND (s.quantity>=0 OR s.value_diff>=0)) ))
@@ -150,8 +150,7 @@ const physicalSeal=` OR (${physicalKind} AND (
  OR json_extract(OLD.payload,'$.command.kind') IS NOT OLD.kind
  OR json_extract(OLD.payload,'$.command.order') IS NOT json_extract(OLD.result,'$.order')
  OR json_type(OLD.result,'$.ple') IS NOT NULL
- OR json_array_length(OLD.result,'$.gl') IS NOT 2
- OR COALESCE(json_array_length(OLD.payload,'$.command.lines'),0) NOT BETWEEN 1 AND 100
+ OR json_array_length(OLD.result,'$.gl') IS NOT 2\n OR COALESCE(json_array_length(OLD.payload,'$.command.lines'),0) NOT BETWEEN 1 AND 100
  OR json_array_length(OLD.result,'$.stocks') IS NOT json_array_length(OLD.payload,'$.command.lines')
  OR (SELECT COUNT(*) FROM p_fifo WHERE tenant=OLD.tenant AND id=OLD.id) IS NOT json_array_length(OLD.result,'$.stocks')
  OR json_extract(OLD.payload,'$.policy.inventory') IS json_extract(OLD.payload,'$.policy.counterAccount')
@@ -460,6 +459,37 @@ function migrateExactTransfer(db){
  OK(db.rows(`SELECT migrated_doc.id FROM p_doc migrated_doc WHERE migrated_doc.sealed<>1${predicate} LIMIT 1`).length===0,'Existing v12 posting snapshot failed migration integrity check');
  db.run('DROP TRIGGER p_doc_seal');db.run(sealV13);db.run('UPDATE p_schema_version SET version=13 WHERE slot=1');
 }
+// V14 allows immutable *value-only* stock events. Existing quantity and
+// FIFO history is copied byte-for-byte; all dependent triggers are restored.
+const stockValueV14=stockV2.replaceAll('p_stock_v2','p_stock_v14').replace('CHECK(quantity<>0)','CHECK(quantity<>0 OR value_diff<>0)').replace('CHECK(rate>0)','CHECK(rate>=0)');
+const fifoValueV14=fifoV2.replaceAll('p_fifo_v2','p_fifo_v14').replaceAll('p_stock_v2','p_stock_v14');
+const zeroPhysical="OLD.kind IN ('Stock Entry','Delivery Note','Purchase Receipt','Delivery Return','Purchase Receipt Return') AND json_extract(OLD.result,'$.valueMinor')=0 AND COALESCE(json_extract(OLD.result,'$.originalValueMinor'),0)=0";
+const sealV14=sealV13
+ .replace("OR OLD.kind='Credit Allocation' THEN 0 ELSE 2 END","OR OLD.kind='Credit Allocation' OR ("+zeroPhysical+") THEN 0 ELSE 2 END")
+ .replaceAll("OR COALESCE(json_extract(OLD.result,'$.valueMinor'),0)<=0","OR json_type(OLD.result,'$.valueMinor') IS NOT 'integer' OR json_extract(OLD.result,'$.valueMinor')<0")
+ .replace("OR COALESCE(json_extract(OLD.result,'$.originalValueMinor'),0)<=0","OR json_type(OLD.result,'$.originalValueMinor') IS NOT 'integer' OR json_extract(OLD.result,'$.originalValueMinor')<0")
+ .replaceAll("s.quantity>=0 OR s.value_diff>=0","s.quantity>=0 OR s.value_diff>0")
+ .replace("s.quantity<=0 OR s.value_diff<=0 OR s.warehouse","s.quantity<=0 OR s.value_diff<0 OR s.warehouse")
+ .replace("OR json_array_length(OLD.result,'$.gl') IS NOT 2\n OR json_extract(OLD.payload,'$.policy.inventory')","OR json_array_length(OLD.result,'$.gl') IS NOT CASE WHEN json_extract(OLD.result,'$.valueMinor')=0 THEN 0 ELSE 2 END\n OR json_extract(OLD.payload,'$.policy.inventory')")
+ .replace("OR json_array_length(OLD.result,'$.gl') IS NOT 2\n OR COALESCE(json_array_length(OLD.payload,'$.command.lines'),0)","OR json_array_length(OLD.result,'$.gl') IS NOT CASE WHEN json_extract(OLD.result,'$.valueMinor')=0 THEN 0 ELSE 2 END\n OR COALESCE(json_array_length(OLD.payload,'$.command.lines'),0)")
+ .replace("OR json_array_length(OLD.result,'$.gl') IS NOT CASE WHEN json_extract(OLD.result,'$.varianceMinor')<>0 THEN 3 ELSE 2 END","OR json_array_length(OLD.result,'$.gl') IS NOT (CASE WHEN json_extract(OLD.result,'$.valueMinor')<>0 THEN 1 ELSE 0 END+CASE WHEN json_extract(OLD.result,'$.originalValueMinor')<>0 THEN 1 ELSE 0 END+CASE WHEN json_extract(OLD.result,'$.varianceMinor')<>0 THEN 1 ELSE 0 END)")
+ .replace(/OR NOT EXISTS\(SELECT 1 FROM p_gl g WHERE[^\n]+?=json_extract\(OLD\.result,'\$\.valueMinor'\)\)/g,m=>"OR (json_extract(OLD.result,'$.valueMinor')<>0 AND "+m.slice(3)+")")
+ .replace(/OR NOT EXISTS\(SELECT 1 FROM p_gl g WHERE[^\n]+?=json_extract\(OLD\.result,'\$\.originalValueMinor'\)\)/g,m=>"OR (json_extract(OLD.result,'$.originalValueMinor')<>0 AND "+m.slice(3)+")");
+OK(sealV14!==sealV13,'Zero-cost physical seal construction mismatch');
+function migrateStockValueRows(db){
+ const predicate=sealV13.slice(sealV13.indexOf(' OR json_valid(OLD.result)'),sealV13.indexOf(' BEGIN SELECT RAISE')).replaceAll('OLD.','migrated_doc.');
+ OK(db.rows(`SELECT migrated_doc.id FROM p_doc migrated_doc WHERE migrated_doc.sealed<>1${predicate} LIMIT 1`).length===0,'Existing v13 posting snapshot failed migration integrity check');
+ const triggers=db.rows("SELECT name,sql FROM sqlite_master WHERE type='trigger' AND (tbl_name IN ('p_stock','p_fifo') OR instr(lower(sql),'p_stock')>0 OR instr(lower(sql),'p_fifo')>0) ORDER BY name");
+ for(const t of triggers){OK(/^[A-Za-z0-9_]+$/.test(t.name)&&typeof t.sql==='string','Unknown stock dependency');db.run('DROP TRIGGER "'+t.name+'"');}
+ db.run(stockValueV14);db.run(fifoValueV14);
+ for(const [table,cols] of [['p_stock',stockColumns+',line_idx'],['p_fifo',fifoColumns+',line_idx']]){
+  db.run(`INSERT INTO ${table}_v14(${cols}) SELECT ${cols} FROM ${table}`);
+  OK(db.rows(`SELECT ${cols} FROM ${table} EXCEPT SELECT ${cols} FROM ${table}_v14`).length===0&&db.rows(`SELECT ${cols} FROM ${table}_v14 EXCEPT SELECT ${cols} FROM ${table}`).length===0,'Historical exact value migration mismatch');
+ }
+ db.run('DROP TABLE p_fifo');db.run('DROP TABLE p_stock');db.run('ALTER TABLE p_stock_v14 RENAME TO p_stock');db.run('ALTER TABLE p_fifo_v14 RENAME TO p_fifo');
+ for(const t of triggers)db.run(t.name==='p_doc_seal'?sealV14:t.sql);
+ db.run('UPDATE p_schema_version SET version=14 WHERE slot=1');
+}
 const priceNoteKinds="'Sales Credit Note','Sales Debit Note','Purchase Credit Note','Purchase Debit Note'";
 const priceNoteSeal=`CREATE TRIGGER p_price_note_seal BEFORE UPDATE ON p_doc WHEN OLD.kind IN (${priceNoteKinds}) AND (
  OLD.sealed<>0 OR NEW.sealed<>1
@@ -488,6 +518,33 @@ const priceNoteSeal=`CREATE TRIGGER p_price_note_seal BEFORE UPDATE ON p_doc WHE
  OR NOT EXISTS(SELECT 1 FROM p_gl g WHERE g.tenant=OLD.tenant AND g.id=OLD.id AND g.account=json_extract(OLD.payload,CASE WHEN OLD.kind LIKE 'Sales %' THEN '$.policy.accounts.revenue' ELSE '$.policy.accounts.expense' END) AND (CASE WHEN OLD.kind LIKE 'Sales %' THEN g.credit-g.debit ELSE g.debit-g.credit END)=json_extract(OLD.result,'$.calculation.netMinor'))
  OR (json_extract(OLD.result,'$.calculation.taxMinor')<>0 AND NOT EXISTS(SELECT 1 FROM p_gl g WHERE g.tenant=OLD.tenant AND g.id=OLD.id AND g.account=json_extract(OLD.payload,CASE WHEN OLD.kind LIKE 'Sales %' THEN '$.policy.accounts.outputTax' ELSE '$.policy.accounts.inputTax' END) AND (CASE WHEN OLD.kind LIKE 'Sales %' THEN g.credit-g.debit ELSE g.debit-g.credit END)=json_extract(OLD.result,'$.calculation.taxMinor')))
  ) BEGIN SELECT RAISE(ABORT,'Invalid price adjustment seal'); END`;
+const priceNoteSealV2=priceNoteSeal
+ .replace("OR json_array_length("+stocksSQL+")<>0","OR (json_extract(OLD.result,'$.stockCostAdjustment') IS NOT 1 AND json_array_length("+stocksSQL+")<>0)")
+ .replace("OR json_array_length(OLD.result,'$.gl') IS NOT CASE WHEN json_extract(OLD.result,'$.calculation.taxMinor')<>0 THEN 3 ELSE 2 END","OR (json_extract(OLD.result,'$.stockCostAdjustment') IS NOT 1 AND json_array_length(OLD.result,'$.gl') IS NOT CASE WHEN json_extract(OLD.result,'$.calculation.taxMinor')<>0 THEN 3 ELSE 2 END)")
+ .replace("OR NOT EXISTS(SELECT 1 FROM p_gl g WHERE g.tenant=OLD.tenant AND g.id=OLD.id AND g.account=json_extract(OLD.payload,CASE WHEN OLD.kind LIKE 'Sales %' THEN '$.policy.accounts.revenue' ELSE '$.policy.accounts.expense' END) AND (CASE WHEN OLD.kind LIKE 'Sales %' THEN g.credit-g.debit ELSE g.debit-g.credit END)=json_extract(OLD.result,'$.calculation.netMinor'))","OR (json_extract(OLD.result,'$.stockCostAdjustment') IS NOT 1 AND NOT EXISTS(SELECT 1 FROM p_gl g WHERE g.tenant=OLD.tenant AND g.id=OLD.id AND g.account=json_extract(OLD.payload,CASE WHEN OLD.kind LIKE 'Sales %' THEN '$.policy.accounts.revenue' ELSE '$.policy.accounts.expense' END) AND (CASE WHEN OLD.kind LIKE 'Sales %' THEN g.credit-g.debit ELSE g.debit-g.credit END)=json_extract(OLD.result,'$.calculation.netMinor')))");
+OK(priceNoteSealV2!==priceNoteSeal,'Stock cost note seal construction mismatch');
+const stockNoteSeal=`CREATE TRIGGER p_stock_note_seal BEFORE UPDATE ON p_doc WHEN (
+ (EXISTS(SELECT 1 FROM p_stock s WHERE s.tenant=OLD.tenant AND s.id=OLD.id AND s.quantity=0) AND json_extract(OLD.result,'$.stockCostAdjustment') IS NOT 1)
+ OR (json_extract(OLD.result,'$.stockCostAdjustment') IS 1 AND (
+  OLD.kind NOT IN ('Purchase Credit Note','Purchase Debit Note')
+  OR json_type(OLD.result,'$.costAllocation') IS NOT 'array' OR json_array_length(OLD.result,'$.costAllocation')<1
+  OR EXISTS(SELECT 1 FROM p_stock s WHERE s.tenant=OLD.tenant AND s.id=OLD.id AND (s.quantity<>0 OR s.value_diff=0 OR (SELECT COUNT(*) FROM json_each(OLD.result,'$.costAllocation') a,json_each(a.value,'$.stockIndices') i WHERE i.value=s.line_idx)<>1))
+  OR EXISTS(SELECT 1 FROM json_each(OLD.result,'$.adjustmentLines') l WHERE (json_extract(OLD.payload,'$.policy.items['||json_extract(l.value,'$.originalLineIndex')||'].stock')=1) IS NOT EXISTS(SELECT 1 FROM json_each(OLD.result,'$.costAllocation') c WHERE json_extract(c.value,'$.originalLineIndex')=json_extract(l.value,'$.originalLineIndex')))
+  OR EXISTS(SELECT 1 FROM json_each(OLD.result,'$.costAllocation') c WHERE
+   json_extract(c.value,'$.netMinor') IS NOT (SELECT json_extract(l.value,'$.netMinor') FROM json_each(OLD.result,'$.adjustmentLines') l WHERE json_extract(l.value,'$.originalLineIndex')=json_extract(c.value,'$.originalLineIndex'))
+   OR json_extract(c.value,'$.inventoryMinor') IS NOT (SELECT COALESCE(SUM(s.value_diff),0) FROM json_each(c.value,'$.stockIndices') i JOIN p_stock s ON s.tenant=OLD.tenant AND s.id=OLD.id AND s.line_idx=i.value)
+   OR json_array_length(c.value,'$.stockIndices') IS NOT (SELECT COUNT(*) FROM json_each(c.value,'$.stockIndices') i JOIN p_stock s ON s.tenant=OLD.tenant AND s.id=OLD.id AND s.line_idx=i.value)
+   OR json_extract(c.value,'$.netMinor') IS NOT json_extract(c.value,'$.inventoryMinor')+(SELECT COALESCE(SUM(json_extract(e.value,'$.amountMinor')),0) FROM json_each(c.value,'$.expenses') e)
+   OR EXISTS(SELECT 1 FROM json_each(c.value,'$.expenses') e WHERE json_type(e.value,'$.amountMinor') IS NOT 'integer' OR json_extract(e.value,'$.account') IN (json_extract(OLD.payload,'$.policy.accounts.inventory'),json_extract(OLD.payload,'$.policy.accounts.payable'),json_extract(OLD.payload,'$.policy.accounts.inputTax')))
+  )
+  OR (SELECT COALESCE(SUM(value_diff),0) FROM p_stock WHERE tenant=OLD.tenant AND id=OLD.id) IS NOT (SELECT COALESCE(SUM(debit-credit),0) FROM p_gl WHERE tenant=OLD.tenant AND id=OLD.id AND account=json_extract(OLD.payload,'$.policy.accounts.inventory'))
+  OR EXISTS(SELECT 1 FROM p_gl g WHERE g.tenant=OLD.tenant AND g.id=OLD.id AND g.account NOT IN (json_extract(OLD.payload,'$.policy.accounts.inventory'),json_extract(OLD.payload,'$.policy.accounts.payable'),json_extract(OLD.payload,'$.policy.accounts.inputTax')) AND g.debit-g.credit IS NOT (
+   (SELECT COALESCE(SUM(json_extract(e.value,'$.amountMinor')),0) FROM json_each(OLD.result,'$.costAllocation') c,json_each(c.value,'$.expenses') e WHERE json_extract(e.value,'$.account')=g.account)
+   +CASE WHEN g.account=json_extract(OLD.payload,'$.policy.accounts.expense') THEN (SELECT COALESCE(SUM(json_extract(l.value,'$.netMinor')),0) FROM json_each(OLD.result,'$.adjustmentLines') l WHERE json_extract(OLD.payload,'$.policy.items['||json_extract(l.value,'$.originalLineIndex')||'].stock')=0) ELSE 0 END
+  ))
+  OR (SELECT COALESCE(SUM(g.debit-g.credit),0) FROM p_gl g WHERE g.tenant=OLD.tenant AND g.id=OLD.id AND g.account NOT IN (json_extract(OLD.payload,'$.policy.accounts.payable'),json_extract(OLD.payload,'$.policy.accounts.inputTax'))) IS NOT json_extract(OLD.result,'$.calculation.netMinor')
+ ))
+ ) BEGIN SELECT RAISE(ABORT,'Invalid stock cost note seal'); END`;
 const allocatedBillingSeal=`CREATE TRIGGER p_allocated_billing_seal BEFORE UPDATE ON p_doc WHEN (json_type(OLD.payload,'$.command.priceAllocation') IS NOT NULL OR (json_extract(OLD.result,'$.allocatedConsideration') IS 1 AND json_type(OLD.payload,'$.command.billingOrder') IS NOT NULL)) AND (
  json_type(OLD.payload,'$.command.priceAllocation') IS NOT 'array' OR OLD.kind<>'Sales Invoice' OR json_extract(OLD.result,'$.allocatedConsideration') IS NOT 1
  OR json_array_length(OLD.payload,'$.command.priceAllocation') IS NOT json_array_length(OLD.result,'$.calculation.lines')
@@ -513,7 +570,7 @@ function initializeAllocatedBillingGuard(db){
 // Exact purchase receipt/cost witnesses are protected separately from the
 // historical sales-only allocated consideration trigger.
 const purchaseCostSeal=`CREATE TRIGGER p_purchase_cost_seal BEFORE UPDATE ON p_doc WHEN (
- (OLD.kind='Purchase Receipt' AND EXISTS(SELECT 1 FROM json_each(OLD.payload,'$.command.lines') l WHERE json_type(l.value,'$.netMinor') IS NOT NULL AND (json_type(l.value,'$.netMinor') IS NOT 'integer' OR json_extract(l.value,'$.netMinor')<CAST(json_extract(l.value,'$.quantity') AS INTEGER) OR json_extract(l.value,'$.rateMinor') IS NOT (2*json_extract(l.value,'$.netMinor')+CAST(json_extract(l.value,'$.quantity') AS INTEGER))/(2*CAST(json_extract(l.value,'$.quantity') AS INTEGER)))))
+ (OLD.kind='Purchase Receipt' AND EXISTS(SELECT 1 FROM json_each(OLD.payload,'$.command.lines') l WHERE json_type(l.value,'$.netMinor') IS NOT NULL AND (json_type(l.value,'$.netMinor') IS NOT 'integer' OR json_extract(l.value,'$.netMinor')<0 OR json_extract(l.value,'$.rateMinor') IS NOT (2*json_extract(l.value,'$.netMinor')+CAST(json_extract(l.value,'$.quantity') AS INTEGER))/(2*CAST(json_extract(l.value,'$.quantity') AS INTEGER)))))
  OR ((json_type(OLD.payload,'$.command.purchaseCosts') IS NOT NULL OR json_type(OLD.payload,'$.purchaseCosts') IS NOT NULL OR json_extract(OLD.result,'$.purchaseConsideration') IS 1) AND (
   OLD.kind NOT IN ('Purchase Invoice','Purchase Return') OR json_extract(OLD.result,'$.purchaseConsideration') IS NOT 1
   OR COALESCE(json_type(OLD.payload,'$.command.purchaseCosts'),json_type(OLD.payload,'$.purchaseCosts')) IS NOT 'array'
@@ -524,7 +581,7 @@ const purchaseCostSeal=`CREATE TRIGGER p_purchase_cost_seal BEFORE UPDATE ON p_d
    OR json_extract(c.value,CASE WHEN OLD.kind='Purchase Invoice' THEN '$.lineIndex' ELSE '$.orderLineIndex' END) IS NOT json_extract(OLD.payload,CASE WHEN OLD.kind='Purchase Invoice' THEN '$.command.allocations['||c.key||'].lineIndex' ELSE '$.creditAllocations['||c.key||'].orderLineIndex' END)
    OR (SELECT COALESCE(SUM(json_extract(k.value,'$.netMinor')),0) FROM json_each(c.value,'$.links') k) IS NOT ABS(json_extract(OLD.result,'$.calculation.lines['||c.key||'].netMinor'))
    OR EXISTS(SELECT 1 FROM json_each(c.value,'$.links') k WHERE
-    json_type(k.value,'$.netMinor') IS NOT 'integer' OR json_extract(k.value,'$.netMinor')<json_extract(k.value,'$.quantity')
+    json_type(k.value,'$.netMinor') IS NOT 'integer' OR json_extract(k.value,'$.netMinor')<0
     OR json_extract(k.value,'$.doc') IS NOT json_extract(OLD.payload,CASE WHEN OLD.kind='Purchase Invoice' THEN '$.command.allocations['||c.key||'].links['||k.key||'].doc' ELSE '$.creditAllocations['||c.key||'].links['||k.key||'].doc' END)
     OR json_extract(k.value,'$.quantity') IS NOT json_extract(OLD.payload,CASE WHEN OLD.kind='Purchase Invoice' THEN '$.command.allocations['||c.key||'].links['||k.key||'].quantity' ELSE '$.creditAllocations['||c.key||'].links['||k.key||'].quantity' END)
    )
@@ -539,16 +596,21 @@ function initializePurchaseCostGuard(db){
 }
 function initializePriceNoteGuard(db){
  const actual=db.rows("SELECT sql FROM sqlite_master WHERE type='trigger' AND name='p_price_note_seal'")[0]?.sql;
- if(actual===undefined){OK(!db.rows(`SELECT 1 FROM p_doc WHERE kind IN (${priceNoteKinds}) LIMIT 1`).length,'Missing price note integrity guard');db.run(priceNoteSeal);}
- else OK(actual===priceNoteSeal,'Price note integrity guard mismatch');
+ if(actual===undefined){OK(!db.rows(`SELECT 1 FROM p_doc WHERE kind IN (${priceNoteKinds}) LIMIT 1`).length,'Missing price note integrity guard');db.run(priceNoteSealV2);}
+ else if(actual===priceNoteSeal){db.run('DROP TRIGGER p_price_note_seal');db.run(priceNoteSealV2);}
+ else OK(actual===priceNoteSealV2,'Price note integrity guard mismatch');
+ const stockActual=db.rows("SELECT sql FROM sqlite_master WHERE type='trigger' AND name='p_stock_note_seal'")[0]?.sql;
+ if(stockActual===undefined){OK(!db.rows("SELECT 1 FROM p_doc WHERE json_extract(result,'$.stockCostAdjustment')=1 LIMIT 1").length,'Missing stock note integrity guard');db.run(stockNoteSeal);}
+ else OK(stockActual===stockNoteSeal,'Stock note integrity guard mismatch');
 }
 export function initializePosting(db){
  return db.transaction(()=>{
  const versionResult=(()=>{
   db.run('CREATE TABLE IF NOT EXISTS p_schema_version(slot INTEGER PRIMARY KEY CHECK(slot=1),version INTEGER NOT NULL CHECK(version>0)) STRICT');
   const version=db.rows('SELECT version FROM p_schema_version WHERE slot=1')[0]?.version;
-  OK(version===undefined||version===1||version===2||version===3||version===4||version===5||version===6||version===7||version===8||version===9||version===10||version===postingVersion||version===12||version===13,'Unsupported posting schema version');
+  OK(version===undefined||version===1||version===2||version===3||version===4||version===5||version===6||version===7||version===8||version===9||version===10||version===postingVersion||version===12||version===13||version===14,'Unsupported posting schema version');
   const actual=()=>db.rows("SELECT sql FROM sqlite_master WHERE type='trigger' AND name='p_doc_seal'")[0]?.sql;
+  if(version===14){OK(actual()===sealV14,'Posting seal definition mismatch');return version;}
   if(version===13){OK(actual()===sealV13,'Posting seal definition mismatch');return version;}
   if(version===12){OK(actual()===sealV12,'Posting seal definition mismatch');return version;}
   if(version===postingVersion){
@@ -578,9 +640,10 @@ export function initializePosting(db){
   return postingVersion;
  })();
  if(versionResult===11)migratePriceNoteAllocation(db);
- if(versionResult!==13)migrateExactTransfer(db);
+ if(versionResult<13)migrateExactTransfer(db);
+ if(versionResult<14)migrateStockValueRows(db);
  initializePriceNoteGuard(db);initializeAllocatedBillingGuard(db);initializePurchaseCostGuard(db);
- return 13;
+ return 14;
  });
 }
 function authority(a,cap,date){
@@ -602,7 +665,7 @@ function existing(db,a,doc,payload){
 function persist(db,a,doc,kind,date,payload,result){
  if(result.returnLink)assertPriceNoteReturnCompatible(db,a,result);
  const debit=result.gl.reduce((n,r)=>add(n,r.debit),0),credit=result.gl.reduce((n,r)=>add(n,r.credit),0);
- OK(debit===credit&&(debit>0||(kind==="Stock Entry"&&result.purpose==="Material Transfer"||kind==="Credit Allocation")&&result.gl.length===0),"Unbalanced journal");
+ OK(debit===credit&&(debit>0||(kind==="Credit Allocation"||['Stock Entry','Delivery Note','Purchase Receipt','Delivery Return','Purchase Receipt Return'].includes(kind)&&result.valueMinor===0&&(result.originalValueMinor??0)===0||kind==="Stock Entry"&&result.purpose==="Material Transfer")&&result.gl.length===0),"Unbalanced journal");
  db.run("INSERT INTO p_doc VALUES(?,?,?,?,?,?,0)",a.tenant,doc,kind,date,payload,JSON.stringify(result));
  result.gl.forEach((r,i)=>db.run("INSERT INTO p_gl VALUES(?,?,?,?,?,?)",a.tenant,doc,i,r.account,r.debit,r.credit));
  OK(!(result.ple&&result.pleRows),'Invalid payment ledger shape');
@@ -651,14 +714,14 @@ function computeStock(db,a,{item,warehouse,quantity,itemPolicy,netMinor,date,sal
    const totals=fifoExactTotals(layers);
    OK(totals.quantity===prev.balance_qty&&totals.value===prev.balance_value,"FIFO queue snapshot mismatch");
   }
-  OK(layers.every(l=>l[1]>0)&&(sales||netMinor>=q),"Zero-cost fiscal posting requires native contract");
+  OK(sales||Number.isSafeInteger(netMinor)&&netMinor>=0,"Invalid exact receipt valuation");
   const fifo=stepFifoExact(layers,{quantity:sales?-q:q,receiptValueMinor:sales?undefined:netMinor,purchaseReturnRateMinor});
   let rateMinor=fifo.displayRateMinor;
   if(fifo.balanceQty===0){
    // Native stock_ledger retains the previous precise valuation rate and
    // represents the empty queue as [[0, rate]]. Internally [] is the same
    // zero-quantity queue; keep its exact prior rate ratio separately.
-   OK(prev&&prev.balance_qty>0&&prev.rate>0,"Missing previous closing valuation");
+   OK(prev&&prev.balance_qty>0&&prev.rate>=0,"Missing previous closing valuation");
    fifo.retainedValuationNumerator=prev.balance_value;
    fifo.retainedValuationDenominator=prev.balance_qty;
    rateMinor=prev.rate;
@@ -709,7 +772,7 @@ export function postReferenceStockTransfer(db,a,command){
   const stream=new Map(),stocks=[];let amount=0;
   for(const [idx,l] of lines.entries()){
    const out=computeStock(db,a,{item:l.item,warehouse:l.fromWarehouse,itemPolicy:a.items[l.item],quantity:l.quantity,netMinor:0,date,sales:true},stream);
-   const value=cents(-out.valueDiffMinor);OK(value>=Number(l.quantity),'Zero-cost transfer requires native contract');
+   const value=cents(-out.valueDiffMinor);OK(value>=0,'Invalid transfer valuation');
    const incoming=computeStock(db,a,{item:l.item,warehouse:l.toWarehouse,itemPolicy:a.items[l.item],quantity:l.quantity,netMinor:value,date,sales:false},stream);
    OK(incoming.valueDiffMinor===value&&out.quantity+incoming.quantity===0,'Transfer value reconciliation failed');
    amount=add(amount,value);stocks.push({...out,lineIndex:idx*2},{...incoming,lineIndex:idx*2+1});
@@ -729,7 +792,7 @@ export function postReferenceStockEntry(db,a,command){
   const item=id(l.item),warehouse=id(l.warehouse),policy=a.items[item];
   OK(policy?.stock&&policy.wholeUnit&&policy.valuationMethod==='FIFO'&&warehouseAllowed(a,policy,warehouse),'Unauthorized stock item or warehouse');
   OK(typeof l.quantity==='string'&&/^\d+$/.test(l.quantity)&&Number.isSafeInteger(Number(l.quantity))&&Number(l.quantity)>0,'Invalid stock entry quantity');
-  if(receipt){OK(cents(l.rateMinor)>0,'Invalid receipt valuation');cents(Number(l.quantity)*l.rateMinor);}
+  if(receipt){cents(l.rateMinor);cents(Number(l.quantity)*l.rateMinor);}
   else OK(l.rateMinor===undefined,'Issue cost must be calculated from FIFO');
  }
  const payload=JSON.stringify({command:{doc,date,purpose,lines:lines.map(l=>receipt?{item:l.item,warehouse:l.warehouse,quantity:l.quantity,rateMinor:l.rateMinor}:{item:l.item,warehouse:l.warehouse,quantity:l.quantity})},policy:{currency:a.currency,inventory,difference,items:lines.map(l=>a.items[l.item])}});
@@ -740,8 +803,7 @@ export function postReferenceStockEntry(db,a,command){
    const s=computeStock(db,a,{item:l.item,warehouse:l.warehouse,itemPolicy:a.items[l.item],quantity:l.quantity,netMinor:receipt?Number(l.quantity)*l.rateMinor:0,date,sales:!receipt},stream);
    stocks.push({...s,lineIndex:idx});amount=add(amount,Math.abs(s.valueDiffMinor));
   }
-  OK(amount>0,'Zero stock valuation not supported');
-  const gl=receipt?[line(inventory,amount,0),line(difference,0,amount)]:[line(difference,amount,0),line(inventory,0,amount)];
+  const gl=amount===0?[]:receipt?[line(inventory,amount,0),line(difference,0,amount)]:[line(difference,amount,0),line(inventory,0,amount)];
   return persist(db,a,doc,'Stock Entry',date,payload,{id:doc,kind:'Stock Entry',date,purpose,gl,stocks,stock:null,valueMinor:amount});
  });
 }
@@ -760,7 +822,7 @@ export function postReferencePhysicalFulfillment(db,a,command){
   const item=id(l.item),warehouse=id(l.warehouse),policy=a.items[item];
   OK(policy?.stock&&policy.wholeUnit&&policy.valuationMethod==='FIFO'&&warehouseAllowed(a,policy,warehouse),'Unauthorized physical item or warehouse');
   OK(typeof l.quantity==='string'&&/^\d+$/.test(l.quantity)&&Number.isSafeInteger(Number(l.quantity))&&Number(l.quantity)>0,'Invalid physical quantity');
-  if(receipt){OK(cents(l.rateMinor)>0,'Invalid receipt valuation');if(l.netMinor===undefined)cents(Number(l.quantity)*l.rateMinor);else OK(cents(l.netMinor)>=Number(l.quantity)&&l.rateMinor===cumulativeMinor(l.netMinor,Number(l.quantity),1),'Invalid exact receipt cost');}
+  if(receipt){cents(l.rateMinor);if(l.netMinor===undefined)cents(Number(l.quantity)*l.rateMinor);else OK(cents(l.netMinor)>=0&&l.rateMinor===cumulativeMinor(l.netMinor,Number(l.quantity),1),'Invalid exact receipt cost');}
   else OK(l.rateMinor===undefined&&l.netMinor===undefined,'Delivery cost must come from FIFO');
  }
  const payload=JSON.stringify({command:{doc,kind,date,order,lines:lines.map(l=>receipt?{lineIndex:l.lineIndex,item:l.item,warehouse:l.warehouse,quantity:l.quantity,rateMinor:l.rateMinor,...(l.netMinor!==undefined?{netMinor:l.netMinor}:{})}:{lineIndex:l.lineIndex,item:l.item,warehouse:l.warehouse,quantity:l.quantity})},policy:{currency:a.currency,inventory,counterAccount,items:lines.map(l=>a.items[l.item])}});
@@ -771,8 +833,7 @@ export function postReferencePhysicalFulfillment(db,a,command){
    const stock=computeStock(db,a,{item:l.item,warehouse:l.warehouse,itemPolicy:a.items[l.item],quantity:l.quantity,netMinor:receipt?(l.netMinor??Number(l.quantity)*l.rateMinor):0,date,sales:!receipt},stream);
    stocks.push({...stock,lineIndex:idx});amount=add(amount,Math.abs(stock.valueDiffMinor));
   }
-  OK(amount>0,'Zero physical valuation not supported');
-  const gl=receipt?[line(inventory,amount,0),line(counterAccount,0,amount)]:[line(counterAccount,amount,0),line(inventory,0,amount)];
+  const gl=amount===0?[]:receipt?[line(inventory,amount,0),line(counterAccount,0,amount)]:[line(counterAccount,amount,0),line(inventory,0,amount)];
   return persist(db,a,doc,kind,date,payload,{id:doc,kind,date,order,gl,stocks,stock:null,valueMinor:amount});
  });
 }
@@ -793,7 +854,7 @@ function physicalSourceUsage(db,a,order,source,lineIndex,sales){
 function purchaseSourceBalance(db,a,order,source,index){
  const d=db.rows("SELECT payload,result FROM p_doc WHERE tenant=? AND id=? AND kind='Purchase Receipt' AND sealed=1",a.tenant,source)[0];
  OK(d,'Unknown purchase receipt cost');const req=JSON.parse(d.payload),result=JSON.parse(d.result),pos=req.command.lines.findIndex(l=>l.lineIndex===index),line=req.command.lines[pos],stock=result.stocks[pos];
- OK(line&&stock&&req.command.order===order&&stock.quantity===Number(line.quantity)&&stock.valueDiffMinor>0,'Invalid receipt valuation source');
+ OK(line&&stock&&req.command.order===order&&stock.quantity===Number(line.quantity)&&stock.valueDiffMinor>=0,'Invalid receipt valuation source');
  let quantity=stock.quantity,value=stock.valueDiffMinor;
  const bills=db.rows("SELECT payload FROM p_doc WHERE tenant=? AND kind='Purchase Invoice' AND sealed=1 AND json_extract(payload,'$.command.billingOrder')=?",a.tenant,order);
  for(const r of bills){const p=JSON.parse(r.payload).command;for(const [i,x] of p.allocations.entries())if(x.lineIndex===index)for(const l of x.links.filter(k=>k.doc===source)){
@@ -809,7 +870,7 @@ function purchaseSourceBalance(db,a,order,source,index){
   for(const l of JSON.parse(r.result).returnLines.filter(l=>l.lineIndex===index)){quantity-=l.quantity;value-=l.originalValueMinor;}
  }
  const usage=physicalSourceUsage(db,a,order,source,index,false);
- OK(quantity===stock.quantity-usage.billed-usage.returned&&Number.isSafeInteger(value)&&value>=quantity&&(quantity!==0||value===0),'Purchase receipt cost does not reconcile');
+ OK(quantity===stock.quantity-usage.billed-usage.returned&&Number.isSafeInteger(value)&&value>=0&&(quantity!==0||value===0),'Purchase receipt cost does not reconcile');
  return {quantity,value,sourceQuantity:stock.quantity,sourceValue:stock.valueDiffMinor,exact:Object.hasOwn(line,'netMinor'),line};
 }
 // A physical return is never an invoice credit. The already-billed quantity
@@ -841,7 +902,7 @@ export function postReferencePhysicalReturn(db,a,command){
    const amount=cents(Math.abs(movement.valueDiffMinor));actual=add(actual,amount);commercial=add(commercial,l.originalValueMinor);
    stocks.push({...movement,lineIndex:idx});returnLines.push({...l,actualValueMinor:amount});
   }
-  const variance=actual-commercial,gl=sales?[line(inventory,actual,0),line(counterAccount,0,commercial)]:[line(counterAccount,commercial,0),line(inventory,0,actual)];
+  const variance=actual-commercial,gl=[];if(sales){if(actual)gl.push(line(inventory,actual,0));if(commercial)gl.push(line(counterAccount,0,commercial));}else{if(commercial)gl.push(line(counterAccount,commercial,0));if(actual)gl.push(line(inventory,0,actual));}
   OK(!sales||variance===0,'Delivery return value reconciliation failed');
   if(variance)gl.push(line(varianceAccount,Math.max(variance,0),Math.max(-variance,0)));
   return persist(db,a,doc,kind,date,payload,{id:doc,kind,date,order,original,reason,gl,stocks,stock:null,valueMinor:actual,originalValueMinor:commercial,varianceMinor:variance,returnLines});
@@ -1159,8 +1220,8 @@ export function postReferencePriceNote(db,a,command){
   const req={doc,date,original,direction,lines:lines.map(l=>({originalLineIndex:l.originalLineIndex,netMinor:l.netMinor})).sort((x,y)=>x.originalLineIndex-y.originalLineIndex),reason};
   const payload=JSON.stringify({command:req,policy:source.policy});
   const replay=existing(db,a,doc,payload);if(replay)return replay;
-  const note=planPriceAdjustment({original:source,previous:adjustmentHistory(db,a,original),direction,lines:req.lines,reason,date});
-  const result={id:doc,kind:note.kind,original,date,reason,direction,priceAdjustment:true,adjustmentLines:note.lines,calculation:{subtotalMinor:note.netMinor,discountMinor:0,netMinor:note.netMinor,taxMinor:note.taxMinor,totalMinor:note.totalMinor,lines:note.lines.map(l=>({amountMinor:l.netMinor,netMinor:l.netMinor,netRateMinor:Math.abs(l.netMinor),unitMinor:Math.abs(l.netMinor)}))},gl:note.gl,ple:{invoice:doc,account:note.partyAccount,amountMinor:note.totalMinor},stock:null};
+  const note=planPriceAdjustment({original:source,previous:adjustmentHistory(db,a,original),direction,lines:req.lines,reason,date,stockCostPlanner:(index,delta,overlay)=>planPurchaseStockCost(db,a,source,index,delta,date,overlay.map(s=>({...s,doc})))});
+  const result={id:doc,kind:note.kind,original,date,reason,direction,priceAdjustment:true,adjustmentLines:note.lines,calculation:{subtotalMinor:note.netMinor,discountMinor:0,netMinor:note.netMinor,taxMinor:note.taxMinor,totalMinor:note.totalMinor,lines:note.lines.map(l=>({amountMinor:l.netMinor,netMinor:l.netMinor,netRateMinor:Math.abs(l.netMinor),unitMinor:Math.abs(l.netMinor)}))},gl:note.gl,ple:{invoice:doc,account:note.partyAccount,amountMinor:note.totalMinor},stock:null,...(note.stockCostAdjustment?{stockCostAdjustment:true,costAllocation:note.costAllocation,stocks:note.stocks}:{})};
   return persist(db,a,doc,note.kind,date,payload,result);
  });
 }
@@ -1215,7 +1276,7 @@ function quantityMicros(q,wholeUnit){
 function stockReturn(db,a,row,originalStock,date,sales,stream){
  OK(row.policy.valuationMethod==="FIFO"&&originalStock&&originalStock.item===row.item&&originalStock.warehouse===row.warehouse&&originalStock.fifo,"FIFO return requires authoritative original stock");
  const oq=Math.abs(originalStock.quantity),cost=Math.abs(originalStock.valueDiffMinor);
- OK(Number.isSafeInteger(oq)&&oq>0&&cost>=oq,"Zero original valuation needs native contract");
+ OK(Number.isSafeInteger(oq)&&oq>0&&cost>=0,"Invalid original valuation");
  const q=Number(row.quantity),rate=cost%oq===0?cents(cost/oq):{numerator:cost,denominator:oq},offset=(row.alreadyReturnedMicros??0)/1000000;
  const returnCost=cumulativeMinor(cost,oq,offset+q)-cumulativeMinor(cost,oq,offset);
  // Native sales return uses original row outgoing average. Purchase return
@@ -1228,22 +1289,26 @@ function stockReturn(db,a,row,originalStock,date,sales,stream){
 // net value (including discount or tax-inclusive conversion) without
 // subtracting the entire discount again on each partial return.
 function pricedPurchaseReturnCalculation(db,a,original,previous,rows){
- const priorByLine=new Map();let priorTax=0;
+ const priorByLine=new Map(),adjustedNet=new Map();let priorTax=0,adjustedTax=previous.calculation.taxMinor;
+ for(const d of db.rows(`SELECT result FROM p_doc WHERE tenant=? AND sealed=1 AND kind IN (${priceNoteKinds}) AND json_extract(result,'$.original')=?`,a.tenant,original)){
+  const r=JSON.parse(d.result);adjustedTax=add(adjustedTax,r.calculation.taxMinor);
+  for(const l of r.adjustmentLines){const n=(adjustedNet.get(l.originalLineIndex)??0)+l.netMinor;OK(Number.isSafeInteger(n)&&Math.abs(n)<=1e12,'Invalid prior adjustment value');adjustedNet.set(l.originalLineIndex,n);}
+ }
  for(const d of db.rows("SELECT d.result FROM p_return r JOIN p_doc d ON d.tenant=r.tenant AND d.id=r.id WHERE r.tenant=? AND r.original=? AND d.sealed=1",a.tenant,original)){
   const source=JSON.parse(d.result);priorTax+=Math.abs(source.calculation.taxMinor);
   for(const [i,l] of source.returnLink.lines.entries())priorByLine.set(l.originalLineIndex,add(priorByLine.get(l.originalLineIndex)??0,Math.abs(source.calculation.lines[i].netMinor)));
  }
  const round=(n,d)=>Number((2n*n+d)/(2n*d));
  const amounts=rows.map(r=>{
-  const originalNet=previous.calculation.lines[r.originalLineIndex].netMinor,remainingNet=originalNet-(priorByLine.get(r.originalLineIndex)??0),remainingQty=r.originalQuantity-r.alreadyReturnedMicros;
+  const originalNet=previous.calculation.lines[r.originalLineIndex].netMinor+(adjustedNet.get(r.originalLineIndex)??0),remainingNet=originalNet-(priorByLine.get(r.originalLineIndex)??0),remainingQty=r.originalQuantity-r.alreadyReturnedMicros;
   OK(remainingNet>=0&&remainingQty>=r.quantityMicros,'Invalid original return consideration');
   return round(BigInt(remainingNet)*BigInt(r.quantityMicros),BigInt(remainingQty));
  });
  const money=n=>String(Math.floor(n/100))+'.'+String(n%100).padStart(2,'0');
  const result=calculateReferenceReturn({lines:amounts.map(v=>({quantity:'1',unitPrice:money(v)})),wholeUnit:true,taxRateBps:a.taxRateBps,discount:'0',included:false});
  result.lines=result.lines.map((l,i)=>({...l,netRateMinor:round(BigInt(l.netMinor)*1000000n,BigInt(rows[i].quantityMicros)),unitMinor:round(BigInt(l.netMinor)*1000000n,BigInt(rows[i].quantityMicros))}));
- OK(priorTax+result.taxMinor<=previous.calculation.taxMinor,'Return tax exceeds original tax; reconcile supplier rounding');
- if(rows.length===previous.calculation.lines.length&&rows.every(r=>r.alreadyReturnedMicros+r.quantityMicros===r.originalQuantity))OK(priorTax+result.taxMinor===previous.calculation.taxMinor,'Full return requires explicit supplier tax rounding reconciliation');
+ OK(priorTax+result.taxMinor<=adjustedTax,'Return tax exceeds original tax; reconcile supplier rounding');
+ if(rows.length===previous.calculation.lines.length&&rows.every(r=>r.alreadyReturnedMicros+r.quantityMicros===r.originalQuantity))OK(priorTax+result.taxMinor===adjustedTax,'Full return requires explicit supplier tax rounding reconciliation');
  return result;
 }
 function postReferenceReturnLines(db,a,command){
@@ -1277,14 +1342,15 @@ function postReferenceReturnLines(db,a,command){
   const prior=existing(db,a,doc,payload);if(prior)return prior;
   const totals=db.rows("SELECT COALESCE(SUM(total),0) AS total, COUNT(*) AS n FROM p_return WHERE tenant=? AND original=?",a.tenant,original)[0];
   OK(!db.rows("SELECT 1 FROM p_return WHERE tenant=? AND original=? AND qty IS NOT NULL LIMIT 1",a.tenant,original).length,"Legacy return header incompatible with line-based original");
-  const pricedPurchase=!sales&&policy.items.some(i=>i.stock)&&(old.included||previous.calculation.discountMinor>0);
+  const hasStockAdjustment=!sales&&db.rows("SELECT 1 FROM p_doc WHERE tenant=? AND sealed=1 AND json_extract(result,'$.original')=? AND json_extract(result,'$.stockCostAdjustment')=1 LIMIT 1",a.tenant,original).length;
+  const pricedPurchase=!sales&&policy.items.some(i=>i.stock)&&(old.included||previous.calculation.discountMinor>0||hasStockAdjustment);
   OK(pricedPurchase||previous.calculation.discountMinor===0||totals.n===0,"Repeated discounted return requires native contract");
   for(const r of rows){
    const n=db.rows("SELECT COALESCE(SUM(l.qty_micros),0) AS qty FROM p_return_line l JOIN p_return h ON h.tenant=l.tenant AND h.id=l.id WHERE h.tenant=? AND h.original=? AND l.line_idx=?",a.tenant,original,r.originalLineIndex)[0].qty;
    OK(Number.isSafeInteger(n)&&n+r.quantityMicros<=r.originalQuantity,"Return exceeds original line quantity");r.alreadyReturnedMicros=n;
   }
   const calc=pricedPurchase?pricedPurchaseReturnCalculation(db,a,original,previous,rows):calculateReferenceReturn({lines:rows.map(r=>({quantity:r.quantity,unitPrice:r.unitPrice,wholeUnit:r.policy.wholeUnit})),wholeUnit:false,taxRateBps:a.taxRateBps,discount:old.discount,included:old.included});
-  OK(calc.netMinor>0&&calc.totalMinor>0&&add(totals.total,calc.totalMinor)<=previous.calculation.totalMinor,"Return exceeds original value");
+  OK(calc.netMinor>0&&calc.totalMinor>0&&(hasStockAdjustment||add(totals.total,calc.totalMinor)<=previous.calculation.totalMinor),"Return exceeds original value");
   const party=account(a,sales?"receivable":"payable"),vat=account(a,sales?"outputTax":"inputTax");
   const gl=[],stocks=[],stream=new Map();let stockValue=0,stockCommercial=0;
   for(const [idx,r] of rows.entries())if(r.policy.stock){

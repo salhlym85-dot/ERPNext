@@ -90,7 +90,7 @@ export function projectEntitledState(db,a,state){
  if(!a.entitlement?.managed&&!a.roleProfile)return state;
  const m=x=>allowed(a,x),catalog=product.some(m),costs=a.roleProfile?.costs!==false,accounting=m('accounting')&&costs&&a.roleProfile?.profits!==false,sales=m('sales'),purchasing=m('purchasing'),stock=m('inventory');
  const operation=(...paths)=>!a.roleProfile||paths.some(p=>a.roleProfile.operations.includes(p));
- const visible=state.documents.filter(d=>{const module=documentKindModule({kind:d.kind,party_kind:d.party?.kind,channel:d.channel});return module&&m(module)&&(module!=='pos'||sales||accounting);}).map(d=>!costs&&d.kind==='Stock Entry'?projectCostlessStockDocument(d):accounting?d:{...d,gl:[],stocks:d.kind==='Stock Entry'&&stock&&costs?d.stocks:[],paymentAllocations:[],stockValueMinor:d.kind==='Stock Entry'&&stock&&costs?d.stockValueMinor:null});
+ const visible=state.documents.filter(d=>{const module=documentKindModule({kind:d.kind,party_kind:d.party?.kind,channel:d.channel});return module&&m(module)&&(module!=='pos'||sales||accounting);}).map(d=>!costs&&d.kind==='Stock Entry'?projectCostlessStockDocument(d):accounting?d:{...d,gl:[],costAllocation:[],stocks:d.kind==='Stock Entry'&&stock&&costs?d.stocks:[],paymentAllocations:[],stockValueMinor:d.kind==='Stock Entry'&&stock&&costs?d.stockValueMinor:null});
  const parties=state.parties.filter(p=>p.kind==='Customer'?(sales||m('pos')||m('rental')):(purchasing||stock||m('manufacturing')||m('expenses')));
  return {...state,entitlement:a.entitlement,roleProfile:a.roleProfile??null,capabilities:state.capabilities.filter(c=>{
   if(c==='sales')return sales&&operation('invoice','trade','fulfillment','trade-invoice');

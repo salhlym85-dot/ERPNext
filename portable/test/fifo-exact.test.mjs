@@ -21,5 +21,5 @@ test('exact value transfer and future multiple issues do not round away cost',()
  let into=stepFifoExact([[1,15]],{quantity:2,receiptValueMinor:67});assert.equal(into.balanceValueMinor,82);
  const one=stepFifoExact(into.layers,{quantity:-2});const last=stepFifoExact(one.layers,{quantity:-1});assert.equal(one.valueDiffMinor+last.valueDiffMinor,-82);
  assert.throws(()=>fifoExactLayer([2,99,3,100,1]),/Invalid rational/);
- assert.throws(()=>stepFifoExact([],{quantity:2,receiptValueMinor:1}),/positive cost/);
+ const tiny=stepFifoExact([],{quantity:2,receiptValueMinor:1});assert.equal(tiny.balanceValueMinor,1);assert.equal(stepFifoExact(tiny.layers,{quantity:-2}).valueDiffMinor,-1);assert.throws(()=>stepFifoExact([],{quantity:2,receiptValueMinor:-1}),/nonnegative/);
 });
