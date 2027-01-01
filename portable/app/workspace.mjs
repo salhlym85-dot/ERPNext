@@ -6,7 +6,7 @@ import {manufacturingDirectoryView,manufacturingDetailView,manufacturingLookups,
 import {rentalDirectoryView,rentalDetailView,rentalLookups} from './rental-view.mjs';
 import {assetDirectoryView,assetDetailView,assetLookups} from './asset-view.mjs';
 import {projectDirectoryView,projectDetailView,projectCandidates,projectLookups} from './project-view.mjs';
-import {initializePayrollView,payrollList,payrollDetail,payrollSlip,payrollRoster,payrollAccounts,preparePayrollView,previewResult,confirmPayrollView,payrollCommandStatus,payrollPreviewSlip,cancelPayrollPreview,payrollPaymentDetail,payrollRegister,stagePayrollCommand,executePayrollCommand,cancelPayrollCommand,payrollApprovalQueue} from './payroll-view.mjs';
+import {initializePayrollView,payrollList,payrollDetail,payrollBalances,payrollSlip,payrollRoster,payrollAccounts,preparePayrollView,previewResult,confirmPayrollView,payrollCommandStatus,payrollPreviewSlip,cancelPayrollPreview,payrollPaymentDetail,payrollRegister,stagePayrollCommand,executePayrollCommand,cancelPayrollCommand,payrollApprovalQueue} from './payroll-view.mjs';
 import {initializeLeavePolicy,saveLeaveCategory,saveLeaveQuota,leavePolicyState,configuredLeaveKinds} from './hr-leave-policy.mjs';
 import {initializeLeave,submitLeave,decideLeave,revokeLeave,leaveDirectory,restoreLeaveEvidence} from './hr-leave-engine.mjs';
 import {initializeHRRecords,saveHRRecord,hrPrivateRecords,prepareHRAttachment,saveHRAttachment,readHRAttachment,hrExpirySummary} from './hr-record-engine.mjs';
@@ -972,6 +972,7 @@ function payrollWriteOperation(a,op){return payrollReadOperation(a,op)&&['owner'
 function workspacePayrollAuthority(a,c,op='payroll-read',write=false){actor(a);ok(write?payrollWriteOperation(a,op):payrollReadOperation(a,op),'Permission denied');const auth=accountingAuthority(a,c);return {...auth,role:a.role,payrollApprove:payrollWriteOperation(a,'payroll-post'),capabilities:[...auth.capabilities,'hr:read','payroll:post']};}
 export function workspacePayrollView(db,a,v,all=false){workspacePayrollAuthority(a,company(db,a),'payroll-read');const base=salesBase(db,a);return {...base,payroll:{...payrollList(db,a,v,all),capabilities:{prepare:payrollWriteOperation(a,'payroll-preview'),post:payrollWriteOperation(a,'payroll-post'),pay:payrollWriteOperation(a,'payroll-pay'),reverse:payrollWriteOperation(a,'payroll-pay-reverse'),void:payrollWriteOperation(a,'payroll-void'),print:payrollReadOperation(a,'print')}}};}
 export function workspacePayrollDetail(db,a,v){return payrollDetail(db,workspacePayrollAuthority(a,company(db,a)),v);}
+export function workspacePayrollBalances(db,a,v){return payrollBalances(db,workspacePayrollAuthority(a,company(db,a),'payroll-pay',true),v);}
 export function workspacePayrollSlip(db,a,v){return payrollSlip(db,workspacePayrollAuthority(a,company(db,a)),v);}
 export function workspacePayrollRoster(db,a,v){return payrollRoster(db,workspacePayrollAuthority(a,company(db,a),'payroll-preview'),v);}
 export function workspacePayrollAccounts(db,a){const auth=workspacePayrollAuthority(a,company(db,a));return payrollAccounts(db,auth);}
