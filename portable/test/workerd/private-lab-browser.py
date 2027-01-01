@@ -1,5 +1,6 @@
 from ui_nav import open_rail_module
-import os,sys
+import os,sys,json
+from pathlib import Path
 from playwright.sync_api import sync_playwright,expect
 with sync_playwright() as pw:
  b=pw.chromium.launch(executable_path=os.environ['NEXT_CHROMIUM_BINARY'],args=['--no-sandbox','--disable-dev-shm-usage'])
@@ -11,6 +12,23 @@ with sync_playwright() as pw:
  expect(page.locator('#platform-management-entry')).to_be_visible()
  expect(page.get_by_text('مساحة اختبار خاصة بالمطور · بيانات اصطناعية لا تخص أي عميل.')).to_be_visible()
  if os.getenv('NEXT_LAB_SCREENSHOT'):page.screenshot(path=os.environ['NEXT_LAB_SCREENSHOT'])
+ if os.getenv('NEXT_LAB_VISUAL_OUTPUT'):
+  out=Path(os.environ['NEXT_LAB_VISUAL_OUTPUT']);out.mkdir(parents=True,exist_ok=True);metrics=[]
+  screens=['home','sales','pos','quotes','salesOrders','purchases','purchaseOrders','inventory','contacts','payments','accounting','expenses','hr','payroll','projects','assets','rental','manufacturing','approvals','documents','reports','settings']
+  for v in screens:
+   page.set_viewport_size({'width':1440,'height':900});parent={'quotes':'sales','salesOrders':'sales','purchaseOrders':'purchases'}.get(v,v)
+   if v!='home':
+    if page.locator('body.launcher').count():page.locator('.modulegrid [data-view="'+parent+'"]').click()
+    else:open_rail_module(page,parent)
+    if v!=parent:page.locator('[data-stage="'+v+'"]').click()
+    expect(page.locator('#screen')).to_have_attribute('aria-busy','false',timeout=30000)
+    expect(page.locator('.rail [data-view="'+parent+'"]')).to_have_attribute('aria-current','page')
+   for width in [1440,390,320]:
+    page.set_viewport_size({'width':width,'height':900 if width>=768 else 844});page.evaluate('document.fonts.ready');page.wait_for_timeout(100)
+    page.screenshot(path=str(out/f'{v}-{width}.png'));summary=page.evaluate("""()=>({width:innerWidth,scrollWidth:document.documentElement.scrollWidth,title:document.querySelector('#screen h1')?.textContent||document.title,buttons:[...document.querySelectorAll('button')].filter(b=>b.getClientRects().length).length,images:[...document.images].filter(i=>i.getClientRects().length&&(!i.complete||!i.naturalWidth)).length})""");assert summary['scrollWidth']<=width+1 and summary['images']==0,(v,summary);metrics.append({'view':v,**summary})
+   print('LAB VISUAL',v,flush=True)
+  (out/'metrics.json').write_text(json.dumps(metrics,ensure_ascii=False,indent=2));page.set_viewport_size({'width':1440,'height':900});page.locator('.wordmark').click();expect(page.locator('.modulegrid .app-icon')).to_have_count(19)
+  print('PASS: populated owner laboratory visual checks, desktop and two mobile widths',flush=True)
  # Deterministic slow real reads: user chooses several modules before the first response.
  page.evaluate("""()=>{const original=window.fetch.bind(window);window.__slowPath='/api/sales-list';window.__slowSeen=0;window.__releaseRead=null;window.__failPath='';window.fetch=async(...args)=>{const r=await original(...args);if(typeof args[0]==='string'&&args[0]===window.__slowPath){window.__slowSeen++;await new Promise(resolve=>window.__releaseRead=resolve);}if(args[0]===window.__failPath)return new Response(JSON.stringify({error:'test transport failure'}),{status:503,headers:{'Content-Type':'application/json'}});return r;}}""")
  page.locator('.modulegrid [data-view=sales]').click()

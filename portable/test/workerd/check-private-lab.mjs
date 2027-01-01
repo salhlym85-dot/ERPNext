@@ -40,6 +40,6 @@ try{
  assert.equal((await data('state',undefined,cc)).documents.length,0);
  const logout=await req('developer/logout',{},dc);assert.equal(logout.status,200);assert.equal((await req('state',undefined,both)).status,401);
  await mf.dispose();mf=start();const dev2=cookie(await req('developer/login',{key})),lab2=await req('platform/private-lab',{},dev2);assert.equal(lab2.status,200);const s3=await data('state',undefined,dev2+'; '+cookie(lab2));assert.equal(s3.user.tenant,st.user.tenant);assert.ok(s3.parties.some(p=>p.code==='LAB-EDIT'));assert.equal(s3.documents.length,st.documents.length);
- if(process.env.NEXT_BROWSER_PROOF==='1'){const r=await promisify(execFile)('python3',[join(here,'private-lab-browser.py'),String(await mf.ready).replace('0.0.0.0','127.0.0.1')],{env:{...process.env,NEXT_LAB_TEST_KEY:key},timeout:120000});console.log(r.stdout);}
+ if(process.env.NEXT_BROWSER_PROOF==='1'){const r=await promisify(execFile)('python3',[join(here,'private-lab-browser.py'),String(await mf.ready).replace('0.0.0.0','127.0.0.1')],{env:{...process.env,NEXT_LAB_TEST_KEY:key},timeout:process.env.NEXT_LAB_VISUAL_OUTPUT?300000:120000});console.log(r.stdout);}
  console.log('PASS: private developer-only single lab, synthetic posted data, no subscription or customer metrics, concurrent idempotent open, customer isolation, developer logout revokes access, test-member login blocked, persistent after restart');
 }finally{await mf?.dispose();rmSync(root,{recursive:true,force:true});}

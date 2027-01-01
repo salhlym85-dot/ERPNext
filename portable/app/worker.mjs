@@ -187,7 +187,7 @@ export class OperationalWorkspace extends DurableObject{
    if(path==='/account-assign')return js({ok:true,result:workspaceAccountAssignment(db,actor,input)});
    if(path==='/expense-attach')return js({ok:true,result:await addWorkspaceExpenseAttachment(db,actor,input)});
    if(['/expense-attachment','/expense-attachment-preview'].includes(path)){const file=await readWorkspaceExpenseAttachment(db,actor,input.id),preview=path==='/expense-attachment-preview';return new Response(file.bytes,{headers:{...HEADERS,...(preview?{'X-Frame-Options':'SAMEORIGIN'}:{}),'Content-Type':preview?file.mime:'application/octet-stream','Content-Disposition':(preview?'inline':'attachment')+"; filename*=UTF-8''"+encodeURIComponent(file.name).replace(/['()*]/g,c=>'%'+c.charCodeAt(0).toString(16)),'X-Content-Type-Options':'nosniff','Content-Security-Policy':"default-src 'none'; sandbox; frame-ancestors "+(preview?"'self'":"'none'"),'Cache-Control':'private, no-store','X-Content-SHA256':file.sha256}});}
-   if(path==='/hr-view')return js(projectEntitledState(db,actor,workspaceHRView(db,actor,input)));
+   if(path==='/hr-view')return js(this.workspaceReadCache.get(db,actor,path,input,()=>projectEntitledState(db,actor,workspaceHRView(db,actor,input))));
    if(['/hr-export','/hr-directory-print','/hr-profile-print','/hr-profile-preview','/hr-attendance-export','/hr-attendance-print'].includes(path)){
     const exportCSV=path.endsWith('export');if(actor.roleProfile&&!actor.roleProfile.operations.includes(exportCSV?'export':'print'))return err('Permission denied',403);
     const profile=['/hr-profile-print','/hr-profile-preview'].includes(path),preview=path==='/hr-profile-preview',attendance=path.startsWith('/hr-attendance');
@@ -210,9 +210,9 @@ export class OperationalWorkspace extends DurableObject{
    if(path==='/hr-file-read'){const file=await readWorkspaceHRFile(db,actor,input.id);return new Response(file.bytes,{headers:{...HEADERS,'Content-Type':'application/octet-stream','Content-Disposition':"attachment; filename*=UTF-8''"+encodeURIComponent(file.name).replace(/['()*]/g,c=>'%'+c.charCodeAt(0).toString(16)),'X-Content-Type-Options':'nosniff','Content-Security-Policy':"default-src 'none'; sandbox",'Cache-Control':'private, no-store','X-Content-SHA256':file.sha256}});}
    if(path==='/hr-command-status')return js(workspaceHRCommandStatus(db,actor,input));
    if(path==='/hr-detail')return js(workspaceHRDetail(db,actor,input));
-   if(path==='/hr-attendance-view')return js(workspaceHRAttendanceView(db,actor,input));
+   if(path==='/hr-attendance-view')return js(this.workspaceReadCache.get(db,actor,path,input,()=>workspaceHRAttendanceView(db,actor,input)));
    if(path==='/hr-attendance-history')return js(workspaceHRAttendanceHistory(db,actor,input));
-   if(path==='/expense-view')return js(projectEntitledState(db,actor,workspaceExpenseView(db,actor,input)));
+   if(path==='/expense-view')return js(this.workspaceReadCache.get(db,actor,path,input,()=>projectEntitledState(db,actor,workspaceExpenseView(db,actor,input))));
    if(path==='/expense-detail')return js(workspaceExpenseDetail(db,actor,input));
    if(['/expense-export','/expense-print'].includes(path)){
     const exp=path==='/expense-export';if(actor.roleProfile&&!actor.roleProfile.operations.includes(exp?'export':'print')||exp&&!['owner','accountant'].includes(actor.role))return err('Permission denied',403);
@@ -361,11 +361,11 @@ export class OperationalWorkspace extends DurableObject{
    if(path==='/attendance')return js({ok:true,result:recordWorkspaceAttendance(db,actor,input)});
    if(path==='/attendance-batch')return js({ok:true,result:batchWorkspaceAttendance(db,actor,input)});
    if(path==='/attendance-read')return js(readWorkspaceAttendance(db,actor,input));
-   if(path==='/payroll-view')return js(projectEntitledState(db,actor,workspacePayrollView(db,actor,input)));
+   if(path==='/payroll-view')return js(this.workspaceReadCache.get(db,actor,path,input,()=>projectEntitledState(db,actor,workspacePayrollView(db,actor,input))));
    if(path==='/payroll-detail')return js(workspacePayrollDetail(db,actor,input));
    if(path==='/payroll-balances')return js(workspacePayrollBalances(db,actor,input));
    if(path==='/payroll-slip')return js(workspacePayrollSlip(db,actor,input));
-   if(path==='/payroll-roster')return js(workspacePayrollRoster(db,actor,input));
+   if(path==='/payroll-roster')return js(this.workspaceReadCache.get(db,actor,path,input,()=>workspacePayrollRoster(db,actor,input)));
    if(path==='/payroll-accounts')return js(workspacePayrollAccounts(db,actor));
    if(path==='/payroll-prepare')return js(workspacePayrollPrepare(db,actor,input));
    if(path==='/payroll-queue')return js(workspacePayrollQueue(db,actor,input));
@@ -399,7 +399,7 @@ export class OperationalWorkspace extends DurableObject{
    if(path==='/claim-void')return js({ok:true,result:voidWorkspaceClaim(db,actor,input)});
    if(path==='/claim-read')return js(readWorkspaceClaims(db,actor));
    if(path==='/assets')return js(readWorkspaceAssets(db,actor));
-   if(path==='/asset-view')return js(projectEntitledState(db,actor,workspaceAssetView(db,actor,input)));
+   if(path==='/asset-view')return js(this.workspaceReadCache.get(db,actor,path,input,()=>projectEntitledState(db,actor,workspaceAssetView(db,actor,input))));
    if(path==='/asset-detail')return js(workspaceAssetDetail(db,actor,input));
    if(path==='/asset-lookups')return js(workspaceAssetLookups(db,actor,input));
    if(['/asset-export','/asset-print'].includes(path)){
@@ -427,7 +427,7 @@ export class OperationalWorkspace extends DurableObject{
     if(path==='/project-export')return new Response(projectCSV(data,kind),{headers:{...HEADERS,'Content-Type':'text/csv; charset=utf-8','Content-Disposition':'attachment; filename="NEXT-projects.csv"'}});
     return new Response(reportDocument(db,actor,projectPrint(c.legal_name,data,kind),false,{}),{headers:{...HEADERS,'Content-Type':'text/html; charset=utf-8','Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; font-src 'self'; img-src data:; frame-ancestors 'none'; base-uri 'none'"}});
    }
-   if(path==='/project-view')return js(projectEntitledState(db,actor,workspaceProjectView(db,actor,input)));
+   if(path==='/project-view')return js(this.workspaceReadCache.get(db,actor,path,input,()=>projectEntitledState(db,actor,workspaceProjectView(db,actor,input))));
    if(path==='/project-detail')return js(workspaceProjectDetail(db,actor,input));
    if(path==='/project-task-board')return js(workspaceProjectTaskBoard(db,actor,input));
    if(path==='/project-candidates')return js(workspaceProjectCandidates(db,actor,input));
@@ -451,7 +451,7 @@ export class OperationalWorkspace extends DurableObject{
    if(path==='/rental-book')return js({ok:true,result:bookWorkspaceRental(db,actor,input)});
    if(path==='/rental-event')return js({ok:true,result:operateWorkspaceRental(db,actor,input)});
    if(path==='/rental-read')return js(readWorkspaceRentals(db,actor));
-   if(path==='/rental-view')return js(projectEntitledState(db,actor,workspaceRentalView(db,actor,input)));
+   if(path==='/rental-view')return js(this.workspaceReadCache.get(db,actor,path,input,()=>projectEntitledState(db,actor,workspaceRentalView(db,actor,input))));
    if(path==='/rental-calendar')return js(workspaceRentalCalendar(db,actor,input));
    if(['/rental-calendar-export','/rental-calendar-print'].includes(path)){const data=workspaceRentalCalendar(db,actor,input),exporting=path.endsWith('-export');if(!(exporting?data.export:data.print))return err('Permission denied',403);return new Response(exporting?rentalCalendarCSV(data):rentalCalendarPrint(data),{headers:{...HEADERS,'Content-Type':exporting?'text/csv; charset=utf-8':'text/html; charset=utf-8',...(exporting?{'Content-Disposition':'attachment; filename="NEXT-rental-availability.csv"'}:{'Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; font-src 'self'; frame-ancestors 'none'; base-uri 'none'"})}});}
 
@@ -481,11 +481,11 @@ export class OperationalWorkspace extends DurableObject{
     return new Response(html,{headers:{...HEADERS,'Content-Type':'text/html; charset=utf-8',...(inline?{'X-Frame-Options':'SAMEORIGIN'}:{}),'Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; font-src 'self'; img-src data:; frame-ancestors "+(inline?"'self'":"'none'")+"; base-uri 'none'",'Cache-Control':'private, no-store'}});
    }
    if(path==='/reports-print')return new Response(reportDocument(db,actor,unifiedReport(db,actor,input,'print',{readCache:this.workspaceReadCache}),false,input),{headers:{...HEADERS,'Content-Type':'text/html; charset=utf-8','Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; font-src 'self'; img-src data:; frame-ancestors 'none'; base-uri 'none'",'Cache-Control':'private, no-store'}});
-   if(path==='/documents-view')return js(projectEntitledState(db,actor,workspaceDocumentsView(db,actor,input)));
+   if(path==='/documents-view')return js(this.workspaceReadCache.get(db,actor,path,input,()=>projectEntitledState(db,actor,workspaceDocumentsView(db,actor,input))));
    if(path==='/documents-print'){const x=workspaceDocumentsView(db,actor,input,'print');if(!x.documentRegister)return err('Complete company setup first',409);return new Response(reportDocument(db,actor,documentRegisterPrint(x.company.legal_name,x.documentRegister),false,{}),{headers:{...HEADERS,'Content-Type':'text/html; charset=utf-8','Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; font-src 'self'; img-src data:; frame-ancestors 'none'; base-uri 'none'",'Cache-Control':'private, no-store'}});}
    if(path==='/documents-export'){const x=workspaceDocumentsView(db,actor,input,true);if(!x.documentRegister)return err('Complete company setup first',409);return new Response(documentRegisterCSV(x.documentRegister),{headers:{...HEADERS,'Content-Type':'text/csv; charset=utf-8','Content-Disposition':'attachment; filename="NEXT-documents.csv"','Cache-Control':'private, no-store'}});}
    if(path==='/approvals-view')return js(projectEntitledState(db,actor,workspaceApprovalsView(db,actor,input)));
-   if(path==='/manufacturing-view')return js(projectEntitledState(db,actor,workspaceManufacturingView(db,actor,input)));
+   if(path==='/manufacturing-view')return js(this.workspaceReadCache.get(db,actor,path,input,()=>projectEntitledState(db,actor,workspaceManufacturingView(db,actor,input))));
    if(path==='/manufacturing-readiness')return js(workspaceManufacturingReadiness(db,actor,input));
    if(['/manufacturing-readiness-export','/manufacturing-readiness-print'].includes(path)){const data=workspaceManufacturingReadiness(db,actor,input,true),exporting=path.endsWith('-export');if(!(exporting?data.capabilities.export:data.capabilities.print))return err('Permission denied',403);return new Response(exporting?manufacturingReadinessCSV(data):manufacturingReadinessPrint(data),{headers:{...HEADERS,'Content-Type':exporting?'text/csv; charset=utf-8':'text/html; charset=utf-8',...(exporting?{'Content-Disposition':'attachment; filename="NEXT-manufacturing-readiness.csv"'}:{'Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; font-src 'self'; frame-ancestors 'none'; base-uri 'none'"})}});}
 
