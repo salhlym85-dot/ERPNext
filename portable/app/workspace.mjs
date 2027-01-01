@@ -1,3 +1,4 @@
+import {initializePaymentView,paymentDirectory,paymentVisibility} from './payment-view.mjs';
 import {initializeBankBalances,saveBankBalance} from './bank-balance.mjs';
 import {initializeReportingPolicy,saveReportingEvent} from './reporting-policy.mjs';
 import {initializeAccountTree,accountTreeState,reviseAccountGroup,assignAccountGroup} from './account-tree.mjs';
@@ -101,7 +102,7 @@ const s=[
   "CREATE TRIGGER IF NOT EXISTS "+t+"_delete BEFORE DELETE ON "+t+" BEGIN SELECT RAISE(ABORT,'Immutable workspace record'); END"])
 ];
 export function initializeWorkspace(db){
- initializePosting(db);initializeAccounting(db);initializeAccountTree(db);initializeReportingPolicy(db);initializeBank(db);initializeBankBalances(db);initializeExpenses(db);initializeHR(db);initializeAttendance(db);initializePayroll(db);initializeClaims(db);initializeAssets(db);initializeAccountingView(db);initializeProjects(db);initializeProjectTime(db);initializeRentals(db);initializeManufacturing(db);initializePOS(db);initializePOSCarts(db);initializeSettings(db);initializeNotifications(db);initializeAlerts(db);initializeCollaboration(db);
+ initializePosting(db);initializeAccounting(db);initializeAccountTree(db);initializeReportingPolicy(db);initializeBank(db);initializeBankBalances(db);initializeExpenses(db);initializeHR(db);initializeAttendance(db);initializePayroll(db);initializeClaims(db);initializeAssets(db);initializeAccountingView(db);initializePaymentView(db);initializeProjects(db);initializeProjectTime(db);initializeRentals(db);initializeManufacturing(db);initializePOS(db);initializePOSCarts(db);initializeSettings(db);initializeNotifications(db);initializeAlerts(db);initializeCollaboration(db);
  db.transaction(()=>{
   // Upgrade only the known original immutable progress-source trigger.
   const progressDDL=s.find(q=>q.startsWith('CREATE TRIGGER IF NOT EXISTS w_service_progress_insert'));
@@ -222,11 +223,17 @@ export function issueAttributedWorkspaceDocument(db,a,path,input){
  const handlers={invoice:issueInvoice,trade:issueTrade,'trade-invoice':invoiceTrade,advance:issueAdvance};
  return postServiceBranchDocument(db,a,path,input,handlers[path],(type,id,branch)=>audit(db,a,type==='Trade'?'branch.trade':'branch.document',id+':'+branch));
 }
+function guardCommercialSettlement(db,a,requestId,refs,message='Use POS settlement flow for POS documents'){
+ // Existing historical requests remain replayable; no new ordinary voucher
+ // may bypass till-specific accounting and supervisor controls.
+ if(db.rows('SELECT 1 FROM w_request WHERE tenant=? AND request=?',a.tenant,requestId).length)return;
+ for(const id of refs)ok(!db.rows("SELECT 1 FROM ps_sale WHERE tenant=? AND invoice=? UNION ALL SELECT 1 FROM ps_refund WHERE tenant=? AND credit=? LIMIT 1",a.tenant,id,a.tenant,id).length,message);
+}
 export function issueReceipt(db,a,v){
  need(a,'receipt');ok(exact(v,['requestId','invoice','amountMinor','date'])&&Number.isSafeInteger(v.amountMinor),'Invalid receipt');
  const date=iso(v.date),requestId=code(v.requestId),invoice=code(v.invoice);
  return db.transaction(()=>{
-  const c=company(db,a),m=meta(db,a,invoice);ok(m,'Unknown invoice');
+  const c=company(db,a),m=meta(db,a,invoice);ok(m,'Unknown invoice');guardCommercialSettlement(db,a,requestId,[invoice]);
   const alloc=allocate(db,a,requestId,v,'RC',date);
   const result=postReferenceReceipt(nested(db),authority(db,a,c),{id:alloc.id,invoice,date,amountMinor:v.amountMinor});
   record(db,a,requestId,alloc,JSON.parse(m.party_json),JSON.parse(m.company_json),[],'receipt.post');return result;
@@ -268,7 +275,7 @@ function issueAllocation(db,a,v,creditMode,pos=false){
  paymentAllocationInput(v,creditMode);need(a,creditMode?'return':v.direction==='Receive'?'receipt':'supplierPayment');
  ok(pos||!/^pos-(pay|credit-allocate|settlement):/.test(v.requestId),'Reserved POS payment request');
  return db.transaction(()=>{
-  const c=company(db,a),m=allocationMeta(db,a,v,creditMode);
+  const c=company(db,a),m=allocationMeta(db,a,v,creditMode);if(!pos)guardCommercialSettlement(db,a,v.requestId,[...v.allocations.map(x=>x.invoice),...(creditMode?[v.credit]:[])]);
   const alloc=allocate(db,a,v.requestId,v,creditMode?'CA':v.direction==='Receive'?'RC':'PV',v.date,pos);
   const result=(creditMode?postReferenceCreditAllocation:postReferenceAllocatedPayment)(nested(db),paymentAllocationAuthority(db,a,c,v,creditMode),paymentAllocationCommand(alloc.id,v,creditMode));
   record(db,a,v.requestId,alloc,JSON.parse(m.party_json),JSON.parse(m.company_json),[],creditMode?'credit.allocate':'payment.allocate');
@@ -287,7 +294,7 @@ function refundAuthority(db,a,c,v){const auth=paymentAllocationAuthority(db,a,c,
 export function issueCreditRefund(db,a,v,pos=false){
  need(a,'return');refundInput(v);ok(pos||!/^pos-(refund|settlement):/.test(v.requestId),'Reserved POS refund request');
  return db.transaction(()=>{
-  if(!pos)ok(!v.allocations.some(x=>db.rows("SELECT 1 FROM ps_refund f WHERE tenant=? AND credit=? AND NOT EXISTS(SELECT 1 FROM json_each(f.result,'$.payments') p WHERE json_extract(p.value,'$.kind')='Credit' AND json_extract(p.value,'$.onAccountMinor')>0)",a.tenant,x.credit).length),'Use POS refund flow for POS credits');
+  if(!pos)guardCommercialSettlement(db,a,v.requestId,v.allocations.map(x=>x.credit),'Use POS refund flow for POS credits');
   const c=company(db,a),m=refundMeta(db,a,v),alloc=allocate(db,a,v.requestId,v,'RF',v.date,pos);
   const result=postReferenceCreditRefund(nested(db),refundAuthority(db,a,c,v),paymentAllocationCommand(alloc.id,v,false));
   record(db,a,v.requestId,alloc,JSON.parse(m.party_json),JSON.parse(m.company_json),[],'credit.refund');return result;
@@ -1070,6 +1077,24 @@ export function workspaceState(db,a){
 }
 const commercialSalesKinds=['Sales Invoice','Sales Return','Sales Credit Note','Sales Debit Note','Delivery Note','Delivery Return'];
 const commercialPurchaseKinds=['Purchase Invoice','Purchase Return','Purchase Credit Note','Purchase Debit Note','Purchase Receipt','Purchase Receipt Return'];
+function paymentViewAuth(a){actor(a);ok(financial(a)&&(hasModule(a,'sales')||hasModule(a,'purchasing')),'Permission denied');}
+export function workspacePaymentView(db,a,v,all=false){
+ paymentViewAuth(a);const base=salesBase(db,a);if(!base.company)return base;
+ const w=paymentDirectory(db,a,base.company,v,all);
+ const permitted=op=>!a.roleProfile||a.roleProfile.operations.includes(op);
+ const enabled=(!a.entitlement?.managed||a.entitlement.canWrite!==false);
+ const capabilities={receive:enabled&&can(a,'receipt')&&hasModule(a,'sales')&&permitted('allocated-payment'),pay:enabled&&can(a,'supplierPayment')&&hasModule(a,'purchasing')&&permitted('allocated-payment'),receiveAdvance:enabled&&can(a,'receipt')&&hasModule(a,'sales')&&permitted('advance'),payAdvance:enabled&&can(a,'supplierPayment')&&hasModule(a,'purchasing')&&permitted('advance'),settle:enabled&&can(a,'return')&&permitted('credit-allocation'),refund:enabled&&can(a,'return')&&permitted('credit-refund')};
+ const accounts=Object.values(capabilities).some(Boolean)?db.rows("SELECT code,name,control FROM g_account WHERE tenant=? AND active=1 AND root='Asset' AND control IN('cash','bank') ORDER BY code",a.tenant):[];
+ const branches=branchDirectory(db,{...a,capabilities:['branch:read']}).branches.filter(b=>b.active&&branchScopeAllows(a,[b.code])).map(b=>({code:b.code,name:b.nameAr||b.nameEn}));
+ return {...base,payments:{...w,accounts,capabilities,branches}};
+}
+export function workspacePaymentDetail(db,a,v){
+ paymentViewAuth(a);ok(allKeys(v,['id']),'Invalid payment detail');code(v.id);
+ const c=company(db,a),doc=docs(db,a,c,v.id)[0];
+ ok(doc&&doc.channel==='Commercial'&&['Payment Entry','Allocated Payment','Credit Allocation','Credit Refund','Customer Advance','Supplier Advance'].includes(doc.kind)&&paymentVisibility(db,a).allows(doc.id,doc.party.kind),'Permission denied');
+ const refs=db.rows('SELECT p.invoice id,p.amount,d.kind,d.date,m.party_code,m.party_kind FROM p_ple p JOIN p_doc d ON d.tenant=p.tenant AND d.id=p.invoice JOIN w_meta m ON m.tenant=d.tenant AND m.id=d.id WHERE p.tenant=? AND p.id=? AND d.sealed=1 ORDER BY p.invoice',a.tenant,v.id).filter(r=>paymentVisibility(db,a).allows(r.id,r.party_kind));
+ return {id:doc.id,kind:doc.kind,date:doc.date,party:doc.party,amountMinor:doc.amountMinor,direction:doc.paymentType,outstanding:doc.outstanding,original:doc.original,refs,ledger:hasModule(a,'accounting')&&!scopedBranch(a)&&a.roleProfile?.costs!==false&&a.roleProfile?.profits!==false?doc.gl:[]};
+}
 function salesActor(a,purchase=false){actor(a);const module=purchase?'purchasing':'sales';ok((financial(a)||a.role===module)&&hasModule(a,module),'Permission denied');}
 function salesBase(db,a){
  const c=company(db,a,false);

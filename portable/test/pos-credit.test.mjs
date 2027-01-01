@@ -17,6 +17,7 @@ test('credit-only and mixed POS, account credit after later collection, replay a
  const sale=postWorkspacePOSSale(db,cashier,s);assert.equal(postWorkspacePOSSale(db,cashier,s).replayed,true);const q=JSON.parse(sale.result);assert.equal(q.changeMinor,2000);assert.equal(db.rows('SELECT COUNT(*) n FROM ps_payment')[0].n,1);
  const bal=id=>workspaceState(db,a).documents.find(r=>r.id===id).outstanding;
  assert.equal(bal(sale.invoice),18000);
+ assert.throws(()=>issueAllocatedPayment(db,a,{requestId:'bypass',date,direction:'Receive',party:'NAMED',account:'1102',amountMinor:100,allocations:[{invoice:sale.invoice,amountMinor:100}]}),/Use POS settlement/);assert.equal(bal(sale.invoice),18000);
  const refund={requestId:'refund',shift:shift.id,sale:sale.id,lines:[{originalLineIndex:0,quantity:'1'}],payments:[{method:'CREDIT',amountMinor:11500}],reason:'Returned'};
  assert.equal(workspacePOSRefundQuote(db,cashier,{shift:shift.id,sale:sale.id,lines:refund.lines}).totalMinor,11500);const r=postWorkspacePOSRefund(db,a,refund);assert.equal(bal(sale.invoice),6500);assert.equal(bal(r.credit),0);assert.equal(JSON.parse(r.result).payments[0].appliedMinor,11500);
  // Later collection of part of the outstanding credit, then mixed return:
