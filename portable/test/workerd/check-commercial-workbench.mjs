@@ -20,8 +20,8 @@ try{
   const preview=await req('commercial-preview/'+encodeURIComponent(short.id));assert.equal(preview.status,200);assert.equal(preview.headers.get('x-frame-options'),'SAMEORIGIN');assert.match(preview.headers.get('content-security-policy'),/frame-ancestors 'self'/);
   const print=await req('print/'+encodeURIComponent(short.id));assert.equal(print.status,200);assert.equal(print.headers.get('x-frame-options'),'DENY');assert.match(await print.text(),/Example Trading/);
   assert.ok([403,404,409].includes((await req('commercial-preview/'+encodeURIComponent(short.id),undefined,foreign)).status));assert.equal((await req('commercial-preview/'+encodeURIComponent(short.id),undefined,'')).status,401);
-  const archive=await data('export',undefined);assert.equal(archive.payload.schemaVersion,61);await data('restore',archive,foreign);
+  const archive=await data('export',undefined);assert.equal(archive.payload.schemaVersion,62);await data('restore',archive,foreign);
   assert.equal(await (await req('print/'+encodeURIComponent(short.id),undefined,foreign)).text(),await (await req('print/'+encodeURIComponent(short.id))).text());
  }
- console.log('PASS: actual Worker commercial workflow, same-origin authenticated preview, cross-tenant access rejected, v61 archive with exact rendered print restoration');
+ console.log('PASS: actual Worker commercial workflow, same-origin authenticated preview, cross-tenant access rejected, v62 archive with exact rendered print restoration');
 }finally{await mf?.dispose();rmSync(root,{recursive:true,force:true});}

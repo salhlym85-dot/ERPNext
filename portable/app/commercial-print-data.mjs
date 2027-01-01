@@ -9,7 +9,8 @@ export const PRINT_TERM_FIELDS=Object.freeze({attention:120,reference:100,intro:
 export const emptyPrintDetails=()=>({validUntil:'',...Object.fromEntries(Object.keys(PRINT_TERM_FIELDS).map(k=>[k,'']))});
 export const emptyPrintProfile=()=>({...Object.fromEntries(Object.keys(PRINT_PROFILE_FIELDS).map(k=>[k,''])),logoData:'',accent:'#825133',quoteValidityDays:0,quotation:emptyPrintDetails(),salesOrder:emptyPrintDetails(),purchaseOrder:emptyPrintDetails(),invoice:emptyPrintDetails()});
 export function validatePrintDetails(v,issuedDate=null){
- ok(exact(v,['validUntil',...Object.keys(PRINT_TERM_FIELDS)])&&date(v.validUntil)&&Object.entries(PRINT_TERM_FIELDS).every(([k,n])=>plain(v[k],n)),'Invalid commercial print details');
+ ok((exact(v,['validUntil',...Object.keys(PRINT_TERM_FIELDS)])||exact(v,['validUntil',...Object.keys(PRINT_TERM_FIELDS),'paymentDays']))&&date(v.validUntil)&&Object.entries(PRINT_TERM_FIELDS).every(([k,n])=>plain(v[k],n)),'Invalid commercial print details');
+ if(Object.hasOwn(v,'paymentDays'))ok(v.paymentDays===null||Number.isSafeInteger(v.paymentDays)&&v.paymentDays>=0&&v.paymentDays<=3650,'Invalid payment days');
  if(issuedDate&&v.validUntil)ok(v.validUntil>=issuedDate,'Quotation validity precedes document date');
  return v;
 }

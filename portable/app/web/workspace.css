@@ -575,3 +575,5 @@ body[data-density=compact] .workspace-panel{padding-block:13px}
  .document-center .workspace-table.mobile-readable tbody tr{padding:7px;gap:4px 8px}
  .document-center .workspace-table.mobile-readable td{padding:2px 3px}
 }
+.invoice-line-table select[name=billingUnit]{min-width:90px}
+@media(max-width:600px){.invoice-line-table select[name=billingUnit]{min-width:0;width:100%}.invoice-line-table tbody tr{grid-template-columns:repeat(2,minmax(0,1fr))}}

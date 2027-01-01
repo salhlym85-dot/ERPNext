@@ -11,8 +11,8 @@ export function mountDocumentWorkbench({root,d,panel,E,add,btn,section,table,mon
  const grid=E('div',null,'document-split'),body=E('div',null,'document-center');body.append(panel);grid.append(body);
  const terms=d.printDetails??d.command?.printDetails;
  if(terms&&Object.values(terms).some(Boolean)){
-  const labels={validUntil:'صالح حتى',attention:'عناية',reference:'المرجع',intro:'المقدمة',paymentTerms:'شروط السداد',deliveryTerms:'شروط التسليم',conditions:'الشروط والأحكام'};
-  const details=E('details',null,'document-term-summary card');details.append(E('summary','البيانات التجارية والشروط'));const list=E('div',null,'document-term-list');for(const [k,l] of Object.entries(labels))if(terms[k])list.append(add(E('div'),E('small',l),E('p',terms[k])));details.append(list);body.append(details);
+  const labels={validUntil:'صالح حتى',paymentDays:'مدة السداد (أيام)',attention:'عناية',reference:'المرجع',intro:'المقدمة',paymentTerms:'شروط السداد',deliveryTerms:'شروط التسليم',conditions:'الشروط والأحكام'};
+  const details=E('details',null,'document-term-summary card');details.append(E('summary','البيانات التجارية والشروط'));const list=E('div',null,'document-term-list');for(const [k,l] of Object.entries(labels))if(terms[k]!==undefined&&terms[k]!==null&&terms[k]!=='')list.append(add(E('div'),E('small',l),E('p',terms[k])));details.append(list);body.append(details);
  }
  const side=E('aside',null,'document-preview-card card');side.setAttribute('aria-label','معاينة المستند');
  const previewHead=E('div',null,'document-preview-head'),previewTitle=E('strong','معاينة المستند'),previewName=E('span',null,'document-preview-name'),frameArea=E('div',null,'document-preview-area'),toolbar=E('div',null,'document-preview-toolbar');
