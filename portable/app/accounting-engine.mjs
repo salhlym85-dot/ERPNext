@@ -54,6 +54,19 @@ export function ensureReceiptClearingAccount(db,a){
   return {code:chosen,label:chosen+' - '+CLEARING_NAME,created:true};
  });
 }
+// An additive tracked round-off account. Never overwrite an existing account
+// or let a caller redirect a fiscal rounding difference to VAT or revenue.
+const ROUNDING_NAME='فروق تقريب الفواتير';
+export function ensureInvoiceRoundingAccount(db,a){
+ authorize(a,'chart:admin');return db.transaction(()=>{
+  const previous=db.rows('SELECT * FROM g_account WHERE tenant=? AND name=?',a.tenant,ROUNDING_NAME);
+  ok(previous.length<=1,'Invalid invoice rounding account');
+  if(previous.length){const r=previous[0];ok(r.root==='Expense'&&r.control==='ordinary'&&r.active===1&&/^519999999[0-9]{3}$/.test(r.code),'Invalid invoice rounding account');return {code:r.code,label:r.code+' - '+ROUNDING_NAME,created:false};}
+  const existing=db.rows('SELECT code FROM g_account WHERE tenant=?',a.tenant);ok(existing.length<1000,'Workspace account limit reached');const used=new Set(existing.map(r=>r.code));
+  let code;for(let n=999;n>=0;n--){const c='519999999'+String(n).padStart(3,'0');if(!used.has(c)){code=c;break;}}
+  ok(code,'Invoice rounding account range exhausted');db.run('INSERT INTO g_account VALUES(?,?,?,?,?,1)',a.tenant,code,ROUNDING_NAME,'Expense','ordinary');return {code,label:code+' - '+ROUNDING_NAME,created:true};
+ });
+}
 export function addAccountingAccount(db,a,v){
  authorize(a,'chart:admin');ok(strict(v,['code','name','root','control'])&&/^\d{4,12}$/.test(v.code)&&typeof v.name==='string'&&v.name.trim()===v.name&&v.name.length>0&&v.name.length<=120&&!/[\u0000-\u001f\u007f]/.test(v.name)&&ROOTS.includes(v.root)&&['ordinary','cash','bank'].includes(v.control)&&(!(v.control==='cash'||v.control==='bank')||v.root==='Asset'),'Invalid account');
  return db.transaction(()=>{ok(db.rows('SELECT COUNT(*) n FROM g_account WHERE tenant=?',a.tenant)[0].n<1000,'Workspace account limit reached');ok(!db.rows('SELECT 1 FROM g_account WHERE tenant=? AND code=?',a.tenant,v.code).length,'Duplicate account code');db.run('INSERT INTO g_account VALUES(?,?,?,?,?,1)',a.tenant,v.code,v.name,v.root,v.control);return v.code;});

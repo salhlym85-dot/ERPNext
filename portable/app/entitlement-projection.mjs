@@ -2,7 +2,7 @@
 // posting result and immutable audit are never modified. Unknown fields do
 // not become visible just because a later accounting engine adds them.
 const pick=(v,keys)=>Object.fromEntries(keys.filter(k=>v&&Object.hasOwn(v,k)).map(k=>[k,v[k]]));
-const moneyKeys=['subtotalMinor','discountMinor','netMinor','taxMinor','totalMinor'];
+const moneyKeys=['subtotalMinor','discountMinor','netMinor','taxMinor','roundingMinor','totalMinor'];
 const lineMoney=['amountMinor','netMinor','netRateMinor','unitMinor'];
 const stockKeys=['item','warehouse','seq','quantity','balanceQty','lineIndex','date'];
 const allocationKeys=['invoice','amountMinor','credit'];

@@ -8,6 +8,7 @@ import {planPhysicalReturn} from './physical-return-engine.mjs';
 import {planFulfillmentCredit} from './fulfillment-credit-engine.mjs';
 import {stepFifoExact,fifoExactTotals,cumulativeMinor} from "./fifo-exact.mjs";
 import {calculateReferenceInvoice,calculateReferenceReturn} from './exact-invoice-calculation.mjs';
+import {calculatePOSInclusiveReturn} from './pos-inclusive-return.mjs';
 // Bounded transactional Phase 4 differential proof, synthetic only. A trusted
 // authority supplies tenant, permission, account map, approved tax policy,
 // item classification and open fiscal period. No HTTP production route.
@@ -644,6 +645,14 @@ function initializePriceNoteGuard(db){
  if(stockActual===undefined){OK(!db.rows("SELECT 1 FROM p_doc WHERE json_extract(result,'$.stockCostAdjustment')=1 LIMIT 1").length,'Missing stock note integrity guard');db.run(stockNoteSeal);}
  else OK(stockActual===stockNoteSeal,'Stock note integrity guard mismatch');
 }
+const inclusiveRoundingSeal=`CREATE TRIGGER p_inclusive_rounding_seal BEFORE UPDATE ON p_doc WHEN (json_type(OLD.result,'$.calculation.roundingMinor') IS NOT NULL OR json_type(OLD.payload,'$.roundingAccount') IS NOT NULL) AND (
+ OLD.kind NOT IN ('Sales Invoice','Sales Return') OR (OLD.kind='Sales Invoice' AND json_extract(OLD.payload,'$.command.included') IS NOT 1) OR (OLD.kind='Sales Return' AND NOT EXISTS(SELECT 1 FROM p_doc source WHERE source.tenant=OLD.tenant AND source.id=json_extract(OLD.payload,'$.original') AND source.sealed=1 AND source.kind='Sales Invoice' AND json_extract(source.payload,'$.command.included')=1)) OR json_type(OLD.result,'$.calculation.roundingMinor') IS NOT 'integer' OR ABS(json_extract(OLD.result,'$.calculation.roundingMinor')) NOT BETWEEN 1 AND 5
+ OR json_type(OLD.payload,'$.roundingAccount') IS NOT 'text' OR json_extract(OLD.result,'$.calculation.subtotalMinor') IS NOT json_extract(OLD.result,'$.calculation.totalMinor') OR json_extract(OLD.result,'$.calculation.totalMinor') IS NOT json_extract(OLD.result,'$.calculation.netMinor')+json_extract(OLD.result,'$.calculation.taxMinor')+json_extract(OLD.result,'$.calculation.roundingMinor')
+ OR (SELECT COUNT(*) FROM p_gl g WHERE g.tenant=OLD.tenant AND g.id=OLD.id AND g.account=json_extract(OLD.payload,'$.roundingAccount'))<>1
+ OR NOT EXISTS(SELECT 1 FROM p_gl g WHERE g.tenant=OLD.tenant AND g.id=OLD.id AND g.account=json_extract(OLD.payload,'$.roundingAccount') AND (CASE WHEN OLD.kind LIKE 'Sales %' THEN g.credit-g.debit ELSE g.debit-g.credit END)=json_extract(OLD.result,'$.calculation.roundingMinor'))
+ ) BEGIN SELECT RAISE(ABORT,'Invalid inclusive rounding seal'); END`;
+const inclusiveReturnSeal=`CREATE TRIGGER p_inclusive_return_allocation_seal BEFORE UPDATE ON p_doc WHEN json_type(OLD.payload,'$.inclusiveReturnAllocation') IS NOT NULL AND (OLD.kind<>'Sales Return' OR json_extract(OLD.payload,'$.inclusiveReturnAllocation') IS NOT 1 OR NOT EXISTS(SELECT 1 FROM p_doc source WHERE source.tenant=OLD.tenant AND source.id=json_extract(OLD.payload,'$.original') AND source.sealed=1 AND source.kind='Sales Invoice' AND json_extract(source.payload,'$.command.included')=1) OR json_extract(OLD.result,'$.calculation.subtotalMinor') IS NOT json_extract(OLD.result,'$.calculation.totalMinor') OR json_extract(OLD.result,'$.calculation.totalMinor') IS NOT json_extract(OLD.result,'$.calculation.netMinor')+json_extract(OLD.result,'$.calculation.taxMinor')+COALESCE(json_extract(OLD.result,'$.calculation.roundingMinor'),0)) BEGIN SELECT RAISE(ABORT,'Invalid inclusive return allocation seal'); END`;
+function initializeInclusiveRoundingGuard(db){const actual=db.rows("SELECT sql FROM sqlite_master WHERE type='trigger' AND name='p_inclusive_rounding_seal'")[0]?.sql;if(actual===undefined){OK(!db.rows("SELECT 1 FROM p_doc WHERE json_type(result,'$.calculation.roundingMinor') IS NOT NULL OR json_type(payload,'$.roundingAccount') IS NOT NULL LIMIT 1").length,'Missing inclusive rounding guard');db.run(inclusiveRoundingSeal);}else OK(actual===inclusiveRoundingSeal,'Inclusive rounding integrity guard mismatch');const marker=db.rows("SELECT sql FROM sqlite_master WHERE type='trigger' AND name='p_inclusive_return_allocation_seal'")[0]?.sql;if(marker===undefined){OK(!db.rows("SELECT 1 FROM p_doc WHERE json_type(payload,'$.inclusiveReturnAllocation') IS NOT NULL LIMIT 1").length,'Missing inclusive return allocation guard');db.run(inclusiveReturnSeal);}else OK(marker===inclusiveReturnSeal,'Inclusive return allocation integrity guard mismatch');}
 export function initializePosting(db){
  return db.transaction(()=>{
  const versionResult=(()=>{
@@ -685,7 +694,7 @@ export function initializePosting(db){
  if(versionResult<13)migrateExactTransfer(db);
  if(versionResult<14)migrateStockValueRows(db);
  if(versionResult<15)migratePaymentReversal(db);
- initializePriceNoteGuard(db);initializeAllocatedBillingGuard(db);initializePurchaseCostGuard(db);
+ initializePriceNoteGuard(db);initializeAllocatedBillingGuard(db);initializePurchaseCostGuard(db);initializeInclusiveRoundingGuard(db);
  return 15;
  });
 }
@@ -743,6 +752,9 @@ export function postReferencePaymentReversal(db,a,command){
  });
 }
 function line(acc,debit,credit){cents(debit);cents(credit);OK((debit>0)!==(credit>0),"Zero or contradictory posting");return {account:acc,debit,credit};}
+function roundingAccount(a,calc){if(!calc.roundingMinor)return null;const name=a.resolveRoundingAccount?.();OK(a.allowInclusiveRounding===true&&typeof name==='string'&&name.length<=256&&!Object.values(a.accounts).includes(name),'Missing authorized invoice rounding account');return name;}
+function roundingGL(gl,calc,label,sales,returned=false){if(!calc.roundingMinor)return;const delta=calc.roundingMinor*(sales?-1:1)*(returned?-1:1);gl.push(line(label,Math.max(delta,0),Math.max(-delta,0)));}
+function roundingPayload(base,label){return JSON.stringify({...base,...(label?{roundingAccount:label}:{})});}
 function appendInvoiceGL(gl,a,calc,sales,stockPurchaseMinor,party,vat){
  if(sales){
   gl.push(line(party,calc.totalMinor,0),line(account(a,"revenue"),0,calc.netMinor));
@@ -1095,10 +1107,11 @@ function postInvoiceLines(db,a,command){
   return {item,quantity:row.quantity,unitPrice:row.unitPrice,policy,warehouse};
  });
  const taxRate=a.taxRateBps;OK(Number.isInteger(taxRate),"Tax policy unavailable");
- const calc=calculateReferenceInvoice({lines:items.map(r=>({quantity:r.quantity,unitPrice:r.unitPrice,wholeUnit:r.policy.wholeUnit})),wholeUnit:false,taxRateBps:taxRate,discount,included});
+ const calc=calculateReferenceInvoice({lines:items.map(r=>({quantity:r.quantity,unitPrice:r.unitPrice,wholeUnit:r.policy.wholeUnit})),wholeUnit:false,taxRateBps:taxRate,discount,included,allowInclusiveRounding:a.allowInclusiveRounding===true});
  OK(calc.netMinor>0&&calc.totalMinor>0,"Zero invoice not supported");
- const payload=JSON.stringify({command:{doc,kind,date,lines:items.map(({item,quantity,unitPrice,warehouse})=>warehouse===undefined?{item,quantity,unitPrice}:{item,quantity,unitPrice,warehouse}),discount,included},policy:{taxRate,accounts:a.accounts,items:items.map(r=>r.policy),currency:a.currency}});
+ const payloadBase={command:{doc,kind,date,lines:items.map(({item,quantity,unitPrice,warehouse})=>warehouse===undefined?{item,quantity,unitPrice}:{item,quantity,unitPrice,warehouse}),discount,included},policy:{taxRate,accounts:a.accounts,items:items.map(r=>r.policy),currency:a.currency}};
  return db.transaction(()=>{
+  const roundAccount=roundingAccount(a,calc),payload=roundingPayload(payloadBase,roundAccount);
   const prior=existing(db,a,doc,payload);if(prior)return prior;
   const sales=kind==="Sales Invoice",party=account(a,sales?"receivable":"payable"),vat=account(a,sales?"outputTax":"inputTax");
   // The reference adapter has one authorized income/expense/inventory
@@ -1112,7 +1125,7 @@ function postInvoiceLines(db,a,command){
    else stockPurchaseMinor=add(stockPurchaseMinor,s.valueDiffMinor);
   }
   if(sales)appendCOGS(gl,a,stockCost);
-  appendInvoiceGL(gl,a,calc,sales,stockPurchaseMinor,party,vat);
+  appendInvoiceGL(gl,a,calc,sales,stockPurchaseMinor,party,vat);roundingGL(gl,calc,roundAccount,sales);
   const result={id:doc,kind,date,calculation:calc,gl,ple:{invoice:doc,account:party,amountMinor:calc.totalMinor},stock:null};
   if(stocks.length)result.stocks=stocks;
   return persist(db,a,doc,kind,date,payload,result);
@@ -1397,8 +1410,9 @@ function postReferenceReturnLines(db,a,command){
   // Native evidence covers mixed sales notes and multi-row stock purchase
   // notes (including expense from fallback valuation). Mixed stock and
   // service purchase notes still require a dedicated posted native fixture.
-  const payload=JSON.stringify({doc,date,original,lines:requested,kind,policy:request.policy});
-  const prior=existing(db,a,doc,payload);if(prior)return prior;
+  const payloadBase={doc,date,original,lines:requested,kind,policy:request.policy};
+  const replayRow=db.rows('SELECT payload,result FROM p_doc WHERE tenant=? AND id=?',a.tenant,doc)[0];
+  if(replayRow){const priorCalculation=JSON.parse(replayRow.result).calculation,marker=JSON.parse(replayRow.payload).inclusiveReturnAllocation===true;OK(!marker||a.allowInclusiveRounding===true,'Unsupported inclusive return allocation');const prior=existing(db,a,doc,roundingPayload({...payloadBase,...(marker?{inclusiveReturnAllocation:true}:{})},roundingAccount(a,priorCalculation)));if(prior)return prior;}
   const totals=db.rows("SELECT COALESCE(SUM(total),0) AS total, COUNT(*) AS n FROM p_return WHERE tenant=? AND original=?",a.tenant,original)[0];
   OK(!db.rows("SELECT 1 FROM p_return WHERE tenant=? AND original=? AND qty IS NOT NULL LIMIT 1",a.tenant,original).length,"Legacy return header incompatible with line-based original");
   const hasStockAdjustment=!sales&&db.rows("SELECT 1 FROM p_doc WHERE tenant=? AND sealed=1 AND json_extract(result,'$.original')=? AND json_extract(result,'$.stockCostAdjustment')=1 LIMIT 1",a.tenant,original).length;
@@ -1408,7 +1422,8 @@ function postReferenceReturnLines(db,a,command){
    const n=db.rows("SELECT COALESCE(SUM(l.qty_micros),0) AS qty FROM p_return_line l JOIN p_return h ON h.tenant=l.tenant AND h.id=l.id WHERE h.tenant=? AND h.original=? AND l.line_idx=?",a.tenant,original,r.originalLineIndex)[0].qty;
    OK(Number.isSafeInteger(n)&&n+r.quantityMicros<=r.originalQuantity,"Return exceeds original line quantity");r.alreadyReturnedMicros=n;
   }
-  const calc=pricedPurchase?pricedPurchaseReturnCalculation(db,a,original,previous,rows):calculateReferenceReturn({lines:rows.map(r=>({quantity:r.quantity,unitPrice:r.unitPrice,wholeUnit:r.policy.wholeUnit})),wholeUnit:false,taxRateBps:a.taxRateBps,discount:old.discount,included:old.included});
+  const posAllocated=a.allowInclusiveRounding===true&&sales&&old.included?calculatePOSInclusiveReturn(db,a,original,requested):null;
+  const calc=posAllocated?posAllocated.calculation:pricedPurchase?pricedPurchaseReturnCalculation(db,a,original,previous,rows):calculateReferenceReturn({lines:rows.map(r=>({quantity:r.quantity,unitPrice:r.unitPrice,wholeUnit:r.policy.wholeUnit})),wholeUnit:false,taxRateBps:a.taxRateBps,discount:old.discount,included:old.included});
   OK(calc.netMinor>0&&calc.totalMinor>0&&(hasStockAdjustment||add(totals.total,calc.totalMinor)<=previous.calculation.totalMinor),"Return exceeds original value");
   const party=account(a,sales?"receivable":"payable"),vat=account(a,sales?"outputTax":"inputTax");
   const gl=[],stocks=[],stream=new Map();let stockValue=0,stockCommercial=0;
@@ -1431,7 +1446,8 @@ function postReferenceReturnLines(db,a,command){
    if(expense)gl.push(line(account(a,"expense"),Math.max(expense,0),Math.max(-expense,0)));
    gl.push(line(party,calc.totalMinor,0));if(calc.taxMinor)gl.push(line(vat,0,calc.taxMinor));
   }
-  const signed={subtotalMinor:-calc.subtotalMinor,discountMinor:0-calc.discountMinor,netMinor:-calc.netMinor,taxMinor:0-calc.taxMinor,totalMinor:-calc.totalMinor,lines:calc.lines.map(l=>({amountMinor:0-l.amountMinor,netMinor:0-l.netMinor,netRateMinor:l.netRateMinor,unitMinor:l.unitMinor}))};
+  const roundAccount=roundingAccount(a,calc),payload=roundingPayload({...payloadBase,...(posAllocated?.allocated?{inclusiveReturnAllocation:true}:{})},roundAccount);roundingGL(gl,calc,roundAccount,sales,true);
+  const signed={subtotalMinor:-calc.subtotalMinor,discountMinor:0-calc.discountMinor,netMinor:-calc.netMinor,taxMinor:0-calc.taxMinor,totalMinor:-calc.totalMinor,...(calc.roundingMinor?{roundingMinor:-calc.roundingMinor}:{}),lines:calc.lines.map(l=>({amountMinor:0-l.amountMinor,netMinor:0-l.netMinor,netRateMinor:l.netRateMinor,unitMinor:l.unitMinor}))};
   const result={id:doc,kind,nativeType:source.kind,date,original,returnLink:{original,absoluteTotalMinor:calc.totalMinor,lines:rows.map(r=>({originalLineIndex:r.originalLineIndex,quantityMicros:r.quantityMicros}))},calculation:signed,gl,ple:{invoice:doc,account:party,amountMinor:-calc.totalMinor},stock:null};
   if(stocks.length)result.stocks=stocks;
   return persist(db,a,doc,kind,date,payload,result);

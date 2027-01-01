@@ -2,6 +2,7 @@
 // is implemented. Its invoice/settlement sources are created by the shared
 // workspace posting services inside one store transaction.
 import {calculateReferenceInvoice,calculateReferenceReturn} from '../src/exact-invoice-calculation.mjs';
+import {calculatePOSInclusiveReturn} from '../src/pos-inclusive-return.mjs';
 import {minorPrice,planPOSTenders,planPOSRefund,planPOSClose} from './pos-calculation.mjs';
 const ok=(v,m)=>{if(!v)throw Error(m);};
 const key=v=>typeof v==='string'&&/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,95}$/.test(v);
@@ -108,7 +109,7 @@ function quoteCartInput(db,a,s,t,chosen,requested){
  });
  const c=read(db,a,'w_company','tenant',a.tenant); // ensure current tenant policy
  ok(c,'Complete company setup first');
- const calculation=calculateReferenceInvoice({lines:lines.map((l,i)=>({...l,wholeUnit:policies[i]})),wholeUnit:false,taxRateBps:c.tax_bps,discount:'0',included:t.input.taxInclusive});
+ const calculation=calculateReferenceInvoice({lines:lines.map((l,i)=>({...l,wholeUnit:policies[i]})),wholeUnit:false,taxRateBps:c.tax_bps,discount:'0',included:t.input.taxInclusive,allowInclusiveRounding:true});
  return {party,lines,priceRefs,calculation,date:s.day,terminal:t.row.id};
 }
 export function quotePOSCart(db,a,v){
@@ -142,12 +143,12 @@ export function POSRefundQuote(db,a,v){
  const micros=x=>{ok(typeof x==='string'&&/^\d{1,9}(\.\d{1,6})?$/.test(x),'Invalid return quantity');const [q,r='']=x.split('.');return Number(BigInt(q)*1000000n+BigInt(r.padEnd(6,'0')));};
  const returned=new Map(db.rows('SELECT l.line_idx,SUM(l.qty_micros) qty FROM p_return_line l JOIN p_return h ON h.tenant=l.tenant AND h.id=l.id WHERE h.tenant=? AND h.original=? GROUP BY l.line_idx',a.tenant,sale.invoice).map(r=>[r.line_idx,r.qty]));
  const lines=v.lines.slice().sort((a,b)=>a.originalLineIndex-b.originalLineIndex).map(r=>{ok(exact(r,['originalLineIndex','quantity'])&&Number.isSafeInteger(r.originalLineIndex)&&!seen.has(r.originalLineIndex),'Invalid return line');const i=r.originalLineIndex,l=original.command.lines[i],policy=original.policy.items[i];ok(l&&policy,'Invalid return line');seen.add(i);const qty=micros(r.quantity);ok(qty>0&&qty+(returned.get(i)??0)<=micros(l.quantity),'Return exceeds original line quantity');return {quantity:r.quantity,unitPrice:l.unitPrice,wholeUnit:!!policy.wholeUnit};});
- const calc=calculateReferenceReturn({lines,wholeUnit:false,taxRateBps:original.policy.taxRate,discount:original.command.discount,included:original.command.included});
+ const calc=original.command.included?calculatePOSInclusiveReturn(db,a,sale.invoice,v.lines).calculation:calculateReferenceReturn({lines,wholeUnit:false,taxRateBps:original.policy.taxRate,discount:original.command.discount,included:false});
  const before=db.rows('SELECT COALESCE(SUM(total),0) n FROM p_return WHERE tenant=? AND original=?',a.tenant,sale.invoice)[0].n;
  ok(calc.totalMinor>0&&before+calc.totalMinor<=calculation.totalMinor,'Return exceeds original value');
  const prior=new Map();for(const r of db.rows('SELECT result FROM ps_refund WHERE tenant=? AND sale=?',a.tenant,sale.id))for(const p of JSON.parse(r.result).payments)prior.set(p.method,(prior.get(p.method)??0)+p.amountMinor);
  const expectedCash=shiftSummary(db,a,s,0).expectedCashMinor,methods=JSON.parse(sale.result).payments.map(p=>({method:p.method,kind:p.kind,availableMinor:Math.min(p.amountMinor-(prior.get(p.method)??0),p.kind==='Cash'?expectedCash:p.amountMinor)})).filter(p=>p.availableMinor>0);
- return {totalMinor:calc.totalMinor,netMinor:calc.netMinor,taxMinor:calc.taxMinor,methods,remaining:original.command.lines.map((l,i)=>({originalLineIndex:i,quantityMicros:micros(l.quantity)-(returned.get(i)??0)})),outstandingMinor:db.rows('SELECT COALESCE(SUM(amount),0) n FROM p_ple WHERE tenant=? AND invoice=?',a.tenant,sale.invoice)[0].n};
+ return {totalMinor:calc.totalMinor,netMinor:calc.netMinor,taxMinor:calc.taxMinor,...(calc.roundingMinor?{roundingMinor:calc.roundingMinor}:{}),methods,remaining:original.command.lines.map((l,i)=>({originalLineIndex:i,quantityMicros:micros(l.quantity)-(returned.get(i)??0)})),outstandingMinor:db.rows('SELECT COALESCE(SUM(amount),0) n FROM p_ple WHERE tenant=? AND invoice=?',a.tenant,sale.invoice)[0].n};
 }
 export function postPOSRefund(db,a,v,postCredit,postRefund,created=new Date().toISOString(),postAllocation=null){
  authorize(a,'pos:operate');ok(exact(v,['requestId','shift','sale','lines','payments','reason'])&&key(v.requestId)&&key(v.shift)&&key(v.sale)&&Array.isArray(v.lines)&&v.lines.length>0&&v.lines.length<=100&&txt(v.reason,256),'Invalid POS refund');
@@ -244,5 +245,5 @@ export function POSRecord(db,a,id){
  ok(doc&&meta&&doc.sealed===1,'Missing POS posting source');
  const calc=JSON.parse(doc.result).calculation,party=JSON.parse(meta.party_json),company=JSON.parse(meta.company_json),display=JSON.parse(meta.lines_json);
  ok(Math.abs(calc.totalMinor)===result.totalMinor&&calc.lines.length===display.length,'POS posting amount mismatch');
- return {kind:sale?'Sale':'Refund',id:row.id,document:docId,shift:s.id,terminal:t.row.number,date:s.day,company:company.legal_name,customer:party.name,operator:s.operator,approvedBy:row.actor,paperMm:t.input.receiptWidthMm??80,accountBalanceMinor:db.rows('SELECT COALESCE(SUM(amount),0) n FROM p_ple WHERE tenant=? AND invoice=?',a.tenant,docId)[0].n,netMinor:Math.abs(calc.netMinor),taxMinor:Math.abs(calc.taxMinor),totalMinor:Math.abs(calc.totalMinor),changeMinor:result.changeMinor??0,lines:display.map((l,i)=>({name:l.name,item:l.item,quantity:l.quantity,unitMinor:Math.abs(calc.lines[i].unitMinor),amountMinor:Math.abs(calc.lines[i].amountMinor)})),payments:result.payments.map(({account,...p})=>p)};
+ return {kind:sale?'Sale':'Refund',id:row.id,document:docId,shift:s.id,terminal:t.row.number,date:s.day,company:company.legal_name,customer:party.name,operator:s.operator,approvedBy:row.actor,paperMm:t.input.receiptWidthMm??80,accountBalanceMinor:db.rows('SELECT COALESCE(SUM(amount),0) n FROM p_ple WHERE tenant=? AND invoice=?',a.tenant,docId)[0].n,netMinor:Math.abs(calc.netMinor),taxMinor:Math.abs(calc.taxMinor),...(calc.roundingMinor?{roundingMinor:sale?calc.roundingMinor:-calc.roundingMinor}:{}),totalMinor:Math.abs(calc.totalMinor),changeMinor:result.changeMinor??0,lines:display.map((l,i)=>({name:l.name,item:l.item,quantity:l.quantity,unitMinor:Math.abs(calc.lines[i].unitMinor),amountMinor:Math.abs(calc.lines[i].amountMinor)})),payments:result.payments.map(({account,...p})=>p)};
 }

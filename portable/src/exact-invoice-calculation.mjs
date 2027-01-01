@@ -26,7 +26,7 @@ export function calculateReferenceInvoice(input){return calculateReferenceDocume
 // Return quantities and money are passed as magnitudes. Signed native
 // rounding is applied to monetary amounts; the unit rate stays positive.
 export function calculateReferenceReturn(input){return calculateReferenceDocument(input,true);}
-function calculateReferenceDocument({lines,wholeUnit,taxRateBps,discount,included},negativeAmounts){
+function calculateReferenceDocument({lines,wholeUnit,taxRateBps,discount,included,allowInclusiveRounding=false},negativeAmounts){
  guard(Array.isArray(lines)&&lines.length>0&&lines.length<=500&&typeof wholeUnit==="boolean"&&typeof included==="boolean","Invalid invoice shape");
  guard(Number.isSafeInteger(taxRateBps)&&taxRateBps>=0&&taxRateBps<=10000,"Invalid configured tax rate");
  const bp=BigInt(taxRateBps),denom=10000n+bp;
@@ -60,8 +60,11 @@ function calculateReferenceDocument({lines,wholeUnit,taxRateBps,discount,include
   return {amountMinor:safe(r.gross),netMinor:safe(net),netRateMinor:safe(netRate),unitMinor:safe(r.rate)};
  });
  const tax=roundLegacy(target*bp,10000n,negativeAmounts),grand=target+tax;
- // Native inclusive differences that require a rounding adjustment are
- // intentionally outside this initial posting contract.
- guard(!included||grand===subtotal,"Inclusive rounding adjustment requires native contract");
- return {subtotalMinor:safe(subtotal),discountMinor:safe(discountMinor),netMinor:safe(target),taxMinor:safe(tax),totalMinor:safe(grand),lines:output};
+ // ERPNext adjust_grand_total_for_inclusive_tax preserves the inclusive
+ // consideration for a difference of at most five currency minor units.
+ // The VAT remains computed on the net base; the separate difference must
+ // be posted to an explicitly authorized rounding account, never VAT.
+ const difference=included?subtotal-grand:0n;
+ guard(difference===0n||allowInclusiveRounding===true&&difference>=-5n&&difference<=5n,"Inclusive rounding adjustment requires native contract");
+ return {subtotalMinor:safe(subtotal),discountMinor:safe(discountMinor),netMinor:safe(target),taxMinor:safe(tax),totalMinor:safe(grand+difference),...(difference?{roundingMinor:Number(difference)}:{}),lines:output};
 }
