@@ -1093,13 +1093,14 @@ function approvalCounts(db,a,cap){
  return n;
 }
 export function workspaceApprovalsView(db,a,v){
- actor(a);const cap=approvalKinds(a),available=Object.keys(cap).filter(k=>cap[k]);ok(available.length>0,'Permission denied');ok(allKeys(v,['kind','page'])&&typeof v.kind==='string'&&Number.isSafeInteger(v.page)&&v.page>=1&&v.page<=100000,'Invalid approvals query');
+ actor(a);const cap=approvalKinds(a),available=Object.keys(cap).filter(k=>cap[k]);ok(available.length>0,'Permission denied');ok(v&&Object.keys(v).every(k=>['kind','page','query','from','to'].includes(k))&&typeof v.kind==='string'&&Number.isSafeInteger(v.page)&&v.page>=1&&v.page<=100000,'Invalid approvals query');
+ const query=v.query??'',from=v.from??'1900-01-01',to=v.to??'9999-12-31';ok(typeof query==='string'&&query.length<=120&&iso(from)&&iso(to)&&from<=to,'Invalid approvals filters');const search=query.trim();
  const base=salesBase(db,a);if(!base.company)return base;const kind=v.kind||available[0];ok(available.includes(kind),'Permission denied');const counts=approvalCounts(db,a,cap);let source;
- if(kind==='claims'){const x=workspaceExpenseView(db,a,{tab:'claims',query:'',from:'1900-01-01',to:'9999-12-31',status:'Pending',page:v.page}).expenses;source={rows:x.rows.map(r=>({id:r.id,employeeName:r.employeeName,date:r.date,payee:r.payee,reference:r.reference,memo:r.memo,amountMinor:r.amountMinor})),count:x.count,page:x.page,pages:x.pages,payable:x.payable,control:x.control};}
- if(kind==='leave'){const x=workspaceLeaveDirectory(db,a,{status:'Pending',employee:null,page:v.page});source={rows:x.rows.map(r=>({id:r.id,employee:r.employee,name:r.name,number:r.number,from:r.from_date,to:r.to_date,details:r.details,created:r.created})),count:x.count,page:x.page,pages:x.pages};}
- if(kind==='payroll'){const x=workspacePayrollQueue(db,a,{page:v.page});source={rows:x.rows.map(r=>({token:r.token,preparer:r.preparer,month:r.month,totals:r.totals,expires:r.expires})),count:x.count,page:x.page,pages:x.pages};}
- if(kind==='fiscal'){const rows=fiscalState(db,a).periods.filter(p=>!p.financiallyClosed&&p.to<new Date(Date.now()+10800000).toISOString().slice(0,10)),count=rows.length,pages=Math.max(1,Math.ceil(count/25)),page=Math.min(v.page,pages);source={rows:rows.slice((page-1)*25,page*25),count,pages,page};}
- return {...base,approvals:{kind,available,counts,...source}};
+ if(kind==='claims'){const x=workspaceExpenseView(db,a,{tab:'claims',query:search,from,to,status:'Pending',page:v.page}).expenses;source={rows:x.rows.map(r=>({id:r.id,employeeName:r.employeeName,date:r.date,payee:r.payee,reference:r.reference,memo:r.memo,amountMinor:r.amountMinor})),count:x.count,page:x.page,pages:x.pages,payable:x.payable,control:x.control};}
+ if(kind==='leave'){const x=workspaceLeaveDirectory(db,a,{status:'Pending',employee:null,page:v.page,query:search,from,to});source={rows:x.rows.map(r=>({id:r.id,employee:r.employee,name:r.name,number:r.number,from:r.from_date,to:r.to_date,details:r.details,created:r.created})),count:x.count,page:x.page,pages:x.pages};}
+ if(kind==='payroll'){const x=workspacePayrollQueue(db,a,{page:v.page,query:search,from:from.slice(0,7),to:to.slice(0,7)});source={rows:x.rows.map(r=>({token:r.token,preparer:r.preparer,month:r.month,totals:r.totals,expires:r.expires})),count:x.count,page:x.page,pages:x.pages};}
+ if(kind==='fiscal'){const rows=fiscalState(db,a).periods.filter(p=>!p.financiallyClosed&&p.to<new Date(Date.now()+10800000).toISOString().slice(0,10)&&p.to>=from&&p.from<=to&&(!search||[p.id,p.from,p.to].join(' ').toLowerCase().includes(search.toLowerCase()))),count=rows.length,pages=Math.max(1,Math.ceil(count/25)),page=Math.min(v.page,pages);source={rows:rows.slice((page-1)*25,page*25),count,pages,page};}
+ return {...base,approvals:{kind,available,counts,filters:{query:search,from,to},canPrint:!a.roleProfile||a.roleProfile.operations.includes('print'),...source}};
 }
 // The register is a virtual read-only view. Every source follows the
 // original role, plan, field visibility and branch attribution.
