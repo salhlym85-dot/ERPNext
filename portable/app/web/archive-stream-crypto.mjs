@@ -2,7 +2,7 @@
 // backup, restore or capacity until database-level replay/recovery is verified.
 // Every chunk and terminal record is independently authenticated by AES-GCM.
 // A consumer MUST stage chunks in isolation; only the verified EOF commits.
-import {publicBackupKey,readRecoveryKeyFile,slotOK} from './monthly-backup-crypto.mjs?v=71';
+import {publicBackupKey,readRecoveryKeyFile,slotOK} from './monthly-backup-crypto.mjs?v=72';
 export const STREAM_FORMAT='NEXT-chunked-workspace-v2',STREAM_MONTHLY_FORMAT='NEXT-chunked-monthly-v2';
 const FORMAT=STREAM_FORMAT,ITERATIONS=600000;
 export const STREAM_CHUNK_BYTES=192*1024,STREAM_TEST_BOUND=256*1024*1024;

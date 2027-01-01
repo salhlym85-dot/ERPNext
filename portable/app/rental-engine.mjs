@@ -1,7 +1,7 @@
 // Operational daily equipment rental, separate from fiscal invoicing.
 // A unit is either linked to an owned fixed asset or independently
 // managed (e.g. leased equipment). No inventory movement is fabricated.
-import {dailyRentalAmount,validateRentalBooking,validateRentalDispatch,planRentalReturn} from './rental-calculation.mjs';
+import {dailyRentalAmount,measuredRentalAmount,RENTAL_MEASURED_UNITS,validateRentalBooking,validateRentalDispatch,planRentalReturn} from './rental-calculation.mjs';
 const ok=(v,m)=>{if(!v)throw Error(m);};
 const key=v=>typeof v==='string'&&/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,95}$/.test(v);
 const txt=(v,max=120)=>typeof v==='string'&&v.trim()===v&&v.length>0&&v.length<=max&&!/[\u0000-\u001f\u007f]/.test(v);
@@ -36,23 +36,23 @@ export function registerRentalUnit(db,a,v,created=new Date().toISOString(),histo
  });
 }
 export function bookRental(db,a,v,created=new Date().toISOString(),historical=false){
- auth(a);ok(exact(v,['requestId','unit','customer','project','from','to','rateMinor'])&&key(v.requestId)&&key(v.unit)&&key(v.customer)&&(v.project===null||key(v.project)),'Invalid rental booking');
+ auth(a);const basic=['requestId','unit','customer','project','from','to','rateMinor'],measured=exact(v,[...basic,'billingUnit','plannedQuantity']),dayUnit=exact(v,[...basic,'billingUnit'])&&v.billingUnit==='day';ok((exact(v,basic)||dayUnit||measured&&RENTAL_MEASURED_UNITS.includes(v.billingUnit))&&key(v.requestId)&&key(v.unit)&&key(v.customer)&&(v.project===null||key(v.project)),'Invalid rental booking');
  return db.transaction(()=>{const old=replay(db,a,'r_contract',v);if(old)return old;
   const unit=read(db,a,'r_unit','id',v.unit);ok(unit,'Unknown rental unit');unitAvailable(db,a,unit,historical,v.from);
   ok(db.rows("SELECT 1 FROM w_party WHERE tenant=? AND code=? AND kind='Customer'",a.tenant,v.customer).length,'Unknown rental customer');
   if(v.project){const p=read(db,a,'x_project','id',v.project),s=db.rows('SELECT input FROM x_project_status WHERE tenant=? AND project=? ORDER BY id DESC LIMIT 1',a.tenant,v.project)[0];ok(p&&(historical||!s||JSON.parse(s.input).status==='Open')&&(!JSON.parse(p.input).customer||JSON.parse(p.input).customer===v.customer),'Unknown, closed or mismatched rental project');}
   validateRentalBooking(v.unit,v.from,v.to,contractsFor(db,a,v.unit));
-  const estimate=dailyRentalAmount(v.from,v.to,v.rateMinor),id=next(db,a,'r_contract','RCN-',99999999);
+  const service=JSON.parse(unit.input).serviceItem,policy=db.rows('SELECT whole FROM w_item WHERE tenant=? AND code=? AND stock=0',a.tenant,service)[0];ok(policy,'Rental billing item must be a service');let estimate=measured?measuredRentalAmount(v.from,v.to,v.rateMinor,v.billingUnit,v.plannedQuantity,!!policy.whole):dailyRentalAmount(v.from,v.to,v.rateMinor);if(dayUnit)estimate={...estimate,billingUnit:'day',quantity:String(estimate.days)};const id=next(db,a,'r_contract','RCN-',99999999);
   db.run('INSERT INTO r_contract VALUES(?,?,?,?,?,?,?,?)',a.tenant,id,v.unit,v.requestId,canonical(v),canonical({...estimate,serviceItem:JSON.parse(unit.input).serviceItem}),a.login,created);
   return {...read(db,a,'r_contract','id',id),replayed:false};
  });
 }
 export function operateRental(db,a,v,created=new Date().toISOString(),historical=false){
- auth(a);ok(exact(v,['requestId','contract','kind','date','reason'])&&key(v.requestId)&&key(v.contract)&&['Dispatch','Return','Cancel'].includes(v.kind)&&date(v.date)&&txt(v.reason,256),'Invalid rental event');
+ auth(a);const basic=['requestId','contract','kind','date','reason'],measured=exact(v,[...basic,'actualQuantity','usageReference']);ok((exact(v,basic)||measured&&v.kind==='Return'&&txt(v.usageReference,256))&&key(v.requestId)&&key(v.contract)&&['Dispatch','Return','Cancel'].includes(v.kind)&&date(v.date)&&txt(v.reason,256),'Invalid rental event');
  return db.transaction(()=>{const old=replay(db,a,'r_event',v);if(old)return old;
   const raw=read(db,a,'r_contract','id',v.contract);ok(raw,'Unknown rental contract');const c=contractState(db,a,raw),unit=read(db,a,'r_unit','id',c.unit);let result;
   if(v.kind==='Dispatch'){unitAvailable(db,a,unit,historical,v.date);validateRentalDispatch(c,v.date,contractsFor(db,a,c.unit));result={dispatched:v.date};}
-  else if(v.kind==='Return'){result=planRentalReturn(c,v.date);}
+  else if(v.kind==='Return'){ok(!!c.billingUnit&&c.billingUnit!=='day'?measured:!measured,'Measured rental return requires actual billed quantity and evidence');const service=JSON.parse(unit.input).serviceItem,policy=db.rows('SELECT whole FROM w_item WHERE tenant=? AND code=? AND stock=0',a.tenant,service)[0];ok(policy,'Rental billing item must be a service');result=planRentalReturn(c,v.date,measured?{quantity:v.actualQuantity,wholeUnit:!!policy.whole}:null);}
   else{ok(c.status==='Booked','Only undelivered booking may be cancelled');result={cancelled:v.date};}
   const id=next(db,a,'r_event','RE-',99999999);db.run('INSERT INTO r_event VALUES(?,?,?,?,?,?,?,?,?)',a.tenant,id,c.id,v.requestId,v.kind,canonical(v),canonical(result),a.login,created);return {...read(db,a,'r_event','id',id),replayed:false};
  });
@@ -66,12 +66,12 @@ export function rentalState(db,a){
 export function rentalRecord(db,a,id){
  auth(a);const r=read(db,a,'r_contract','id',id);if(!r)return null;
  const c=contractState(db,a,r),u=read(db,a,'r_unit','id',c.unit),plan=JSON.parse(r.result);
- return {...c,number:u.number,name:JSON.parse(u.input).name,plannedDays:plan.days,plannedMinor:plan.amountMinor};
+ return {...c,number:u.number,name:JSON.parse(u.input).name,plannedDays:plan.days,plannedMinor:plan.amountMinor,...(plan.billingUnit?{plannedQuantity:plan.quantity}:{})};
 }
 export function rentalBillEvidence(db,a,id){
  auth(a);const r=read(db,a,'r_contract','id',id);ok(r,'Unknown rental contract');const c=contractState(db,a,r);
  ok(c.status==='Returned'&&c.actual,'Only actual returned rental may be billed');
- return {contract:c.id,customer:c.customer,project:c.project,serviceItem:JSON.parse(r.result).serviceItem,days:c.actual.days,rateMinor:c.actual.rateMinor,netMinor:c.actual.amountMinor,returned:c.actual.returned};
+ return {contract:c.id,customer:c.customer,project:c.project,serviceItem:JSON.parse(r.result).serviceItem,days:c.actual.days,rateMinor:c.actual.rateMinor,netMinor:c.actual.amountMinor,returned:c.actual.returned,...(c.actual.billingUnit?{billingUnit:c.actual.billingUnit,quantity:c.actual.quantity}:{})};
 }
 
 // Derive the invoice command from actual immutable return evidence.
@@ -79,7 +79,7 @@ export function rentalInvoiceCommand(db,a,v){
  auth(a);ok(exact(v,['requestId','contract','date'])&&key(v.requestId)&&key(v.contract)&&date(v.date),'Invalid rental invoice');
  const e=rentalBillEvidence(db,a,v.contract);ok(v.date>=e.returned,'Rental invoice precedes actual return');
  const unitPrice=String(Math.floor(e.rateMinor/100))+'.'+String(e.rateMinor%100).padStart(2,'0');
- return {requestId:'rental:'+v.contract,kind:'Sales Invoice',date:v.date,party:e.customer,lines:[{item:e.serviceItem,quantity:String(e.days),unitPrice}],discount:'0',included:false};
+ return {requestId:'rental:'+v.contract,kind:'Sales Invoice',date:v.date,party:e.customer,lines:[{item:e.serviceItem,quantity:e.billingUnit?e.quantity:String(e.days),unitPrice,...(e.billingUnit?{billingUnit:e.billingUnit}:{})}],discount:'0',included:false};
 }
 export function rentalInvoiceReplay(db,a,v){
  auth(a);return replay(db,a,'r_invoice',v);

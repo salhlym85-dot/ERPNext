@@ -13,10 +13,10 @@ const match=(v,q)=>norm(v.join(' ')).includes(norm(q));
 const sum=(r,k)=>r.reduce((n,x)=>{ok(Number.isSafeInteger(n+(x[k]??0)),'Rental aggregate limit');return n+(x[k]??0);},0);
 function page(rows,p,all=false){const count=rows.length,pages=Math.max(1,Math.ceil(count/25)),current=Math.min(p,pages);return {count,pages,page:current,rows:all?rows:rows.slice((current-1)*25,current*25)};}
 const contractSQL=`SELECT c.id,c.unit,c.created,c.actor,u.number unitNumber,json_extract(u.input,'$.name') unitName,u.asset,json_extract(c.input,'$.customer') customer,p.name customerName,
- json_extract(c.input,'$.project') project,json_extract(c.input,'$.from') start,json_extract(c.input,'$.to') end,json_extract(c.input,'$.rateMinor') rateMinor,
+ json_extract(c.input,'$.project') project,json_extract(c.input,'$.from') start,json_extract(c.input,'$.to') end,json_extract(c.input,'$.rateMinor') rateMinor,json_extract(c.input,'$.billingUnit') billingUnit,json_extract(c.result,'$.quantity') plannedQuantity,
  json_extract(c.result,'$.days') plannedDays,json_extract(c.result,'$.amountMinor') plannedMinor,
  json_extract(d.input,'$.date') dispatched,json_extract(r.input,'$.date') returned,json_extract(z.input,'$.date') cancelled,
- json_extract(r.result,'$.days') actualDays,json_extract(r.result,'$.amountMinor') actualMinor,i.id invoice,
+ json_extract(r.result,'$.days') actualDays,json_extract(r.result,'$.quantity') actualQuantity,json_extract(r.result,'$.amountMinor') actualMinor,i.id invoice,
  json_extract(i.result,'$.taxMinor') taxMinor,json_extract(i.result,'$.totalMinor') totalMinor,
  CASE WHEN i.id IS NOT NULL THEN COALESCE((SELECT SUM(amount) FROM p_ple WHERE tenant=i.tenant AND invoice=i.id),0) ELSE NULL END outstandingMinor,
  CASE WHEN i.id IS NULL THEN 0 ELSE COALESCE((SELECT SUM(-COALESCE((SELECT SUM(p.amount) FROM p_ple p WHERE p.tenant=n.tenant AND p.invoice=n.id),0)) FROM p_doc n WHERE n.tenant=i.tenant AND n.sealed=1 AND n.kind IN('Sales Return','Sales Credit Note') AND json_extract(n.result,'$.original')=i.id),0) END availableCreditMinor,

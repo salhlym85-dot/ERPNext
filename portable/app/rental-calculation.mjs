@@ -1,6 +1,7 @@
 // Explicit inclusive-day rental policy. Contract booking is not an invoice;
 // actual dispatch and return determine earned service quantity. No VAT or
 // inventory transaction is fabricated by an operational equipment event.
+import {calculateReferenceInvoice} from '../src/exact-invoice-calculation.mjs';
 const ok=(v,m)=>{if(!v)throw Error(m);};
 const date=v=>typeof v==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(v)&&Number.isFinite(Date.parse(v))&&new Date(Date.parse(v)).toISOString().slice(0,10)===v;
 const money=v=>Number.isSafeInteger(v)&&v>0&&v<=1e12;
@@ -11,6 +12,14 @@ export function rentalDays(from,to){
 }
 export function dailyRentalAmount(from,to,rateMinor){
  ok(money(rateMinor),'Invalid daily rental rate');const days=rentalDays(from,to),amountMinor=days*rateMinor;ok(money(amountMinor),'Rental amount limit');return {days,rateMinor,amountMinor};
+}
+export const RENTAL_MEASURED_UNITS=Object.freeze(['hour','week','month','shift']);
+// Contractual measured pricing deliberately does not infer a prorated month,
+// a number of shifts, or an hour count from calendar dates.
+export function measuredRentalAmount(from,to,rateMinor,billingUnit,quantity,wholeUnit=false){
+ ok(money(rateMinor)&&RENTAL_MEASURED_UNITS.includes(billingUnit)&&typeof wholeUnit==='boolean','Invalid measured rental rate or unit');
+ const days=rentalDays(from,to),unitPrice=String(Math.floor(rateMinor/100))+'.'+String(rateMinor%100).padStart(2,'0'),calculation=calculateReferenceInvoice({lines:[{quantity,unitPrice}],wholeUnit,taxRateBps:0,discount:'0',included:false});
+ ok(money(calculation.netMinor),'Rental amount limit');return {days,rateMinor,billingUnit,quantity,amountMinor:calculation.netMinor};
 }
 export function validateRentalBooking(unit,from,to,contracts){
  ok(key(unit)&&Array.isArray(contracts),'Invalid rental unit');rentalDays(from,to);
@@ -30,7 +39,9 @@ export function validateRentalDispatch(contract,day,contracts){
  }
  return day;
 }
-export function planRentalReturn(contract,day){
+export function planRentalReturn(contract,day,usage=null){
  ok(contract?.status==='Dispatched'&&date(contract.dispatched)&&date(day)&&day>=contract.dispatched,'Invalid rental return');
- return {...dailyRentalAmount(contract.dispatched,day,contract.rateMinor),returned:day,late:day>contract.to};
+ if(contract.billingUnit==='day'){ok(usage===null,'Unexpected measured rental quantity');const result=dailyRentalAmount(contract.dispatched,day,contract.rateMinor);return {...result,billingUnit:'day',quantity:String(result.days),returned:day,late:day>contract.to};}
+ if(contract.billingUnit){ok(usage&&typeof usage.quantity==='string'&&typeof usage.wholeUnit==='boolean','Measured rental return requires actual billed quantity');return {...measuredRentalAmount(contract.dispatched,day,contract.rateMinor,contract.billingUnit,usage.quantity,usage.wholeUnit),returned:day,late:day>contract.to};}
+ ok(usage===null,'Unexpected measured rental quantity');return {...dailyRentalAmount(contract.dispatched,day,contract.rateMinor),returned:day,late:day>contract.to};
 }
