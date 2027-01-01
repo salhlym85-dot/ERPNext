@@ -5,12 +5,13 @@
  'use strict';
  const cut='next-login-cut',reduced=()=>matchMedia('(prefers-reduced-motion: reduce)').matches;
  function path(url){try{const x=new URL(url);return x.origin===location.origin?x.pathname:null;}catch{return null;}}
- function expected(e){return e?.name==='AbortError'||e?.name==='InvalidStateError'||String(e?.message).includes('ViewTransition opt-in disabled');}
+ function optInCancelled(e){return String(e?.message??e).includes('ViewTransition opt-in disabled');}
+ function expected(e){return e?.name==='AbortError'||e?.name==='InvalidStateError'||optInCancelled(e);}
  // Chromium can reject the navigation transition before the pagereveal
  // callback when the destination is a non-opted-in document. Suppress
  // only that documented cancellation, never unrelated promise failures.
  addEventListener('unhandledrejection',e=>{
-  if(e.reason?.name==='InvalidStateError'&&String(e.reason?.message).includes('ViewTransition opt-in disabled'))e.preventDefault();
+  if(optInCancelled(e.reason))e.preventDefault();
  });
  function select(vt,from,to){
   if(!vt)return;
