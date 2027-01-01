@@ -1,4 +1,4 @@
-import os,sys,datetime
+import os,sys,datetime,re
 from playwright.sync_api import sync_playwright,expect
 url=sys.argv[1].rstrip('/');key=os.environ['NEXT_HR_KEY'];now=datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=3))).date();day1=now.isoformat();day2=(now+datetime.timedelta(days=1)).isoformat();day3=(now+datetime.timedelta(days=2)).isoformat()
 with sync_playwright() as pw:
@@ -18,7 +18,7 @@ with sync_playwright() as pw:
  f=page.get_by_role('button',name='اعتماد تصحيح الملف').locator('..');f.locator('[name=name]').fill('أحمد المصحح');f.locator('[name=reason]').fill('تصحيح الاسم');f.get_by_role('button',name='اعتماد تصحيح الملف').click();expect(page.get_by_text('تم الحفظ بنجاح',exact=True)).to_be_visible();expect(page.get_by_text('أحمد المصحح',exact=False).first).to_be_visible()
  f=page.get_by_role('button',name='حفظ تحديث الملف').locator('..');f.locator('[name=effective]').fill(day2);f.locator('[name=designation]').fill('محاسب أول');f.get_by_role('button',name='حفظ تحديث الملف').click();expect(page.get_by_text('تم الحفظ بنجاح',exact=True)).to_be_visible();expect(page.get_by_text('محاسب أول',exact=False)).to_be_visible()
  with ctx.expect_page() as pop:page.get_by_role('button',name='طباعة ملف الموظف').click()
- printpage=pop.value;printpage.wait_for_load_state();expect(printpage.get_by_text('Employee profile',exact=False)).to_be_visible();printpage.pdf(path='/tmp/next-hr-profile.pdf',prefer_css_page_size=True);printpage.close()
+ printpage=pop.value;printpage.wait_for_load_state();expect(printpage.get_by_text('Employee profile',exact=False)).to_be_visible();printpage.evaluate('document.fonts.ready');pdf=printpage.pdf(path='/tmp/next-hr-profile.pdf',prefer_css_page_size=True);assert len(re.findall(rb'/Type\s*/Page\b',pdf))==1,'Small employee profile must fit one A4 page';printpage.close()
  page.get_by_role('tab',name='البيانات والعقد',exact=True).click()
  f=page.get_by_role('button',name='حفظ بيانات الموظف الخاصة').locator('..');f.locator('[name=nationality]').fill('Saudi');f.locator('[name=identifierType]').select_option('National ID');f.locator('[name=identifier]').fill('1000000001');f.locator('[name=identifierExpiry]').fill(day3);f.locator('[name=contractType]').select_option('Fixed');f.locator('[name=contractFrom]').fill(day1);f.locator('[name=contractTo]').fill(day3);f.get_by_role('button',name='حفظ بيانات الموظف الخاصة').click();expect(page.get_by_text('تم الحفظ بنجاح',exact=True)).to_be_visible()
  page.get_by_role('tab',name='المستندات',exact=True).click()
@@ -41,7 +41,7 @@ with sync_playwright() as pw:
   f=page.get_by_role('button',name='حفظ الدفعة').locator('..');f.locator('[name=from]').fill(day2);f.locator('[name=to]').fill(day3);f.locator('[name=status]').select_option('Rest');f.locator('[name=reason]').fill('Scheduled rest');f.get_by_role('button',name='حفظ الدفعة').click();expect(page.get_by_text('تم الحفظ بنجاح',exact=True)).to_be_visible()
   expect(page.locator('tbody td').filter(has_text='راحة')).to_have_count(2)
  with ctx.expect_page() as pop:page.get_by_role('button',name='طباعة الحضور').click()
- printpage=pop.value;printpage.wait_for_load_state();expect(printpage.get_by_text('Attendance register',exact=False)).to_be_visible();printpage.pdf(path='/tmp/next-hr-attendance.pdf',prefer_css_page_size=True);printpage.close()
+ printpage=pop.value;printpage.wait_for_load_state();expect(printpage.get_by_text('Attendance register',exact=False)).to_be_visible();printpage.evaluate('document.fonts.ready');pdf=printpage.pdf(path='/tmp/next-hr-attendance.pdf',prefer_css_page_size=True);assert len(re.findall(rb'/Type\s*/Page\b',pdf))==1,'Small attendance register must fit one A4 page';printpage.close()
  # Return-to-service on the actual UI after the previously recorded dates.
  page.get_by_role('button',name='الموظفون',exact=True).click();f=page.get_by_role('button',name='عرض',exact=True).locator('..');f.locator('[name=date]').fill(day3);f.get_by_role('button',name='عرض',exact=True).click();page.locator('tbody tr').filter(has_text='EMP-BROWSER').get_by_role('button',name='فتح الملف').click()
  ended=(now+datetime.timedelta(days=10)).isoformat();rehired=(now+datetime.timedelta(days=11)).isoformat()
@@ -52,4 +52,11 @@ with sync_playwright() as pw:
  page.get_by_role('tab',name='التعويضات',exact=True).click();assert page.get_by_role('button',name='حفظ تحديث الملف').count()==0
  f=page.get_by_role('button',name='حفظ التعويضات').locator('..');assert f.locator('[name=base]').input_value()=='';f.locator('[name=effective]').fill(rehired);f.locator('[name=base]').fill('4400');f.locator('[name=allowance]').fill('400');f.get_by_role('button',name='حفظ التعويضات').click();expect(page.get_by_text('تم الحفظ بنجاح',exact=True)).to_be_visible()
  page.get_by_role('tab',name='السجل الوظيفي',exact=True).click();page.locator('.hr-detail').scroll_into_view_if_needed();page.screenshot(path='/tmp/next-hr-desktop.png',full_page=True);page.set_viewport_size({'width':390,'height':844});page.screenshot(path='/tmp/next-hr-mobile.png',full_page=True);assert page.evaluate('document.documentElement.scrollWidth<=innerWidth+1');assert not errors,errors
+ # Actual large-directory printing must paginate rather than shrink or omit rows.
+ page.set_viewport_size({'width':1440,'height':950})
+ seeded=page.evaluate('''async joined=>{for(let i=0;i<80;i++){const r=await fetch('/api/hr-hire',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({requestId:'large-hr-'+i,number:'ZZ-LARGE-'+String(i).padStart(3,'0'),name:'موظف تدقيق '+i,department:'Operations',designation:'Clerk',joined})});if(!r.ok)return await r.text();}return 'OK';}''',day1);assert seeded=='OK',seeded
+ page.get_by_role('button',name='الموظفون',exact=True).click();f=page.get_by_role('button',name='عرض',exact=True).locator('..');f.locator('[name=date]').fill(rehired);f.get_by_role('button',name='عرض',exact=True).click()
+ expect(page.get_by_text('82 موظف · 1 / 2',exact=True)).to_be_visible();page.get_by_role('button',name='التالي',exact=True).click();expect(page.get_by_text('ZZ-LARGE-079',exact=True)).to_be_visible()
+ with ctx.expect_page() as pop:page.get_by_role('button',name='طباعة الدليل').click()
+ printpage=pop.value;printpage.wait_for_load_state();expect(printpage.get_by_text('ZZ-LARGE-000',exact=True)).to_be_visible();expect(printpage.get_by_text('ZZ-LARGE-079',exact=True)).to_be_visible();printpage.evaluate('document.fonts.ready');pdf=printpage.pdf(path='/tmp/next-hr-large-directory.pdf',prefer_css_page_size=True);assert len(re.findall(rb'/Type\s*/Page\b',pdf))>1,'Large directory must paginate';printpage.close()
  browser.close();print('CHROMIUM PASS: HR profile and future revision, salary, lost response confirmation, attendance revision, leave batch, real print/mobile')
