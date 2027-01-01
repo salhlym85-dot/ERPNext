@@ -36,7 +36,7 @@ with sync_playwright() as pw:
  page.evaluate("window.__slowPath='';window.__failPath=''")
  print('PASS: latest navigation, slow refresh, failed read recovery; real Worker APIs')
 
- page.locator('.wordmark').click();expect(page.locator('.modulegrid .app-icon')).to_have_count(21)
+ page.locator('.wordmark').click();expect(page.locator('.modulegrid .app-icon')).to_have_count(22);expect(page.locator('.modulegrid .app-icon[data-view]')).to_have_count(21);expect(page.locator('#platform-management-entry')).to_be_visible()
  page.locator('.modulegrid [data-view=sales]').click()
  expect(page.get_by_role('heading',name='المبيعات التجارية',exact=True)).to_be_visible()
  expect(page.get_by_text('عميل تجريبي – مؤسسة المقاولات',exact=True).first).to_be_visible()
