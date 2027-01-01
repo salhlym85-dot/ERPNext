@@ -52,6 +52,8 @@ export function savePlatformSubscription(db,a,config,v,now=new Date().toISOStrin
   // An existing subscription can be suspended or renewed on its pinned
   // plan even when new enrollments are disabled; no historical data purged.
   ok(p&&(JSON.parse(p.input).enabled||current?.plan===v.plan&&current.plan_revision===v.planRevision),'Invalid plan revision');
+  // A future revision must not prematurely revoke an active entitlement.
+  if(current&&v.status!=='Suspended'){const c=JSON.parse(current.input),day=platformDay(now);ok(!(['Active','Trial'].includes(c.status)&&c.starts<=day&&day<=c.ends&&day<v.starts),'Active subscription cannot be replaced by future start');}
   const live=latestPlan(db,v.plan);ok(p&&(JSON.parse(live.input).enabled||current?.plan===v.plan&&current.plan_revision===v.planRevision),'Plan unavailable for new subscriptions');
   ok(db.rows('SELECT COUNT(*) n FROM platform_subscription')[0].n<100000,'Subscription history capacity reached');
   const revision=(current?.revision??0)+1;
@@ -76,4 +78,54 @@ export function platformCatalog(db,a,config,v){
  const tenants=db.rows("SELECT tenant,login,created,(SELECT COUNT(*) FROM directory_user m WHERE m.tenant=u.tenant AND m.active=1) activeUsers FROM directory_user u WHERE role='owner' AND (? IS NULL OR tenant>?) ORDER BY tenant LIMIT ?",v.before,v.before,v.limit+1);
  const page=tenants.slice(0,v.limit);
  return {plans:db.rows('SELECT p.* FROM platform_plan p WHERE p.revision=(SELECT MAX(x.revision) FROM platform_plan x WHERE x.code=p.code) ORDER BY p.code LIMIT 100').map(p=>({revision:p.revision,...JSON.parse(p.input)})),tenants:page.map(r=>({...r,entitlement:workspaceEntitlement(db,r.tenant)})),nextBefore:tenants.length>v.limit?page.at(-1).tenant:null};
+}
+
+// Developer management reads only directory/subscription metadata, never
+// customer invoices, accounts, attachments, key hashes or sessions.
+const PLATFORM_STATES=['AwaitingActivation','LegacyPreview','Scheduled','Trial','Active','Expired','Suspended'];
+const platformSearch=x=>typeof x==='string'&&x.length<=120;
+const platformPage=n=>Number.isSafeInteger(n)&&n>=1&&n<=100000;
+const platformDay=now=>new Date(Date.parse(now)+10800000).toISOString().slice(0,10);
+const managementCTE=`WITH last_sub AS (SELECT s.* FROM platform_subscription s WHERE s.revision=(SELECT MAX(x.revision) FROM platform_subscription x WHERE x.tenant=s.tenant)),
+ roster AS (SELECT u.tenant,u.login,u.created,u.active,COALESCE(ad.requires_subscription,0) requiresSubscription,
+ (SELECT COUNT(*) FROM directory_user m WHERE m.tenant=u.tenant AND m.active=1) activeUsers,COALESCE((SELECT MAX(k.revision) FROM directory_owner_key_event k WHERE k.tenant=u.tenant),0) credentialRevision,
+ s.revision,s.plan,s.plan_revision planRevision,json_extract(s.input,'$.starts') starts,json_extract(s.input,'$.ends') ends,
+ json_extract(s.input,'$.status') storedStatus,json_extract(p.input,'$.nameAr') planName,json_extract(p.input,'$.nameEn') planNameEn,
+ json_extract(p.input,'$.annualPriceMinor') annualPriceMinor,json_extract(p.input,'$.maxUsers') maxUsers,json_extract(p.input,'$.maxBranches') maxBranches,json_extract(p.input,'$.modules') modules,
+ CASE WHEN s.revision IS NULL THEN CASE WHEN ad.requires_subscription=1 THEN 'AwaitingActivation' ELSE 'LegacyPreview' END
+ WHEN json_extract(s.input,'$.status')='Suspended' THEN 'Suspended' WHEN ?<json_extract(s.input,'$.starts') THEN 'Scheduled' WHEN ?>json_extract(s.input,'$.ends') THEN 'Expired' ELSE json_extract(s.input,'$.status') END status
+ FROM directory_user u LEFT JOIN directory_admission ad ON ad.tenant=u.tenant LEFT JOIN last_sub s ON s.tenant=u.tenant
+ LEFT JOIN platform_plan p ON p.code=s.plan AND p.revision=s.plan_revision WHERE u.role='owner')`;
+const planCTE=`WITH latest AS (SELECT p.* FROM platform_plan p WHERE p.revision=(SELECT MAX(x.revision) FROM platform_plan x WHERE x.code=p.code))`;
+function managementPage(db,sql,args,page,size=25){
+ const count=db.rows('SELECT COUNT(*) n FROM ('+sql+')',...args)[0].n,pages=Math.max(1,Math.ceil(count/size)),current=Math.min(page,pages);
+ return {count,pages,page:current,rows:db.rows(sql+' LIMIT ? OFFSET ?',...args,size,(current-1)*size)};
+}
+function rosterView(r){return {...r,modules:r.modules?JSON.parse(r.modules):[],revision:r.revision??0,planRevision:r.planRevision??0,maxUsers:r.maxUsers??HARD_MEMBER_LIMIT,maxBranches:r.maxBranches??HARD_BRANCH_LIMIT,canWrite:['Active','Trial','LegacyPreview'].includes(r.status)};}
+function planPublic(r){const v=JSON.parse(r.input);return {code:r.code,revision:r.revision,nameAr:v.nameAr,nameEn:v.nameEn,modules:v.modules,maxUsers:v.maxUsers??HARD_MEMBER_LIMIT,maxBranches:v.maxBranches??HARD_BRANCH_LIMIT,annualPriceMinor:v.annualPriceMinor,enabled:v.enabled,created:r.created,actor:r.actor,subscriptions:r.subscriptions??null};}
+export function platformManagementView(db,a,config,v,now=new Date().toISOString()){
+ initializeEntitlements(db);admin(db,a,config);
+ ok(exact(v,['query','status','plan','page','planQuery','planPage'])&&platformSearch(v.query)&&platformSearch(v.planQuery)&&['All',...PLATFORM_STATES].includes(v.status)&&(v.plan===''||key(v.plan))&&platformPage(v.page)&&platformPage(v.planPage),'Invalid platform management query');
+ const day=platformDay(now),q=v.query.trim(),pq=v.planQuery.trim();
+ const args=[day,day,v.status,v.status,v.plan,v.plan,q,q,q,q,q],sql=managementCTE+` SELECT * FROM roster WHERE (?='All' OR status=?) AND (?='' OR plan=?) AND (?='' OR instr(lower(login),lower(?))>0 OR instr(lower(tenant),lower(?))>0 OR instr(lower(COALESCE(planName,'')),lower(?))>0 OR instr(lower(COALESCE(planNameEn,'')),lower(?))>0) ORDER BY created DESC,tenant`;
+ // Counts and pages use the same filtered roster. The summary is global.
+ const page=managementPage(db,sql,args,v.page);
+ const summaryRows=db.rows(managementCTE+' SELECT status,COUNT(*) n,COALESCE(SUM(CASE WHEN status=\'Active\' THEN annualPriceMinor ELSE 0 END),0) nominal FROM roster GROUP BY status',day,day),summary=Object.fromEntries(PLATFORM_STATES.map(s=>[s,0]));
+ let nominalAnnualMinor=0;for(const x of summaryRows){summary[x.status]=x.n;nominalAnnualMinor+=x.nominal;}
+ summary.total=Object.values(summary).reduce((n,x)=>n+x,0);summary.nominalAnnualMinor=Number.isSafeInteger(nominalAnnualMinor)?nominalAnnualMinor:null;
+ const planSql=planCTE+` SELECT p.*,(SELECT COUNT(*) FROM platform_subscription s WHERE s.plan=p.code AND s.revision=(SELECT MAX(x.revision) FROM platform_subscription x WHERE x.tenant=s.tenant)) subscriptions FROM latest p WHERE (?='' OR instr(lower(p.code),lower(?))>0 OR instr(lower(json_extract(p.input,'$.nameAr')),lower(?))>0 OR instr(lower(json_extract(p.input,'$.nameEn')),lower(?))>0) ORDER BY p.code`;
+ const plans=managementPage(db,planSql,[pq,pq,pq,pq],v.planPage,20),planStats=db.rows(planCTE+" SELECT COUNT(*) total,COALESCE(SUM(json_extract(input,'$.enabled')=1),0) enabled FROM latest")[0];
+ return {day,summary,planStats,tenants:{...page,rows:page.rows.map(rosterView)},plans:{...plans,rows:plans.rows.map(planPublic)}};
+}
+export function platformTenantDetail(db,a,config,v,now=new Date().toISOString()){
+ initializeEntitlements(db);admin(db,a,config);ok(exact(v,['tenant','page'])&&tenant(v.tenant)&&platformPage(v.page),'Invalid tenant detail');
+ const day=platformDay(now),raw=db.rows(managementCTE+' SELECT * FROM roster WHERE tenant=?',day,day,v.tenant)[0];ok(raw,'Unknown tenant');
+ const history=managementPage(db,'SELECT s.tenant,s.revision,s.plan,s.plan_revision planRevision,s.input,s.created,s.actor,p.input planInput FROM platform_subscription s JOIN platform_plan p ON p.code=s.plan AND p.revision=s.plan_revision WHERE s.tenant=? ORDER BY s.revision DESC',[v.tenant],v.page);
+ const rows=history.rows.map(x=>{const p=JSON.parse(x.planInput),s=JSON.parse(x.input);return {revision:x.revision,plan:x.plan,planRevision:x.planRevision,planName:p.nameAr,annualPriceMinor:p.annualPriceMinor,modules:p.modules,maxUsers:p.maxUsers??HARD_MEMBER_LIMIT,maxBranches:p.maxBranches??HARD_BRANCH_LIMIT,starts:s.starts,ends:s.ends,status:s.status,reason:s.reason,created:x.created,actor:x.actor};});
+ const credentialHistory=managementPage(db,'SELECT revision,login,actor,reason,created FROM directory_owner_key_event WHERE tenant=? ORDER BY revision DESC',[v.tenant],v.page);return {tenant:rosterView(raw),history:{...history,rows},credentialHistory};
+}
+export function platformPlanDetail(db,a,config,v){
+ initializeEntitlements(db);admin(db,a,config);ok(exact(v,['code','page'])&&key(v.code)&&platformPage(v.page),'Invalid plan detail');const p=latestPlan(db,v.code);ok(p,'Unknown plan');
+ const history=managementPage(db,'SELECT * FROM platform_plan WHERE code=? ORDER BY revision DESC',[v.code],v.page);
+ return {plan:planPublic(p),history:{...history,rows:history.rows.map(planPublic)}};
 }

@@ -17,7 +17,11 @@ const schemas=[
  'CREATE TABLE IF NOT EXISTS directory_member_event(id INTEGER PRIMARY KEY,tenant TEXT NOT NULL,actor TEXT NOT NULL,member TEXT NOT NULL,action TEXT NOT NULL CHECK(action IN (\'create\',\'deactivate\',\'reset-key\',\'reactivate\')),created INTEGER NOT NULL) STRICT',
  'CREATE INDEX IF NOT EXISTS directory_member_event_tenant ON directory_member_event(tenant,id DESC)',
  "CREATE TRIGGER IF NOT EXISTS directory_member_event_update BEFORE UPDATE ON directory_member_event BEGIN SELECT RAISE(ABORT,'Immutable member event'); END",
- "CREATE TRIGGER IF NOT EXISTS directory_member_event_delete BEFORE DELETE ON directory_member_event BEGIN SELECT RAISE(ABORT,'Immutable member event'); END"
+ "CREATE TRIGGER IF NOT EXISTS directory_member_event_delete BEFORE DELETE ON directory_member_event BEGIN SELECT RAISE(ABORT,'Immutable member event'); END",
+ "CREATE TABLE IF NOT EXISTS directory_owner_key_event(tenant TEXT NOT NULL,revision INTEGER NOT NULL CHECK(revision>0),request TEXT NOT NULL UNIQUE,login TEXT NOT NULL,actor TEXT NOT NULL,reason TEXT NOT NULL,created INTEGER NOT NULL,PRIMARY KEY(tenant,revision)) STRICT",
+ "CREATE TRIGGER IF NOT EXISTS owner_key_event_update BEFORE UPDATE ON directory_owner_key_event BEGIN SELECT RAISE(ABORT,'Immutable owner key event'); END",
+ "CREATE TRIGGER IF NOT EXISTS owner_key_event_delete BEFORE DELETE ON directory_owner_key_event BEGIN SELECT RAISE(ABORT,'Immutable owner key event'); END",
+ "CREATE TRIGGER IF NOT EXISTS owner_key_event_seq BEFORE INSERT ON directory_owner_key_event WHEN NEW.revision<>COALESCE((SELECT MAX(revision) FROM directory_owner_key_event WHERE tenant=NEW.tenant),0)+1 BEGIN SELECT RAISE(ABORT,'Owner key revision conflict'); END"
 
 ];
 function init(db){db.transaction(()=>{for(const q of schemas)db.run(q);});}
@@ -143,6 +147,27 @@ export async function resetWorkspaceMemberKey(db,actor,input,reactivate=false,no
   memberEvent(db,actor,input.login,reactivate?'reactivate':'reset-key',now);return {login:input.login,role:member.role,key};
  });
 }
+
+// This recovery action is reachable only through the independently verified
+// developer session. A fresh key is returned once, never persisted in plaintext.
+// Retrying a lost response acknowledges the change without disclosing a key.
+export async function resetPlatformOwnerKey(db,actor,input,now=Date.now()){
+ init(db);const keys=['tenant','login','requestId','expectedRevision','reason'];
+ ok(actor?.role==='developer'&&actor.login==='platform-developer'&&input&&Object.keys(input).length===keys.length&&keys.every(k=>Object.hasOwn(input,k))&&/^WS-[a-f0-9-]{36}$/.test(input.tenant)&&validLogin(input.login)&&typeof input.requestId==='string'&&/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,95}$/.test(input.requestId)&&Number.isSafeInteger(input.expectedRevision)&&input.expectedRevision>=0&&typeof input.reason==='string'&&input.reason.trim().length>=3&&input.reason.length<=120&&!/[\u0000-\u001f\u007f]/.test(input.reason),'Permission denied');
+ const key='nxk_'+token(),hash=await digest(key),reason=input.reason.trim();
+ return db.transaction(()=>{
+  const old=db.rows('SELECT * FROM directory_owner_key_event WHERE request=?',input.requestId)[0];
+  if(old){ok(old.tenant===input.tenant&&old.login===input.login&&old.reason===reason&&old.revision===input.expectedRevision+1,'Owner key request conflict');return {tenant:old.tenant,login:old.login,revision:old.revision,replayed:true,key:null};}
+  const owner=db.rows("SELECT 1 FROM directory_user WHERE tenant=? AND login=? AND role='owner' AND active=1",input.tenant,input.login)[0];ok(owner,'Unknown owner');
+  const revision=db.rows('SELECT COALESCE(MAX(revision),0) n FROM directory_owner_key_event WHERE tenant=?',input.tenant)[0].n;ok(revision===input.expectedRevision,'Owner key revision conflict');
+  ok(reserve(db,'developer-owner-key-'+input.tenant,now,3),'Owner key recovery limit reached');
+  db.run("UPDATE directory_user SET key_hash=? WHERE tenant=? AND login=? AND role='owner'",hash,input.tenant,input.login);
+  db.run('DELETE FROM directory_session WHERE login=?',input.login);
+  db.run('INSERT INTO directory_owner_key_event VALUES(?,?,?,?,?,?,?)',input.tenant,revision+1,input.requestId,input.login,actor.login,reason,now);
+  return {tenant:input.tenant,login:input.login,revision:revision+1,replayed:false,key};
+ });
+}
+
 export function workspaceMemberHistory(db,actor,input={}){
  init(db);ok(actor?.role==='owner'&&input&&Object.keys(input).every(x=>['before','limit'].includes(x)),'Permission denied');const before=input.before??null,limit=input.limit??50;ok((before===null||Number.isSafeInteger(before)&&before>0)&&Number.isSafeInteger(limit)&&limit>=1&&limit<=100,'Invalid member history');
  const rows=db.rows('SELECT id,actor,member,action,created FROM directory_member_event WHERE tenant=? AND (? IS NULL OR id<?) ORDER BY id DESC LIMIT ?',actor.tenant,before,before,limit+1);return {events:rows.slice(0,limit),next:rows.length>limit?rows[limit-1].id:null};

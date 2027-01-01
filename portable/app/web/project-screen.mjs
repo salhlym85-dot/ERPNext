@@ -1,6 +1,6 @@
 // Operational project workspace: data and financial evidence are always read
 // from tenant-scoped APIs. No estimate is treated as posted revenue.
-export const newProjectUI=()=>({from:'',to:'',query:'',status:'All',page:1,selected:null,tab:'overview',detailPage:1,detailQuery:'',detail:null,compose:null,dirty:false,busy:false,candidates:null});
+export const newProjectUI=()=>({from:'',to:'',query:'',status:'All',page:1,selected:null,tab:'overview',detailPage:1,detailQuery:'',detail:null,compose:null,dirty:false,busy:false,queuedNavigation:null,candidates:null});
 export function resetProjectUI(ui){Object.assign(ui,newProjectUI());}
 export const projectQueryFor=(ui,c)=>({from:ui.from||c.open_from,to:ui.to||c.open_to,query:ui.query,status:ui.status,page:ui.page});
 export const projectDetailQuery=(ui,c)=>({project:ui.selected,from:ui.from||c.open_from,to:ui.to||c.open_to,tab:ui.tab,query:ui.detailQuery,page:ui.detailPage});
@@ -18,7 +18,9 @@ export function renderProjectScreen(ctx){
  const error=e=>status(ctx.errors[e.message]||'تعذرت العملية: '+e.message);
  const abandon=()=>!ui.dirty||confirm('مغادرة التعديلات غير المحفوظة؟');
  const clear=()=>{ui.compose=null;ui.candidates=null;ui.dirty=false;};
- const guarded=fn=>async()=>{if(ui.busy||pendingWrite())return;ui.busy=true;try{await fn();}catch(e){error(e);}finally{ui.busy=false;}};
+ // Preserve a tab click made while the date filter or prior tab is loading.
+ // Only navigation reads may be queued: never queue or replay a financial write.
+ const guarded=(fn,queue=false)=>async()=>{if(pendingWrite())return;if(ui.busy){if(queue)ui.queuedNavigation=fn;return;}ui.busy=true;try{let task=fn;while(task){ui.queuedNavigation=null;try{await task();}catch(e){error(e);}task=pendingWrite()?null:ui.queuedNavigation;}}finally{ui.busy=false;ui.queuedNavigation=null;}};
  const scroll=()=>queueMicrotask(()=>root.querySelector('.project-detail,.project-compose')?.scrollIntoView({block:'start',behavior:'smooth'}));
  async function loadList(patch={}){if(!abandon())return;const old={...ui};Object.assign(ui,patch);try{ui.selected=null;ui.detail=null;clear();setState(await api('project-view',projectQueryFor(ui,state.company)));draw();}catch(e){Object.assign(ui,old);error(e);}}
  async function open(id,tab='overview',page=1,query=''){if(!abandon())return;const old={...ui};Object.assign(ui,{selected:id,tab,detailPage:page,detailQuery:query});try{ui.detail=await api('project-detail',projectDetailQuery(ui,state.company));clear();draw();scroll();}catch(e){Object.assign(ui,old);error(e);}}
@@ -59,7 +61,7 @@ export function renderProjectScreen(ctx){
   box.append(E('p','العميل: '+(p.customerName||'—')+' · الفترة المخططة: '+p.start+' — '+p.end+' · '+labels[p.status]+' · إصدار الخطة '+p.revision));
   const overdue=p.end<today()&&p.status==='Open';if(overdue)box.append(E('p','تنبيه: تجاوز المشروع تاريخ النهاية المخطط. راجع الخطة والمهام.','workspace-status'));
   box.append(metrics([...(c.costs?[['ميزانية التكلفة',money(p.budgetMinor)]]:[]),...(c.finance?[['إيراد فعلي',money(p.revenueMinor)],['تكلفة فعلية',money(p.costMinor)],['هامش فعلي',money(p.marginMinor)],['متبقي الميزانية',money(p.budgetRemainingMinor)]]:[]),...(d.taskTotals?[['المهام المكتملة',d.taskTotals.complete+' / '+d.taskTotals.total]]:[])]));
-  const tabs=add(E('nav',null,'actions project-tabs'),...([['overview','نظرة عامة',true],['financial','التحليل المالي',c.finance],['tasks','المهام',c.tasks],['time','ساعات العمل',c.time],['history','السجل',true]].filter(x=>x[2]).map(([t,label])=>btn(label,guarded(()=>open(p.id,t)),ui.tab===t))));tabs.setAttribute('aria-label','أقسام المشروع');box.append(tabs);
+  const tabs=add(E('nav',null,'actions project-tabs'),...([['overview','نظرة عامة',true],['financial','التحليل المالي',c.finance],['tasks','المهام',c.tasks],['time','ساعات العمل',c.time],['history','السجل',true]].filter(x=>x[2]).map(([t,label])=>btn(label,guarded(()=>open(p.id,t),true),ui.tab===t))));tabs.setAttribute('aria-label','أقسام المشروع');box.append(tabs);
   if(ui.tab==='overview'){
    if(d.taskTotals)box.append(metrics([['المهام المفتوحة',d.taskTotals.open],['قيد التنفيذ',d.taskTotals.inProgress],['متأخرة',d.taskTotals.overdue],['مكتملة',d.taskTotals.complete],['الوقت المقدر',minutes(d.taskTotals.estimatedMinutes)]]));
    if(d.timeTotals)box.append(metrics([['ساعات فعلية',minutes(d.timeTotals.minutes)],['قابل للفوترة',minutes(d.timeTotals.billableMinutes)],['قيمة تقديرية',money(d.timeTotals.estimatedBillableMinor)]]),E('p','قيمة الساعات التقديرية ليست إيرادًا ولا تسجل محاسبيًا مرتين.'));
