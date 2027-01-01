@@ -15,7 +15,7 @@ export function homeProjection(state,input={},now=Date.now()){
  const list=rows=>rows.sort((a,b)=>String(b.created).localeCompare(String(a.created))||b.id.localeCompare(a.id)).map(r=>({id:r.id,kind:r.kind,date:r.date,party:r.party.name??'',totalMinor:r.totalMinor,view:kinds[r.kind]}));
  if(input.query!==undefined){const q=normalize(input.query);if(q.length<2)throw Error('Invalid home query');return {results:list(docs.filter(r=>normalize([r.id,r.party.name,r.kind,r.date].join(' ')).includes(q))).slice(0,12)};}
  const filtered=docs.filter(r=>(!from||r.date>=from)&&(!to||r.date<=to)),salesInvoices=filtered.filter(r=>r.kind==='Sales Invoice'),purchaseInvoices=filtered.filter(r=>r.kind==='Purchase Invoice');
- const cards=[];
+ const cards=[];const pos=permit('pos')&&(financial||state.user.role==='sales'),posDocs=state.documents.filter(d=>d.channel==='POS'&&d.kind==='Sales Invoice'&&(!from||d.date>=from)&&(!to||d.date<=to));if(pos)cards.push({view:'pos',label:'مبيعات نقطة البيع',count:posDocs.length,amountMinor:safeSum(posDocs)});
  if(sales){cards.push({view:'sales',label:'فواتير المبيعات',count:salesInvoices.length,amountMinor:safeSum(salesInvoices)});cards.push({view:'quotes',label:'عروض غير محوّلة',count:filtered.filter(r=>r.kind==='Quotation'&&!r.linkedOrder).length});}
  if(purchases)cards.push({view:'purchases',label:'فواتير المشتريات',count:purchaseInvoices.length,amountMinor:safeSum(purchaseInvoices)});
  if(inventory)cards.push({view:'inventory',label:'الأصناف',count:state.items.length,catalog:true});

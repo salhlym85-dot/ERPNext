@@ -3,7 +3,7 @@ export const tradeTypes = Object.freeze({
   quotes: 'Quotation', salesOrders: 'Sales Order', purchaseOrders: 'Purchase Order'
 });
 export const modules = [
- ['sales','المبيعات',0],['quotes','عروض الأسعار',10],['salesOrders','أوامر البيع',6],
+ ['sales','المبيعات',0],['pos','نقطة البيع',12],['quotes','عروض الأسعار',10],['salesOrders','أوامر البيع',6],
  ['purchases','المشتريات',3],['purchaseOrders','أوامر الشراء',7],
  ['inventory','المخزون',2],['contacts','العملاء والموردون',4],['payments','المدفوعات',1],
  ['accounting','المحاسبة',9],['settings','الإعدادات',11]

@@ -941,6 +941,16 @@ export function postWorkspacePOSDrawer(db,a,v){need(a,'journal');const auth=posA
 }
 export function closeWorkspacePOSShift(db,a,v){return posMutation(db,a,v,closePOSShift,'pos.close');}
 export function readWorkspacePOS(db,a){return POSState(db,posAuthority(a));}
+export function workspacePOSViewSource(db,a){
+ posAuthority(a);ok(hasModule(a,'pos'),'Permission denied');const base=salesBase(db,a);if(!base.company)return base;
+ const pos=readWorkspacePOS(db,a),admin=can(a,'accounting'),priced=new Set(pos.prices.map(p=>p.item));
+ base.items=itemRows(db,a).filter(i=>admin||priced.has(i.code)).map(i=>({code:i.code,name:i.name,stock:!!i.stock,wholeUnit:!!i.whole,warehouse:i.warehouse}));
+ base.parties=db.rows("SELECT code,kind,name FROM w_party WHERE tenant=? AND kind='Customer' ORDER BY code",a.tenant);
+ base.warehouses=db.rows('SELECT code,name FROM w_warehouse WHERE tenant=? ORDER BY code',a.tenant);
+ base.posAccounts=admin&&!scopedBranch(a)&&a.roleProfile?.costs!==false?db.rows("SELECT code,name,control FROM g_account WHERE tenant=? AND active=1 AND root='Asset' AND control IN('cash','bank') ORDER BY code",a.tenant):[];
+ return base;
+}
+
 export function postWorkspacePOSSale(db,a,v,cart=false){
  ok(cart||!String(v?.requestId??'').startsWith('pos-cart:'),'Reserved POS draft checkout request');
  const auth=posAuthority(a);company(db,a);
@@ -977,6 +987,7 @@ export function checkoutWorkspacePOSCart(db,a,v){
 }
 export function dispatchWorkspacePOSKitchen(db,a,v){return posMutation(db,a,v,dispatchPOSKitchen,'pos.kitchen');}
 export function readWorkspacePOSCarts(db,a){return POSCartState(db,posAuthority(a));}
+export function workspacePOSDetail(db,a,id){ok(hasModule(a,'pos')&&branchScopeAllows(a,businessDocumentBranches(db,a,id)),'Permission denied');const record=POSRecord(db,posAuthority(a),id);ok(record,'Permission denied');return record;}
 function settingsAuthority(a){actor(a);return {...a,capabilities:['settings:read',...(can(a,'profile')?['settings:company']:[])]};}
 export function readWorkspaceSettings(db,a){const auth=settingsAuthority(a);return {...settingsState(db,auth),fiscal:company(db,a,false)};}
 export function readWorkspaceSettingsHistory(db,a,v){ok(allKeys(v,['scope']),'Invalid settings history');return settingsHistory(db,settingsAuthority(a),v.scope);}
