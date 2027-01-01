@@ -1,3 +1,6 @@
+import {initializeInventoryReadIndex,inventoryReadIndexReady,inventoryLatestRows,inventoryIndexedPage} from './inventory-read-index.mjs';
+import {initializeContactReadIndex,contactReadIndexReady,contactDocumentIndexReady,contactHistoryCounts,historyCategory,initializeContactStatementIndex,contactStatementIndexReady} from './contact-read-index.mjs';
+import {contactDirectory,contactDetail} from './contact-query.mjs';
 import {commercialSalesPage} from './sales-query.mjs';
 import {initializeCommercialReadIndex,commercialReadIndexReady,commercialLedgerAccounts} from './commercial-read-index.mjs';
 import {normalizeSearch,sqlSearchKey,sqlUnsupportedSearch} from './search-normalize.mjs';
@@ -33,7 +36,7 @@ import {captureStreamSnapshot} from './archive-stream-snapshot.mjs';
 import {initializeServiceBranches,postServiceBranchDocument,insertServiceBranch,serviceBranch} from './service-branch-engine.mjs';
 import {scopedBranch,branchScopedReadStore,branchScopeAllows,businessDocumentBranches,warehouseAllowedByBranch,cartBranches,posDocumentBranches,branchNoticeAllowed} from './branch-scope.mjs';
 import {initializeBranches,registerBranch,reviseBranch,createBranchWarehouse,branchDirectory,HARD_BRANCH_LIMIT} from './branch-engine.mjs';
-import {hasModule,permittedDocument} from './entitlement-policy.mjs';
+import {hasModule,permittedDocument,projectEntitledState} from './entitlement-policy.mjs';
 import {initializeAlerts,alertConditionKey,activeAlertEpisodes,recordAlertEvent} from './alert-engine.mjs';
 // Operational workspace. The trusted actor is resolved by the server-side
 // directory, never accepted from browser input. All financial mutations
@@ -144,7 +147,7 @@ export function initializeWorkspace(db){
   // Add chart only for previously configured workspaces on migration.
   // The static source-document account labels/rows remain unmodified.
   for(const row of db.rows('SELECT tenant FROM w_company c WHERE NOT EXISTS(SELECT 1 FROM g_account g WHERE g.tenant=c.tenant)'))seedAccountingChart(nested(db),{tenant:row.tenant,login:'system-migration',capabilities:['chart:admin']});
- });initializeBranches(db);initializeServiceBranches(db);initializeFiscalPeriods(db);initializeContactProfiles(db);initializeConfirmations(db);initializeExpenseAttachments(db);initializeHRRecords(db);initializeLeave(db);initializeLeavePolicy(db);initializePOSCatalog(db);initializeFinancialBudgets(db);initializePaymentTerms(db);initializeHROrganization(db);initializeClaimBatches(db);initializeCommercialReadIndex(db);initializeArchiveCapacity(db,RESTORE_TABLES);
+ });initializeBranches(db);initializeServiceBranches(db);initializeFiscalPeriods(db);initializeContactProfiles(db);initializeConfirmations(db);initializeExpenseAttachments(db);initializeHRRecords(db);initializeLeave(db);initializeLeavePolicy(db);initializePOSCatalog(db);initializeFinancialBudgets(db);initializePaymentTerms(db);initializeHROrganization(db);initializeClaimBatches(db);initializeCommercialReadIndex(db);initializeContactReadIndex(db);initializeContactStatementIndex(db);initializeInventoryReadIndex(db);initializeArchiveCapacity(db,RESTORE_TABLES);
 }
 function audit(db,a,action,entity){const seq=(db.rows('SELECT MAX(seq) n FROM w_audit WHERE tenant=?',a.tenant)[0]?.n??0)+1;db.run('INSERT INTO w_audit VALUES(?,?,?,?,?,?)',a.tenant,seq,a.login,action,entity,isoNow());}
 function company(db,a,required=true){const c=db.rows('SELECT * FROM w_company WHERE tenant=?',a.tenant)[0];if(required)ok(c,'Complete company setup first');return c??null;}
@@ -1540,11 +1543,11 @@ export function workspaceHomeSource(db,a,input={},now=Date.now(),{legacy=false}=
  }
  return base;
 }
-export function workspaceContactSource(db,a,contact=null){
+export function workspaceContactSource(db,a,contact=null,{includeDocuments=true}={}){
  actor(a);const c=company(db,a,false),base={ok:true,user:{login:a.login,role:a.role,tenant:a.tenant},capabilities:CAP[a.role],company:c,items:[],parties:[],warehouses:[],documents:[],commercial:[],ledger:[],stocks:[],chart:[],journals:[],reservations:[],inventoryCounts:[],accounts:[]};
  if(!c)return base;
  base.parties=db.rows('SELECT p.code,p.kind,p.name,p.vat,p.city,(SELECT fields FROM w_party_profile x WHERE x.tenant=p.tenant AND x.code=p.code AND x.kind=p.kind ORDER BY revision DESC LIMIT 1) profile FROM w_party p WHERE p.tenant=?'+(contact?' AND p.code=? AND p.kind=?':'')+' ORDER BY p.kind,p.code',a.tenant,...(contact?[contact.code,contact.kind]:[])).filter(r=>financial(a)||a.role==='sales'&&r.kind==='Customer'||a.role==='purchasing'&&r.kind==='Supplier').map(r=>({...r,profile:r.profile?JSON.parse(r.profile):null}));
- if(contact&&base.parties.length){
+ if(contact&&base.parties.length&&includeDocuments){
   // Set-based party-specific projection: no hydration of unrelated invoice
   // lines, stock movement, GL or fulfillment. PLE sums are exact minor units.
   const rows=db.rows("SELECT d.id,d.kind,d.date,m.party_code,m.party_kind,json_extract(m.party_json,'$.name') name,json_extract(d.result,'$.calculation.totalMinor') total,CASE WHEN d.kind='Payment Entry' THEN ABS(json_extract(d.result,'$.ple.amountMinor')) ELSE json_extract(d.result,'$.amountMinor') END amount,CASE WHEN d.kind IN('Sales Invoice','Purchase Invoice','Sales Return','Purchase Return','Sales Credit Note','Sales Debit Note','Purchase Credit Note','Purchase Debit Note','Customer Advance','Supplier Advance') THEN COALESCE((SELECT SUM(p.amount) FROM p_ple p WHERE p.tenant=d.tenant AND p.invoice=d.id),0) ELSE NULL END balance,CASE WHEN EXISTS(SELECT 1 FROM ps_sale x WHERE x.tenant=d.tenant AND x.invoice=d.id) OR EXISTS(SELECT 1 FROM ps_refund x WHERE x.tenant=d.tenant AND x.credit=d.id) OR EXISTS(SELECT 1 FROM ps_payment x WHERE x.tenant=d.tenant AND x.id=d.id) OR EXISTS(SELECT 1 FROM ps_settlement x WHERE x.tenant=d.tenant AND x.document=d.id) OR EXISTS(SELECT 1 FROM ps_refund x,json_each(x.result,'$.payments') p WHERE x.tenant=d.tenant AND json_extract(p.value,'$.kind')='Credit' AND json_extract(p.value,'$.id')=d.id) THEN 'POS' ELSE 'Commercial' END channel FROM p_doc d JOIN w_meta m ON m.tenant=d.tenant AND m.id=d.id WHERE d.tenant=? AND d.sealed=1 AND m.party_code=? AND m.party_kind=? ORDER BY d.date DESC,d.id DESC",a.tenant,contact.code,contact.kind);
@@ -1553,11 +1556,73 @@ export function workspaceContactSource(db,a,contact=null){
  }
  return base;
 }
+// A directory page reads only selected rows. Scope and module visibility
+// remain authoritative; scoped users retain the original branch projection.
+export function workspaceContactsPagedSource(db,a,v,size=25){
+ actor(a);ok(!scopedBranch(a)&&Number.isSafeInteger(size)&&size>=1&&size<=100,'Invalid contact page');
+ const {entitlement,roleProfile,...base}=salesBase(db,a);if(!base.company)return {...base,contactDirectory:{counts:{All:0,Customer:0,Supplier:0},total:0,pages:1,page:1}};
+ if(!contactReadIndexReady(db,a.tenant))return contactDirectory(projectEntitledState(db,a,workspaceContactSource(db,a)),v,size);
+ const projected=!!(a.entitlement?.managed||a.roleProfile),customer=(financial(a)||a.role==='sales')&&(!projected||['sales','pos','rental'].some(m=>hasModule(a,m))),supplier=(financial(a)||a.role==='purchasing')&&(!projected||['purchasing','inventory','manufacturing','expenses'].some(m=>hasModule(a,m)));
+ const kinds=[...(customer?['Customer']:[]),...(supplier?['Supplier']:[])],counts={All:0,Customer:0,Supplier:0};
+ if(!kinds.length)return {...base,contactDirectory:{counts,total:0,pages:1,page:1}};
+ const where='tenant=? AND kind IN('+kinds.map(()=>'?').join(',')+')',params=[a.tenant,...kinds];
+ for(const r of db.rows('SELECT kind,n FROM w_contact_read_count WHERE '+where,...params)){counts[r.kind]=r.n;counts.All+=r.n;}
+ if(v.kind!=='All'&&!kinds.includes(v.kind))return {...base,contactDirectory:{counts,total:0,pages:1,page:1}};
+ const selected=where+(v.kind==='All'?'':' AND kind=?'),args=v.kind==='All'?params:[...params,v.kind],q=normalizeSearch(v.query),filter=q?' AND instr(search_key,?)>0':'',mapper=r=>({...r,profile:r.profile?JSON.parse(r.profile):null});
+ let total,page,pages,parties;
+ const unsupported=q&&db.rows('SELECT 1 FROM w_contact_read INDEXED BY next_contact_read_unsafe WHERE tenant=? AND unsafe=1 AND kind IN('+kinds.map(()=>'?').join(',')+') LIMIT 1',...params).length;
+ if(unsupported){const rows=db.rows('SELECT code,kind,name,vat,city,profile FROM w_contact_read WHERE '+selected+' AND (instr(search_key,?)>0 OR unsafe=1) ORDER BY kind,code',...args,q).map(mapper).filter(p=>normalizeSearch([p.code,p.name,p.vat,p.city,p.profile?.nameAr,p.profile?.nameEn,p.profile?.contactPerson,p.profile?.phone,p.profile?.email].join(' ')).includes(q));total=rows.length;pages=Math.max(1,Math.ceil(total/size));page=Math.min(v.page,pages);parties=rows.slice((page-1)*size,page*size);}
+ else{const selectArgs=q?[...args,q]:args;
+  // Most interactive searches select only a handful of contacts. A bounded
+  // probe establishes their exact count and page without a second scan.
+  const probe=q?db.rows('SELECT code,kind,name,vat,city,profile FROM w_contact_read WHERE '+selected+filter+' ORDER BY kind,code LIMIT ?',...selectArgs,size+1):null;
+  if(probe&&probe.length<=size){total=probe.length;pages=1;page=1;parties=probe.map(mapper);}
+  else{total=q?db.rows('SELECT COUNT(*) n FROM w_contact_read WHERE '+selected+filter,...selectArgs)[0].n:v.kind==='All'?counts.All:counts[v.kind];pages=Math.max(1,Math.ceil(total/size));page=Math.min(v.page,pages);const start=(page-1)*size,count=Math.min(size,Math.max(0,total-start)),tail=total-start-count,reverse=tail<start,order=reverse?'DESC':'ASC';parties=q&&page===1?probe.slice(0,size).map(mapper):db.rows('SELECT code,kind,name,vat,city,profile FROM w_contact_read WHERE '+selected+filter+' ORDER BY kind '+order+',code '+order+' LIMIT ? OFFSET ?',...selectArgs,count,reverse?tail:start).map(mapper);if(reverse)parties.reverse();}
+ }
+ return {...base,parties,contactDirectory:{counts,total,pages,page}};
+}
+// Ordinary financial users see the same full contact history, but only the
+// requested page is hydrated. Restricted branch/plan/role profiles retain the
+// original authoritative projection until their row predicates are proven.
+export function workspaceContactPagedDetail(db,a,v){
+ if(scopedBranch(a)||a.roleProfile||a.entitlement?.managed||!financial(a)||!commercialReadIndexReady(db,a.tenant)||!contactDocumentIndexReady(db,a.tenant))return null;
+ const state=workspaceContactSource(db,a,{code:v.code,kind:v.kind},{includeDocuments:false});
+ if(!state.parties.length)return null;
+ const params=[a.tenant,v.code,v.kind],sources=[
+  "SELECT r.id,r.kind,r.date,r.party_code,r.party_kind,r.name,r.total,NULL amount,r.outstanding balance,r.channel FROM w_commercial_read r WHERE r.tenant=? AND r.party_code=? AND r.party_kind=?",
+  "SELECT r.id,r.kind,r.date,r.party_code,r.party_kind,r.name,r.total,r.amount,r.balance,r.channel FROM w_contact_doc_read r WHERE r.tenant=? AND r.party_code=? AND r.party_kind=?",
+  "SELECT t.id,t.kind,t.date,json_extract(t.party_json,'$.code') party_code,json_extract(t.party_json,'$.kind') party_kind,json_extract(t.party_json,'$.name') name,json_extract(t.calculation_json,'$.totalMinor') total,NULL amount,NULL balance,'Commercial' channel FROM w_trade t WHERE t.tenant=? AND json_extract(t.party_json,'$.code')=? AND json_extract(t.party_json,'$.kind')=?"
+ ],counts={All:0,Orders:0,Invoices:0,Payments:0,Stock:0,POS:0,Other:0};
+ for(const row of contactHistoryCounts(db,a.tenant,v.kind,v.code)){counts[row.category]=row.n;counts.All+=row.n;}
+ const conditions=[],filters=[];if(v.category!=='All'){conditions.push(historyCategory('r')+'=?');filters.push(v.category);}
+ const q=normalizeSearch(v.query);if(q){conditions.push("instr(lower(r.id||' '||r.kind||' '||r.date),?)>0");filters.push(q);}
+ const where=conditions.length?' WHERE '+conditions.join(' AND '):'';
+ const sorted=(source,limit,order)=>db.rows('SELECT * FROM ('+source+') r'+where+' ORDER BY date '+order+',id '+order+' LIMIT ?',...params,...filters,limit);
+ const cmp=(a,b)=>b.date.localeCompare(a.date)||b.id.localeCompare(a.id);
+ const probe=q?sources.map(x=>sorted(x,21,'DESC')):null;
+ let total,page,pages,rs;
+ if(probe&&probe.every(x=>x.length<21)){
+  const all=probe.flat().sort(cmp);total=all.length;pages=Math.max(1,Math.ceil(total/20));page=Math.min(v.page,pages);rs=all.slice((page-1)*20,page*20);
+ }else{
+  total=q?sources.reduce((n,x)=>n+db.rows('SELECT COUNT(*) n FROM ('+x+') r'+where,...params,...filters)[0].n,0):counts[v.category];
+  pages=Math.max(1,Math.ceil(total/20));page=Math.min(v.page,pages);const start=(page-1)*20,count=Math.min(20,Math.max(0,total-start)),tail=total-start-count,reverse=tail<start,offset=reverse?tail:start,order=reverse?'ASC':'DESC';
+  if(count===0)rs=[];else{const rows=(q&&page===1?probe:sources.map(x=>sorted(x,offset+count,order))).flat().sort(reverse?(a,b)=>-cmp(a,b):cmp);rs=rows.slice(offset,offset+count);if(reverse)rs.reverse();}
+ }
+ state.documents=rs.map(r=>({id:r.id,kind:r.kind,date:r.date,channel:r.channel,party:{code:r.party_code,kind:r.party_kind,name:r.name},calculation:r.total===null?null:{totalMinor:r.total},amountMinor:r.amount,outstanding:r.balance,stocks:[],gl:[],paymentAllocations:[]}));
+ const detail=contactDetail(state,{...v,page:1},workspaceContactHistory(db,a,v),a);
+ return {...detail,documentCount:counts.All,filteredCount:total,counts,pages,page};
+}
 export function workspaceContactHistory(db,a,v){
  actor(a);const p=contactProfile(db,a,v.code,v.kind);return {revision:p?.revision??0,fields:p?JSON.parse(p.fields):null,history:a.role==='owner'?db.rows('SELECT revision,base,fields,actor,created FROM w_party_profile WHERE tenant=? AND code=? AND kind=? ORDER BY revision DESC',a.tenant,v.code,v.kind).map(r=>({...r,base:JSON.parse(r.base),fields:JSON.parse(r.fields)})):[]};
 }
-export function workspacePartyStatement(db,a,v,auditCutoff=null){
+export function workspacePartyStatement(db,a,v,auditCutoff=null,{legacy=false}={}){
  actor(a);ok(financial(a)&&!Array.isArray(a.roleProfile?.branchCodes)&&hasModule(a,'accounting')&&hasModule(a,v.kind==='Customer'?'sales':'purchasing')&&a.roleProfile?.profits!==false&&a.roleProfile?.costs!==false,'Permission denied');const from=iso(v.from),to=iso(v.to);ok(from<=to,'Invalid statement range');const account=v.kind==='Customer'?ACCOUNTS.receivable:ACCOUNTS.payable;
+ if(!legacy&&auditCutoff===null&&contactStatementIndexReady(db,a.tenant)){
+  const p=[a.tenant,v.kind,v.code,account],opening=db.rows('SELECT COALESCE(SUM(increase-decrease),0) n FROM w_party_ledger_read WHERE tenant=? AND party_kind=? AND party_code=? AND account=? AND date<?',...p,from)[0].n;
+  ok(Number.isSafeInteger(opening),'Invalid statement balance');let closing=opening,increase=0,decrease=0;
+  const rows=db.rows('SELECT id,date,kind,increase,decrease FROM w_party_ledger_read WHERE tenant=? AND party_kind=? AND party_code=? AND account=? AND date BETWEEN ? AND ? ORDER BY date,created,id',...p,from,to).map(r=>{const change=r.increase-r.decrease;ok(Number.isSafeInteger(change)&&Number.isSafeInteger(closing+change),'Invalid statement balance');closing+=change;increase+=r.increase;decrease+=r.decrease;ok(Number.isSafeInteger(increase)&&Number.isSafeInteger(decrease),'Invalid statement total');return {...r,balance:closing};});
+  return {from,to,opening,increase,decrease,closing,rows};
+ }
  const all=db.rows('SELECT d.id,d.date,d.kind,m.created,SUM(CASE WHEN p.amount>0 THEN p.amount ELSE 0 END) increase,SUM(CASE WHEN p.amount<0 THEN -p.amount ELSE 0 END) decrease FROM p_ple p JOIN p_doc d ON d.tenant=p.tenant AND d.id=p.id JOIN w_meta m ON m.tenant=d.tenant AND m.id=d.id JOIN w_meta original ON original.tenant=p.tenant AND original.id=p.invoice WHERE p.tenant=? AND original.party_code=? AND original.party_kind=? AND p.account=? AND d.sealed=1 AND d.date<=? AND (? IS NULL OR EXISTS(SELECT 1 FROM w_audit e WHERE e.tenant=d.tenant AND e.entity=d.id AND e.seq<=? AND e.action IN(\'invoice.post\',\'receipt.post\',\'supplier.payment\',\'return.post\',\'price-note.post\',\'progress.post\',\'fulfillment.post\',\'fulfillment.bill\',\'fulfillment.credit\',\'fulfillment.return\',\'payment.allocate\',\'credit.allocate\',\'credit.refund\',\'advance.post\',\'payment.reverse\'))) GROUP BY d.id,d.date,d.kind,m.created ORDER BY d.date,m.created,d.id',a.tenant,v.code,v.kind,account,to,auditCutoff,auditCutoff);
  let opening=0,closing=0,increase=0,decrease=0;const rows=[];for(const r of all){const change=r.increase-r.decrease;ok(Number.isSafeInteger(change)&&Number.isSafeInteger(closing+change),'Invalid statement balance');closing+=change;if(r.date<from){opening=closing;continue;}increase+=r.increase;decrease+=r.decrease;ok(Number.isSafeInteger(increase)&&Number.isSafeInteger(decrease),'Invalid statement total');rows.push({id:r.id,date:r.date,kind:r.kind,increase:r.increase,decrease:r.decrease,balance:closing});}
  return {from,to,opening,increase,decrease,closing,rows};
@@ -1572,7 +1637,7 @@ export function workspaceReadConfirmation(db,a,id){actor(a);return getBalanceCon
 export function workspaceRecordConfirmation(db,a,v){actor(a);workspaceReadConfirmation(db,a,v.id);return recordBalanceResponse(db,a,v,confirmationStatement(db,a),(action,id)=>audit(db,a,action,id));}
 // Stock screen reads only inventory evidence; no unrelated sales invoices,
 // payable allocations, HR or general-journal rows are hydrated.
-export function workspaceInventorySource(db,a,selection={}){
+export function workspaceInventorySource(db,a,selection={},{legacy=false}={}){
  actor(a);ok(hasModule(a,'inventory'),'Permission denied');const c=company(db,a,false),base={ok:true,user:{login:a.login,role:a.role,tenant:a.tenant},company:c,capabilities:CAP[a.role],items:[],parties:[],warehouses:[],documents:[],commercial:[],ledger:[],stocks:[],chart:[],journals:[],reservations:[],inventoryCounts:[],accounts:[]};if(!c)return base;
  const costs=financial(a)&&a.roleProfile?.costs!==false;
  const tab=selection.tab??'all',exact=selection.id??null,detail=!!exact,wants=k=>tab==='all'||tab===k;
@@ -1580,8 +1645,10 @@ export function workspaceInventorySource(db,a,selection={}){
 
  base.items=itemRows(db,a).map(r=>({code:r.code,name:r.name,stock:!!r.stock,wholeUnit:!!r.whole,warehouse:r.warehouse}));
  base.warehouses=db.rows("SELECT w.code,w.name,COALESCE(b.branch,'MAIN') branch FROM w_warehouse w LEFT JOIN w_branch_warehouse b ON b.tenant=w.tenant AND b.warehouse=w.code WHERE w.tenant=? ORDER BY w.code",a.tenant);
+ if(!legacy&&inventoryReadIndexReady(db,a.tenant))base.stocks=inventoryLatestRows(db,a.tenant,costs);else{
  const reserved=new Map(db.rows("SELECT json_extract(l.value,'$.item') item,json_extract(l.value,'$.warehouse') warehouse,SUM(CAST(json_extract(l.value,'$.change') AS INTEGER)) qty FROM w_reservation r,json_each(r.result,'$.lines') l WHERE r.tenant=? GROUP BY item,warehouse",a.tenant).map(r=>[JSON.stringify([r.item,r.warehouse]),r.qty]));
  base.stocks=db.rows('SELECT s.item,s.warehouse,s.balance_qty qty,s.balance_value value,s.rate,s.seq,s.date FROM p_stock s WHERE s.tenant=? AND s.seq=(SELECT MAX(x.seq) FROM p_stock x WHERE x.tenant=s.tenant AND x.item=s.item AND x.warehouse=s.warehouse) ORDER BY s.item,s.warehouse',a.tenant).map(r=>{const n=reserved.get(JSON.stringify([r.item,r.warehouse]))??0;return {...r,value:costs?r.value:null,rate:costs?r.rate:null,reserved:n,available:r.qty-n};});
+ }
  }
  if(financial(a)&&wants('entries'))base.documents=db.rows("SELECT d.id,d.kind,d.date,d.result,m.lines_json,m.actor,m.created,r.payload FROM p_doc d JOIN w_meta m ON m.tenant=d.tenant AND m.id=d.id JOIN w_request r ON r.tenant=d.tenant AND r.doc=d.id WHERE d.tenant=? AND d.sealed=1 AND d.kind='Stock Entry'"+(exact?' AND d.id=?':'')+" ORDER BY d.date DESC,d.id DESC",a.tenant,...(exact?[exact]:[])).map(r=>{const x=JSON.parse(r.result);return {id:r.id,kind:r.kind,date:r.date,actor:r.actor,created:r.created,party:{kind:'Internal'},lines:JSON.parse(r.lines_json),stockPurpose:x.purpose,stockMemo:JSON.parse(r.payload).memo,stockValueMinor:costs?x.valueMinor:null,stocks:x.stocks??[],gl:[],paymentAllocations:[]};});
  if(financial(a)&&wants('counts'))base.inventoryCounts=db.rows('SELECT id,date,input,result,actor,created FROM w_count WHERE tenant=?'+(exact?' AND id=?':'')+' ORDER BY date DESC,id DESC',a.tenant,...(exact?[exact]:[])).map(r=>({id:r.id,date:r.date,actor:r.actor,created:r.created,memo:JSON.parse(r.input).memo,...JSON.parse(r.result)}));
@@ -1591,21 +1658,37 @@ export function workspaceInventorySource(db,a,selection={}){
  }
  return base;
 }
+export function workspaceInventoryPagedSource(db,a,v,controls,size){
+ actor(a);ok(hasModule(a,'inventory')&&!scopedBranch(a),'Permission denied');
+ if(!inventoryReadIndexReady(db,a.tenant))return null;
+ const {entitlement,roleProfile,...base}=salesBase(db,a);if(!base.company)return null;
+ return inventoryIndexedPage(db,a.tenant,base,controls,v,size);
+}
 export function workspaceInventoryControls(db,a){
  actor(a);ok(hasModule(a,'inventory'),'Permission denied');const permitted=can(a,'stockPost')&&(!a.roleProfile||a.roleProfile.operations.some(x=>['stock-entry','stock-count'].includes(x))),differenceAccounts=permitted?db.rows("SELECT code,name FROM g_account WHERE tenant=? AND active=1 AND root='Expense' AND control='ordinary' ORDER BY code",a.tenant):[];
  const branches=can(a,'profile')?branchDirectory(db,branchAuthority(a)).branches:[],alerts=settingsState(db,settingsAuthority(a)).company.value.alerts;return {differenceAccounts,branches,costs:financial(a)&&a.roleProfile?.costs!==false,stockThreshold:alerts.stockLow?alerts.stockThreshold:null};
 }
-export function workspaceStockLedger(db,a,v){
+export function workspaceStockLedger(db,a,v,{legacy=false}={}){
  actor(a);ok(hasModule(a,'inventory')&&(allKeys(v,['item','warehouse','from','to'])||allKeys(v,['item','warehouse','from','to','page'])&&Number.isSafeInteger(v.page)&&v.page>=1&&v.page<=100000)&&warehouseAllowedByBranch(db,a,v.warehouse),'Permission denied');const from=iso(v.from),to=iso(v.to);ok(from<=to,'Invalid stock ledger range');checkCountScope(db,a,code(v.item),code(v.warehouse));
  const costs=financial(a)&&a.roleProfile?.costs!==false;
- const historical=db.rows("SELECT s.id,s.seq,s.line_idx,s.date,s.quantity,s.balance_qty,s.value_diff,s.balance_value,s.rate,d.kind,json_extract(d.result,'$.purpose') purpose FROM p_stock s JOIN p_doc d ON d.tenant=s.tenant AND d.id=s.id WHERE s.tenant=? AND s.item=? AND s.warehouse=? AND s.date<=? AND d.sealed=1 ORDER BY s.seq",a.tenant,v.item,v.warehouse,to);
- const opening=historical.filter(r=>r.date<from).at(-1),closing=historical.at(-1),rows=historical.filter(r=>r.date>=from).map(r=>({id:r.id,seq:r.seq,date:r.date,quantity:r.quantity,balance:r.balance_qty,kind:r.kind,purpose:r.purpose,valueDiff:costs?r.value_diff:null,value:costs?r.balance_value:null,rate:costs?r.rate:null,printable:r.kind==='Stock Entry'&&(!scopedBranch(a)||branchScopeAllows(a,businessDocumentBranches(db,a,r.id)))}));
+ const select="SELECT s.id,s.seq,s.line_idx,s.date,s.quantity,s.balance_qty,s.value_diff,s.balance_value,s.rate,d.kind,json_extract(d.result,'$.purpose') purpose FROM p_stock s JOIN p_doc d ON d.tenant=s.tenant AND d.id=s.id WHERE s.tenant=? AND s.item=? AND s.warehouse=? AND d.sealed=1",prefix=[a.tenant,v.item,v.warehouse];
+ let opening,closing,source,total,pages,page;
+ if(legacy){
+  const historical=db.rows(select+' AND s.date<=? ORDER BY s.seq',...prefix,to);
+  opening=historical.filter(r=>r.date<from).at(-1);closing=historical.at(-1);const range=historical.filter(r=>r.date>=from);total=range.length;pages=Math.max(1,Math.ceil(total/50));page=Math.min(v.page??1,pages);source=v.page?range.slice((page-1)*50,page*50):range;
+ }else{
+  opening=db.rows(select+' AND s.date<? ORDER BY s.seq DESC LIMIT 1',...prefix,from)[0];closing=db.rows(select+' AND s.date<=? ORDER BY s.seq DESC LIMIT 1',...prefix,to)[0];
+  const bounds=[...prefix,from,to],predicate=' AND s.date>=? AND s.date<=?';
+  if(v.page){total=db.rows('SELECT COUNT(*) n FROM p_stock s JOIN p_doc d ON d.tenant=s.tenant AND d.id=s.id WHERE s.tenant=? AND s.item=? AND s.warehouse=? AND d.sealed=1'+predicate,...bounds)[0].n;pages=Math.max(1,Math.ceil(total/50));page=Math.min(v.page,pages);const start=(page-1)*50,count=Math.min(50,Math.max(0,total-start)),tail=total-start-count,reverse=tail<start;source=db.rows(select+predicate+' ORDER BY s.seq '+(reverse?'DESC':'ASC')+' LIMIT ? OFFSET ?',...bounds,count,reverse?tail:start);if(reverse)source.reverse();}
+  else{source=db.rows(select+predicate+' ORDER BY s.seq',...bounds);total=source.length;pages=Math.max(1,Math.ceil(total/50));page=1;}
+ }
+ const rows=source.map(r=>({id:r.id,seq:r.seq,date:r.date,quantity:r.quantity,balance:r.balance_qty,kind:r.kind,purpose:r.purpose,valueDiff:costs?r.value_diff:null,value:costs?r.balance_value:null,rate:costs?r.rate:null,printable:r.kind==='Stock Entry'&&(!scopedBranch(a)||branchScopeAllows(a,businessDocumentBranches(db,a,r.id)))}));
  let layers=[];if(closing){const fifo=db.rows('SELECT queue FROM p_fifo WHERE tenant=? AND id=? AND item=? AND warehouse=? AND line_idx=?',a.tenant,closing.id,v.item,v.warehouse,closing.line_idx)[0];if(fifo)layers=JSON.parse(fifo.queue).map(layer=>{const x=fifoExactLayer(layer);return {quantity:x.quantity,rate:costs?Number((2n*BigInt(x.value)+BigInt(x.quantity))/(2n*BigInt(x.quantity))):null,value:costs?x.value:null};});}
- const pages=Math.max(1,Math.ceil(rows.length/50)),page=Math.min(v.page??1,pages),displayRows=v.page?rows.slice((page-1)*50,page*50).map(r=>{
+ const displayRows=v.page?rows.map(r=>{
   const target=r.kind.startsWith('Purchase')?'purchases':['Delivery Note','Delivery Return','Sales Invoice','Sales Return'].includes(r.kind)?'sales':null;
   const pos=target==='sales'&&db.rows('SELECT 1 FROM ps_sale WHERE tenant=? AND invoice=? UNION ALL SELECT 1 FROM ps_refund WHERE tenant=? AND credit=? LIMIT 1',a.tenant,r.id,a.tenant,r.id).length;
   const linkedView=target&&!pos&&canSee(a,r.kind)&&permittedDocument(db,a,r.id)&&(!scopedBranch(a)||branchScopeAllows(a,businessDocumentBranches(db,a,r.id)))?target:null;return {...r,linkedView};
- }):rows;return {item:v.item,warehouse:v.warehouse,from,to,opening:opening?.balance_qty??0,closing:closing?.balance_qty??0,openingValue:costs?opening?.balance_value??0:null,closingValue:costs?closing?.balance_value??0:null,rows:displayRows,total:rows.length,page,pages,layers,costs};
+ }):rows;return {item:v.item,warehouse:v.warehouse,from,to,opening:opening?.balance_qty??0,closing:closing?.balance_qty??0,openingValue:costs?opening?.balance_value??0:null,closingValue:costs?closing?.balance_value??0:null,rows:displayRows,total,page,pages,layers,costs};
 }
 export function workspaceReservationCandidates(db,a,orders){
  actor(a);if(!can(a,'sales')||!hasModule(a,'sales')||a.roleProfile&&!a.roleProfile.operations.includes('reservation'))return [];
