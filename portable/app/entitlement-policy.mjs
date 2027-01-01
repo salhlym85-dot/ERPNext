@@ -30,7 +30,7 @@ function documentKindModule(row){
  if(['Sales Invoice','Sales Return','Sales Credit Note','Sales Debit Note','Delivery Note','Delivery Return','Customer Advance'].includes(row.kind))return 'sales';
  if(['Purchase Invoice','Purchase Return','Purchase Credit Note','Purchase Debit Note','Purchase Receipt','Purchase Receipt Return','Supplier Advance'].includes(row.kind))return 'purchasing';
  if(row.kind==='Stock Entry')return 'inventory';
- if(['Payment Entry','Allocated Payment','Credit Allocation','Credit Refund'].includes(row.kind))return row.party_kind==='Customer'?'sales':row.party_kind==='Supplier'?'purchasing':null;
+ if(['Payment Entry','Allocated Payment','Credit Allocation','Credit Refund','Payment Reversal'].includes(row.kind))return row.party_kind==='Customer'?'sales':row.party_kind==='Supplier'?'purchasing':null;
  return null;
 }
 function docModule(db,a,id){
@@ -83,6 +83,7 @@ export function enforceWorkspaceEntitlement(db,a,path,v){
  if(path==='return'||path==='price-note'||path==='fulfillment-credit'||path==='physical-return')module=docModule(db,a,v?.original);
  if(path==='trade-invoice'||path==='fulfillment')module=tradeModule(db,a,v?.order);
  if(path==='allocated-payment'||path==='credit-allocation'||path==='advance')module=v?.direction==='Receive'?'sales':v?.direction==='Pay'?'purchasing':null;
+ if(path==='payment-reverse')module=docModule(db,a,v?.original);
  if(path==='credit-refund')module=v?.direction==='Pay'?'sales':v?.direction==='Receive'?'purchasing':null;
  require(module&&allowed(a,module));
 }
@@ -106,4 +107,4 @@ export function projectEntitledState(db,a,state){
   return true;
  }),items:catalog?state.items:[],warehouses:catalog?state.warehouses:[],parties,documents:visible,commercial:state.commercial.filter(d=>d.kind==='Purchase Order'?purchasing:sales).map(d=>costs?d:{...d,fulfillment:projectCommercialFulfillment(d.fulfillment)}),ledger:accounting?state.ledger:[],chart:accounting?state.chart:[],journals:accounting?state.journals:[],accounts:accounting?state.accounts:[],stocks:stock?state.stocks.map(r=>costs?r:{...r,value:null,rate:null}):[],reservations:sales?state.reservations:[],inventoryCounts:stock?(costs?state.inventoryCounts:state.inventoryCounts.map(projectQuantityCount)):[]};
 }
-export const WORKSPACE_ROUTES=Object.freeze([...new Set([...fixed.keys(),...common,'print','item','warehouse','party','invoice','trade','return','price-note','fulfillment-credit','physical-return','trade-invoice','fulfillment','allocated-payment','credit-allocation','advance','credit-refund','message-recipients'])].sort());
+export const WORKSPACE_ROUTES=Object.freeze([...new Set([...fixed.keys(),...common,'print','item','warehouse','party','invoice','trade','return','price-note','fulfillment-credit','physical-return','trade-invoice','fulfillment','allocated-payment','credit-allocation','advance','credit-refund','payment-reverse','message-recipients'])].sort());

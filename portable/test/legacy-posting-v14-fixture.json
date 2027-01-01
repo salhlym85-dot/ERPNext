@@ -1,0 +1,350 @@
+{
+  "ddl": [
+    {
+      "type": "table",
+      "name": "p_doc",
+      "sql": "CREATE TABLE p_doc(tenant TEXT NOT NULL,id TEXT NOT NULL,kind TEXT NOT NULL,date TEXT NOT NULL,payload TEXT NOT NULL,result TEXT NOT NULL,sealed INTEGER NOT NULL CHECK(sealed IN(0,1)),PRIMARY KEY(tenant,id)) STRICT"
+    },
+    {
+      "type": "table",
+      "name": "p_fifo",
+      "sql": "CREATE TABLE \"p_fifo\"(tenant TEXT NOT NULL,id TEXT NOT NULL,item TEXT NOT NULL,warehouse TEXT NOT NULL,queue TEXT NOT NULL,balance_qty INTEGER NOT NULL CHECK(balance_qty>=0),balance_value INTEGER NOT NULL CHECK(balance_value>=0),line_idx INTEGER NOT NULL CHECK(line_idx BETWEEN 0 AND 499),PRIMARY KEY(tenant,id,line_idx),FOREIGN KEY(tenant,id,line_idx) REFERENCES \"p_stock\"(tenant,id,line_idx)) STRICT"
+    },
+    {
+      "type": "table",
+      "name": "p_gl",
+      "sql": "CREATE TABLE p_gl(tenant TEXT NOT NULL,id TEXT NOT NULL,idx INTEGER NOT NULL,account TEXT NOT NULL,debit INTEGER NOT NULL CHECK(debit>=0),credit INTEGER NOT NULL CHECK(credit>=0),CHECK((debit>0 AND credit=0) OR (credit>0 AND debit=0)),PRIMARY KEY(tenant,id,idx),FOREIGN KEY(tenant,id) REFERENCES p_doc(tenant,id)) STRICT"
+    },
+    {
+      "type": "table",
+      "name": "p_ple",
+      "sql": "CREATE TABLE p_ple(tenant TEXT NOT NULL,id TEXT NOT NULL,invoice TEXT NOT NULL,account TEXT NOT NULL,amount INTEGER NOT NULL CHECK(amount<>0),PRIMARY KEY(tenant,id,invoice),FOREIGN KEY(tenant,id) REFERENCES p_doc(tenant,id),FOREIGN KEY(tenant,invoice) REFERENCES p_doc(tenant,id)) STRICT"
+    },
+    {
+      "type": "table",
+      "name": "p_return",
+      "sql": "CREATE TABLE \"p_return\"(tenant TEXT NOT NULL,id TEXT NOT NULL,original TEXT NOT NULL,qty INTEGER CHECK(qty IS NULL OR qty>0),total INTEGER NOT NULL CHECK(total>0),PRIMARY KEY(tenant,id),FOREIGN KEY(tenant,id) REFERENCES p_doc(tenant,id),FOREIGN KEY(tenant,original) REFERENCES p_doc(tenant,id)) STRICT"
+    },
+    {
+      "type": "table",
+      "name": "p_return_line",
+      "sql": "CREATE TABLE p_return_line(tenant TEXT NOT NULL,id TEXT NOT NULL,line_idx INTEGER NOT NULL CHECK(line_idx BETWEEN 0 AND 499),qty_micros INTEGER NOT NULL CHECK(qty_micros BETWEEN 1 AND 1000000000000000),PRIMARY KEY(tenant,id,line_idx),FOREIGN KEY(tenant,id) REFERENCES p_return(tenant,id)) STRICT"
+    },
+    {
+      "type": "table",
+      "name": "p_schema_version",
+      "sql": "CREATE TABLE p_schema_version(slot INTEGER PRIMARY KEY CHECK(slot=1),version INTEGER NOT NULL CHECK(version>0)) STRICT"
+    },
+    {
+      "type": "table",
+      "name": "p_stock",
+      "sql": "CREATE TABLE \"p_stock\"(tenant TEXT NOT NULL,id TEXT NOT NULL,item TEXT NOT NULL,warehouse TEXT NOT NULL,seq INTEGER NOT NULL,date TEXT NOT NULL,quantity INTEGER NOT NULL CHECK(quantity<>0 OR value_diff<>0),balance_qty INTEGER NOT NULL CHECK(balance_qty>=0),value_diff INTEGER NOT NULL,balance_value INTEGER NOT NULL CHECK(balance_value>=0),rate INTEGER NOT NULL CHECK(rate>=0),line_idx INTEGER NOT NULL CHECK(line_idx BETWEEN 0 AND 499),PRIMARY KEY(tenant,id,line_idx),UNIQUE(tenant,item,warehouse,seq),FOREIGN KEY(tenant,id) REFERENCES p_doc(tenant,id)) STRICT"
+    },
+    {
+      "type": "index",
+      "name": "p_ple_invoice",
+      "sql": "CREATE INDEX p_ple_invoice ON p_ple(tenant,invoice)"
+    },
+    {
+      "type": "index",
+      "name": "p_return_original",
+      "sql": "CREATE INDEX p_return_original ON p_return(tenant,original)"
+    },
+    {
+      "type": "trigger",
+      "name": "p_allocated_billing_seal",
+      "sql": "CREATE TRIGGER p_allocated_billing_seal BEFORE UPDATE ON p_doc WHEN (json_type(OLD.payload,'$.command.priceAllocation') IS NOT NULL OR (json_extract(OLD.result,'$.allocatedConsideration') IS 1 AND json_type(OLD.payload,'$.command.billingOrder') IS NOT NULL)) AND (\n json_type(OLD.payload,'$.command.priceAllocation') IS NOT 'array' OR OLD.kind<>'Sales Invoice' OR json_extract(OLD.result,'$.allocatedConsideration') IS NOT 1\n OR json_array_length(OLD.payload,'$.command.priceAllocation') IS NOT json_array_length(OLD.result,'$.calculation.lines')\n OR EXISTS(SELECT 1 FROM json_each(OLD.payload,'$.command.priceAllocation') p WHERE\n  json_type(p.value,'$.netMinor') IS NOT 'integer' OR json_extract(p.value,'$.netMinor')<0\n  OR json_extract(p.value,'$.quantity') IS NOT CAST(json_extract(OLD.payload,'$.command.lines['||p.key||'].quantity') AS INTEGER)\n  OR json_extract(p.value,'$.netMinor') IS NOT json_extract(OLD.result,'$.calculation.lines['||p.key||'].netMinor')\n  OR json_extract(p.value,'$.netMinor') IS NOT json_extract(OLD.result,'$.calculation.lines['||p.key||'].amountMinor')\n  OR json_extract(p.value,'$.afterQuantity') IS NOT json_extract(p.value,'$.billedQuantity')+json_extract(p.value,'$.quantity')\n  OR json_extract(p.value,'$.afterNetMinor') IS NOT json_extract(p.value,'$.billedNetMinor')+json_extract(p.value,'$.netMinor')\n  OR json_extract(p.value,'$.afterQuantity')>json_extract(p.value,'$.ordered')\n  OR json_extract(p.value,'$.afterNetMinor')>json_extract(p.value,'$.originalNetMinor'))\n OR json_extract(OLD.result,'$.calculation.netMinor') IS NOT (SELECT COALESCE(SUM(json_extract(p.value,'$.netMinor')),0) FROM json_each(OLD.payload,'$.command.priceAllocation') p)\n OR json_extract(OLD.result,'$.calculation.discountMinor') IS NOT 0\n OR json_extract(OLD.result,'$.calculation.taxMinor') IS NOT (json_extract(OLD.result,'$.calculation.netMinor')*json_extract(OLD.payload,'$.policy.taxRate')+5000)/10000\n OR json_extract(OLD.result,'$.calculation.totalMinor') IS NOT json_extract(OLD.result,'$.calculation.netMinor')+json_extract(OLD.result,'$.calculation.taxMinor')\n ) BEGIN SELECT RAISE(ABORT,'Invalid allocated billing seal'); END"
+    },
+    {
+      "type": "trigger",
+      "name": "p_doc_del",
+      "sql": "CREATE TRIGGER p_doc_del BEFORE DELETE ON p_doc BEGIN SELECT RAISE(ABORT,'Immutable document'); END"
+    },
+    {
+      "type": "trigger",
+      "name": "p_doc_insert",
+      "sql": "CREATE TRIGGER p_doc_insert BEFORE INSERT ON p_doc WHEN NEW.sealed<>0 OR EXISTS(SELECT 1 FROM p_doc WHERE tenant=NEW.tenant AND id=NEW.id) BEGIN SELECT RAISE(ABORT,'Document exists or sealed'); END"
+    },
+    {
+      "type": "trigger",
+      "name": "p_doc_seal",
+      "sql": "CREATE TRIGGER p_doc_seal BEFORE UPDATE ON p_doc WHEN\n OLD.sealed<>0 OR NEW.sealed<>1 OR NEW.tenant<>OLD.tenant OR NEW.id<>OLD.id OR NEW.kind<>OLD.kind OR NEW.date<>OLD.date OR NEW.payload<>OLD.payload OR NEW.result<>OLD.result\n OR json_valid(OLD.result)=0 OR COALESCE(json_array_length(OLD.result,'$.gl'),0)<CASE WHEN OLD.kind='Stock Entry' AND json_extract(OLD.result,'$.purpose')='Material Transfer' OR OLD.kind='Credit Allocation' OR (OLD.kind IN ('Stock Entry','Delivery Note','Purchase Receipt','Delivery Return','Purchase Receipt Return') AND json_extract(OLD.result,'$.valueMinor')=0 AND COALESCE(json_extract(OLD.result,'$.originalValueMinor'),0)=0) THEN 0 ELSE 2 END\n OR (SELECT COUNT(*) FROM p_gl g WHERE g.tenant=OLD.tenant AND g.id=OLD.id)<>json_array_length(OLD.result,'$.gl')\n OR (SELECT COALESCE(SUM(debit-credit),0) FROM p_gl WHERE tenant=OLD.tenant AND id=OLD.id)<>0\n OR EXISTS(SELECT 1 FROM p_gl g WHERE g.tenant=OLD.tenant AND g.id=OLD.id AND NOT EXISTS(SELECT 1 FROM json_each(OLD.result,'$.gl') j WHERE CAST(j.key AS INTEGER)=g.idx AND json_extract(j.value,'$.account') IS g.account AND json_extract(j.value,'$.debit') IS g.debit AND json_extract(j.value,'$.credit') IS g.credit))\n OR (SELECT COUNT(*) FROM p_ple WHERE tenant=OLD.tenant AND id=OLD.id)<>CASE WHEN OLD.kind IN ('Stock Entry','Delivery Note','Purchase Receipt','Delivery Return','Purchase Receipt Return') THEN 0 WHEN OLD.kind IN ('Allocated Payment','Credit Allocation','Credit Refund') THEN json_array_length(OLD.result,'$.pleRows') ELSE 1 END\n OR (OLD.kind NOT IN ('Stock Entry','Delivery Note','Purchase Receipt','Delivery Return','Purchase Receipt Return','Allocated Payment','Credit Allocation','Credit Refund') AND NOT EXISTS(SELECT 1 FROM p_ple p WHERE p.tenant=OLD.tenant AND p.id=OLD.id AND p.invoice IS json_extract(OLD.result,'$.ple.invoice') AND p.account IS json_extract(OLD.result,'$.ple.account') AND p.amount IS json_extract(OLD.result,'$.ple.amountMinor')))\n OR (OLD.kind='Stock Entry' AND json_extract(OLD.result,'$.purpose') IS NOT 'Material Transfer' AND (json_type(OLD.result,'$.ple') IS NOT NULL OR json_extract(OLD.result,'$.kind') IS NOT 'Stock Entry' OR COALESCE(json_array_length(OLD.result,'$.stocks'),0)<1\n OR json_extract(OLD.payload,'$.command.purpose') IS NOT json_extract(OLD.result,'$.purpose')\n OR json_extract(OLD.result,'$.purpose') NOT IN ('Material Receipt','Material Issue')\n OR json_array_length(OLD.payload,'$.command.lines') IS NOT json_array_length(OLD.result,'$.stocks')\n OR json_array_length(OLD.result,'$.gl') IS NOT CASE WHEN json_extract(OLD.result,'$.valueMinor')=0 THEN 0 ELSE 2 END\n OR json_extract(OLD.payload,'$.policy.inventory') IS json_extract(OLD.payload,'$.policy.difference')\n OR json_type(OLD.result,'$.valueMinor') IS NOT 'integer' OR json_extract(OLD.result,'$.valueMinor')<0\n OR (SELECT COALESCE(SUM(ABS(value_diff)),0) FROM p_stock WHERE tenant=OLD.tenant AND id=OLD.id) IS NOT json_extract(OLD.result,'$.valueMinor')\n OR EXISTS(SELECT 1 FROM p_stock s WHERE s.tenant=OLD.tenant AND s.id=OLD.id AND (s.item IS NOT json_extract(OLD.payload,'$.command.lines['||s.line_idx||'].item') OR s.warehouse IS NOT json_extract(OLD.payload,'$.command.lines['||s.line_idx||'].warehouse') OR ABS(s.quantity) IS NOT CAST(json_extract(OLD.payload,'$.command.lines['||s.line_idx||'].quantity') AS INTEGER) OR (json_extract(OLD.result,'$.purpose')='Material Receipt' AND (s.quantity<=0 OR s.value_diff IS NOT s.quantity*json_extract(OLD.payload,'$.command.lines['||s.line_idx||'].rateMinor'))) OR (json_extract(OLD.result,'$.purpose')='Material Issue' AND (s.quantity>=0 OR s.value_diff>0)) ))\n OR (json_extract(OLD.result,'$.valueMinor')<>0 AND NOT EXISTS(SELECT 1 FROM p_gl g WHERE g.tenant=OLD.tenant AND g.id=OLD.id AND g.account=json_extract(OLD.payload,'$.policy.inventory') AND (CASE WHEN json_extract(OLD.result,'$.purpose')='Material Receipt' THEN g.debit-g.credit ELSE g.credit-g.debit END)=json_extract(OLD.result,'$.valueMinor')))\n OR (json_extract(OLD.result,'$.valueMinor')<>0 AND NOT EXISTS(SELECT 1 FROM p_gl g WHERE g.tenant=OLD.tenant AND g.id=OLD.id AND g.account=json_extract(OLD.payload,'$.policy.difference') AND (CASE WHEN json_extract(OLD.result,'$.purpose')='Material Receipt' THEN g.credit-g.debit ELSE g.debit-g.credit END)=json_extract(OLD.result,'$.valueMinor')))\n ))\n OR (SELECT COUNT(*) FROM p_return WHERE tenant=OLD.tenant AND id=OLD.id)<>CASE WHEN OLD.kind IN ('Sales Return','Purchase Return') THEN 1 ELSE 0 END\n OR EXISTS(SELECT 1 FROM p_return r WHERE r.tenant=OLD.tenant AND r.id=OLD.id AND NOT(r.original IS json_extract(OLD.result,'$.returnLink.original') AND r.qty IS json_extract(OLD.result,'$.returnLink.quantity') AND r.total IS json_extract(OLD.result,'$.returnLink.absoluteTotalMinor')))\n OR EXISTS(SELECT 1 FROM p_return r WHERE r.tenant=OLD.tenant AND r.id=OLD.id AND ((r.qty IS NULL AND COALESCE(json_array_length(OLD.result,'$.returnLink.lines'),0)<1) OR (r.qty IS NOT NULL AND json_type(OLD.result,'$.returnLink.lines') IS NOT NULL)))\n OR (SELECT COUNT(*) FROM p_return_line l WHERE l.tenant=OLD.tenant AND l.id=OLD.id)<>COALESCE(json_array_length(OLD.result,'$.returnLink.lines'),0)\n OR EXISTS(SELECT 1 FROM p_return_line l WHERE l.tenant=OLD.tenant AND l.id=OLD.id AND NOT EXISTS(SELECT 1 FROM json_each(OLD.result,'$.returnLink.lines') j WHERE l.line_idx IS json_extract(j.value,'$.originalLineIndex') AND l.qty_micros IS json_extract(j.value,'$.quantityMicros')))\n OR (json_type(OLD.result,'$.stocks')='array' AND json_type(OLD.result,'$.stock')='object')\n OR (SELECT COUNT(*) FROM p_stock WHERE tenant=OLD.tenant AND id=OLD.id)<>json_array_length(CASE WHEN json_type(OLD.result,'$.stocks')='array' THEN json_extract(OLD.result,'$.stocks') WHEN json_type(OLD.result,'$.stock')='object' THEN json_array(json_extract(OLD.result,'$.stock')) ELSE json_array() END)\n OR EXISTS(SELECT 1 FROM p_stock s WHERE s.tenant=OLD.tenant AND s.id=OLD.id AND NOT EXISTS(SELECT 1 FROM json_each(CASE WHEN json_type(OLD.result,'$.stocks')='array' THEN json_extract(OLD.result,'$.stocks') WHEN json_type(OLD.result,'$.stock')='object' THEN json_array(json_extract(OLD.result,'$.stock')) ELSE json_array() END) j WHERE\n   s.line_idx IS COALESCE(json_extract(j.value,'$.lineIndex'),0) AND s.item IS json_extract(j.value,'$.item') AND s.warehouse IS json_extract(j.value,'$.warehouse') AND s.seq IS json_extract(j.value,'$.seq') AND s.date IS OLD.date AND s.quantity IS json_extract(j.value,'$.quantity') AND s.balance_qty IS json_extract(j.value,'$.balanceQty') AND s.balance_value IS json_extract(j.value,'$.balanceValueMinor') AND s.value_diff IS json_extract(j.value,'$.valueDiffMinor') AND s.rate IS json_extract(j.value,'$.rateMinor')))\n OR (SELECT COUNT(*) FROM p_fifo WHERE tenant=OLD.tenant AND id=OLD.id)<>(SELECT COUNT(*) FROM json_each(CASE WHEN json_type(OLD.result,'$.stocks')='array' THEN json_extract(OLD.result,'$.stocks') WHEN json_type(OLD.result,'$.stock')='object' THEN json_array(json_extract(OLD.result,'$.stock')) ELSE json_array() END) j WHERE json_type(j.value,'$.fifo')='object')\n OR EXISTS(SELECT 1 FROM p_fifo f WHERE f.tenant=OLD.tenant AND f.id=OLD.id AND NOT EXISTS(SELECT 1 FROM json_each(CASE WHEN json_type(OLD.result,'$.stocks')='array' THEN json_extract(OLD.result,'$.stocks') WHEN json_type(OLD.result,'$.stock')='object' THEN json_array(json_extract(OLD.result,'$.stock')) ELSE json_array() END) j WHERE\n   f.line_idx IS COALESCE(json_extract(j.value,'$.lineIndex'),0) AND f.item IS json_extract(j.value,'$.item') AND f.warehouse IS json_extract(j.value,'$.warehouse') AND f.balance_qty IS json_extract(j.value,'$.balanceQty') AND f.balance_value IS json_extract(j.value,'$.balanceValueMinor') AND json(f.queue) IS json(json_extract(j.value,'$.fifo.layers'))))\n OR (OLD.kind='Stock Entry' AND json_extract(OLD.result,'$.purpose')='Material Transfer' AND (\n json_extract(OLD.payload,'$.command.purpose') IS NOT 'Material Transfer'\n OR json_extract(OLD.result,'$.kind') IS NOT 'Stock Entry'\n OR json_type(OLD.result,'$.ple') IS NOT NULL\n OR json_array_length(OLD.result,'$.gl') IS NOT 0\n OR json_array_length(OLD.payload,'$.command.lines') NOT BETWEEN 1 AND 100\n OR json_array_length(OLD.result,'$.stocks') IS NOT 2*json_array_length(OLD.payload,'$.command.lines')\n OR (SELECT COUNT(*) FROM p_fifo WHERE tenant=OLD.tenant AND id=OLD.id) IS NOT json_array_length(OLD.result,'$.stocks')\n OR json_type(OLD.result,'$.valueMinor') IS NOT 'integer' OR json_extract(OLD.result,'$.valueMinor')<0\n OR (SELECT COALESCE(SUM(value_diff),0) FROM p_stock WHERE tenant=OLD.tenant AND id=OLD.id AND quantity>0) IS NOT json_extract(OLD.result,'$.valueMinor')\n OR EXISTS(SELECT 1 FROM p_stock s LEFT JOIN p_stock t ON t.tenant=s.tenant AND t.id=s.id AND t.line_idx=CASE WHEN s.line_idx%2=0 THEN s.line_idx+1 ELSE s.line_idx-1 END WHERE s.tenant=OLD.tenant AND s.id=OLD.id AND (\n  s.line_idx>=2*json_array_length(OLD.payload,'$.command.lines') OR t.line_idx IS NULL\n  OR s.item IS NOT t.item OR s.warehouse=t.warehouse OR s.quantity+t.quantity<>0 OR s.value_diff+t.value_diff<>0\n  OR s.item IS NOT json_extract(OLD.payload,'$.command.lines['||(s.line_idx/2)||'].item')\n  OR ABS(s.quantity) IS NOT CAST(json_extract(OLD.payload,'$.command.lines['||(s.line_idx/2)||'].quantity') AS INTEGER)\n  OR (s.line_idx%2=0 AND (s.quantity>=0 OR s.value_diff>0 OR s.warehouse IS NOT json_extract(OLD.payload,'$.command.lines['||(s.line_idx/2)||'].fromWarehouse') OR ((-s.value_diff)%(-s.quantity)<>0 AND NOT EXISTS(SELECT 1 FROM p_fifo f WHERE f.tenant=t.tenant AND f.id=t.id AND f.line_idx=t.line_idx AND json_array_length(f.queue,'$[#-1]')=5 AND json_extract(f.queue,'$[#-1][0]') IS t.quantity AND json_extract(f.queue,'$[#-1][2]') IS t.quantity AND json_extract(f.queue,'$[#-1][3]') IS t.value_diff AND json_extract(f.queue,'$[#-1][4]') IS 0))))\n  OR (s.line_idx%2=1 AND (s.quantity<=0 OR s.value_diff<0 OR s.warehouse IS NOT json_extract(OLD.payload,'$.command.lines['||(s.line_idx/2)||'].toWarehouse')))\n )))) OR (OLD.kind IN ('Delivery Note','Purchase Receipt') AND (\n json_extract(OLD.result,'$.kind') IS NOT OLD.kind\n OR json_extract(OLD.payload,'$.command.kind') IS NOT OLD.kind\n OR json_extract(OLD.payload,'$.command.order') IS NOT json_extract(OLD.result,'$.order')\n OR json_type(OLD.result,'$.ple') IS NOT NULL\n OR json_array_length(OLD.result,'$.gl') IS NOT CASE WHEN json_extract(OLD.result,'$.valueMinor')=0 THEN 0 ELSE 2 END\n OR COALESCE(json_array_length(OLD.payload,'$.command.lines'),0) NOT BETWEEN 1 AND 100\n OR json_array_length(OLD.result,'$.stocks') IS NOT json_array_length(OLD.payload,'$.command.lines')\n OR (SELECT COUNT(*) FROM p_fifo WHERE tenant=OLD.tenant AND id=OLD.id) IS NOT json_array_length(OLD.result,'$.stocks')\n OR json_extract(OLD.payload,'$.policy.inventory') IS json_extract(OLD.payload,'$.policy.counterAccount')\n OR json_type(OLD.result,'$.valueMinor') IS NOT 'integer' OR json_extract(OLD.result,'$.valueMinor')<0\n OR (SELECT COALESCE(SUM(ABS(value_diff)),0) FROM p_stock WHERE tenant=OLD.tenant AND id=OLD.id) IS NOT json_extract(OLD.result,'$.valueMinor')\n OR EXISTS(SELECT 1 FROM p_stock s WHERE s.tenant=OLD.tenant AND s.id=OLD.id AND (\n  s.item IS NOT json_extract(OLD.payload,'$.command.lines['||s.line_idx||'].item')\n  OR s.warehouse IS NOT json_extract(OLD.payload,'$.command.lines['||s.line_idx||'].warehouse')\n  OR ABS(s.quantity) IS NOT CAST(json_extract(OLD.payload,'$.command.lines['||s.line_idx||'].quantity') AS INTEGER)\n  OR (OLD.kind='Delivery Note' AND (s.quantity>=0 OR s.value_diff>0))\n  OR (OLD.kind='Purchase Receipt' AND (s.quantity<=0 OR s.value_diff IS NOT COALESCE(json_extract(OLD.payload,'$.command.lines['||s.line_idx||'].netMinor'),s.quantity*json_extract(OLD.payload,'$.command.lines['||s.line_idx||'].rateMinor'))))))\n OR (json_extract(OLD.result,'$.valueMinor')<>0 AND NOT EXISTS(SELECT 1 FROM p_gl g WHERE g.tenant=OLD.tenant AND g.id=OLD.id AND g.account=json_extract(OLD.payload,'$.policy.inventory') AND (CASE WHEN OLD.kind='Purchase Receipt' THEN g.debit-g.credit ELSE g.credit-g.debit END)=json_extract(OLD.result,'$.valueMinor')))\n OR (json_extract(OLD.result,'$.valueMinor')<>0 AND NOT EXISTS(SELECT 1 FROM p_gl g WHERE g.tenant=OLD.tenant AND g.id=OLD.id AND g.account=json_extract(OLD.payload,'$.policy.counterAccount') AND (CASE WHEN OLD.kind='Purchase Receipt' THEN g.credit-g.debit ELSE g.debit-g.credit END)=json_extract(OLD.result,'$.valueMinor')))\n )) OR (json_type(OLD.payload,'$.command.billingOrder') IS NOT NULL AND (\n OLD.kind NOT IN ('Sales Invoice','Purchase Invoice')\n OR json_extract(OLD.result,'$.billingOrder') IS NOT json_extract(OLD.payload,'$.command.billingOrder')\n OR json_array_length(CASE WHEN json_type(OLD.result,'$.stocks')='array' THEN json_extract(OLD.result,'$.stocks') WHEN json_type(OLD.result,'$.stock')='object' THEN json_array(json_extract(OLD.result,'$.stock')) ELSE json_array() END)<>0\n OR json_array_length(OLD.payload,'$.command.lines') IS NOT json_array_length(OLD.payload,'$.command.allocations')\n OR json_extract(OLD.payload,'$.command.included') IS NOT 0\n OR json_extract(OLD.payload,'$.command.discount') IS NOT '0'\n OR json_extract(OLD.result,'$.ple.invoice') IS NOT OLD.id\n OR json_extract(OLD.result,'$.ple.amountMinor') IS NOT json_extract(OLD.result,'$.calculation.totalMinor')\n OR json_array_length(OLD.result,'$.gl') IS NOT CASE WHEN json_extract(OLD.result,'$.calculation.taxMinor')>0 THEN 3 ELSE 2 END\n OR NOT EXISTS(SELECT 1 FROM p_gl g WHERE g.tenant=OLD.tenant AND g.id=OLD.id AND g.account=json_extract(OLD.payload,'$.policy.counterAccount') AND (CASE WHEN OLD.kind='Purchase Invoice' THEN g.debit-g.credit ELSE g.credit-g.debit END)=json_extract(OLD.result,'$.calculation.netMinor'))\n OR NOT EXISTS(SELECT 1 FROM p_gl g WHERE g.tenant=OLD.tenant AND g.id=OLD.id AND g.account=json_extract(OLD.result,'$.ple.account') AND (CASE WHEN OLD.kind='Purchase Invoice' THEN g.credit-g.debit ELSE g.debit-g.credit END)=json_extract(OLD.result,'$.calculation.totalMinor'))\n OR (json_extract(OLD.result,'$.calculation.taxMinor')>0 AND NOT EXISTS(SELECT 1 FROM p_gl g WHERE g.tenant=OLD.tenant AND g.id=OLD.id AND g.account=json_extract(OLD.payload,CASE WHEN OLD.kind='Purchase Invoice' THEN '$.policy.accounts.inputTax' ELSE '$.policy.accounts.outputTax' END) AND (CASE WHEN OLD.kind='Purchase Invoice' THEN g.debit-g.credit ELSE g.credit-g.debit END)=json_extract(OLD.result,'$.calculation.taxMinor')))\n )) OR (json_type(OLD.payload,'$.creditMode') IS NOT NULL AND (\n json_extract(OLD.payload,'$.creditMode') IS NOT 'financial-cancel'\n OR OLD.kind NOT IN ('Sales Return','Purchase Return')\n OR json_extract(OLD.result,'$.creditMode') IS NOT 'financial-cancel'\n OR json_array_length(CASE WHEN json_type(OLD.result,'$.stocks')='array' THEN json_extract(OLD.result,'$.stocks') WHEN json_type(OLD.result,'$.stock')='object' THEN json_array(json_extract(OLD.result,'$.stock')) ELSE json_array() END)<>0\n OR json_extract(OLD.result,'$.original') IS NOT json_extract(OLD.payload,'$.original')\n OR json_extract(OLD.result,'$.creditOrder') IS NOT json_extract(OLD.payload,'$.creditOrder')\n OR json_array_length(OLD.payload,'$.creditAllocations') IS NOT json_array_length(OLD.result,'$.returnLink.lines')\n OR json_extract(OLD.result,'$.ple.invoice') IS NOT OLD.id\n OR json_extract(OLD.result,'$.ple.amountMinor') IS NOT json_extract(OLD.result,'$.calculation.totalMinor')\n OR json_extract(OLD.result,'$.calculation.totalMinor')>=0\n OR json_array_length(OLD.result,'$.gl') IS NOT CASE WHEN json_extract(OLD.result,'$.calculation.taxMinor')<0 THEN 3 ELSE 2 END\n OR NOT EXISTS(SELECT 1 FROM p_doc o WHERE o.tenant=OLD.tenant AND o.id=json_extract(OLD.payload,'$.original') AND o.sealed=1 AND json_extract(o.payload,'$.command.billingOrder')=json_extract(OLD.payload,'$.creditOrder') AND ((OLD.kind='Sales Return' AND o.kind='Sales Invoice') OR (OLD.kind='Purchase Return' AND o.kind='Purchase Invoice')))\n OR NOT EXISTS(SELECT 1 FROM p_gl g WHERE g.tenant=OLD.tenant AND g.id=OLD.id AND g.account=json_extract(OLD.payload,'$.policy.counterAccount') AND (CASE WHEN OLD.kind='Purchase Return' THEN g.debit-g.credit ELSE g.credit-g.debit END)=json_extract(OLD.result,'$.calculation.netMinor'))\n OR NOT EXISTS(SELECT 1 FROM p_gl g WHERE g.tenant=OLD.tenant AND g.id=OLD.id AND g.account=json_extract(OLD.result,'$.ple.account') AND (CASE WHEN OLD.kind='Purchase Return' THEN g.credit-g.debit ELSE g.debit-g.credit END)=json_extract(OLD.result,'$.calculation.totalMinor'))\n OR (json_extract(OLD.result,'$.calculation.taxMinor')<0 AND NOT EXISTS(SELECT 1 FROM p_gl g WHERE g.tenant=OLD.tenant AND g.id=OLD.id AND g.account=json_extract(OLD.payload,CASE WHEN OLD.kind='Purchase Return' THEN '$.policy.accounts.inputTax' ELSE '$.policy.accounts.outputTax' END) AND (CASE WHEN OLD.kind='Purchase Return' THEN g.debit-g.credit ELSE g.credit-g.debit END)=json_extract(OLD.result,'$.calculation.taxMinor')))\n )) OR (OLD.kind IN ('Delivery Return','Purchase Receipt Return') AND (\n json_extract(OLD.result,'$.kind') IS NOT OLD.kind OR json_extract(OLD.payload,'$.command.kind') IS NOT OLD.kind\n OR json_extract(OLD.result,'$.original') IS NOT json_extract(OLD.payload,'$.command.returnAgainst')\n OR json_extract(OLD.result,'$.order') IS NOT json_extract(OLD.payload,'$.command.order')\n OR json_type(OLD.result,'$.ple') IS NOT NULL\n OR NOT EXISTS(SELECT 1 FROM p_doc d WHERE d.tenant=OLD.tenant AND d.id=json_extract(OLD.payload,'$.command.returnAgainst') AND d.sealed=1 AND d.date<=OLD.date AND json_extract(d.payload,'$.command.order')=json_extract(OLD.payload,'$.command.order') AND ((OLD.kind='Delivery Return' AND d.kind='Delivery Note') OR (OLD.kind='Purchase Receipt Return' AND d.kind='Purchase Receipt')))\n OR COALESCE(json_array_length(OLD.payload,'$.command.lines'),0) NOT BETWEEN 1 AND 100\n OR json_array_length(OLD.result,'$.stocks') IS NOT json_array_length(OLD.payload,'$.command.lines')\n OR (SELECT COUNT(*) FROM p_fifo WHERE tenant=OLD.tenant AND id=OLD.id) IS NOT json_array_length(OLD.result,'$.stocks')\n OR json_array_length(OLD.result,'$.returnLines') IS NOT json_array_length(OLD.payload,'$.command.lines')\n OR json_type(OLD.result,'$.valueMinor') IS NOT 'integer' OR json_extract(OLD.result,'$.valueMinor')<0 OR json_type(OLD.result,'$.originalValueMinor') IS NOT 'integer' OR json_extract(OLD.result,'$.originalValueMinor')<0\n OR (SELECT COALESCE(SUM(ABS(value_diff)),0) FROM p_stock WHERE tenant=OLD.tenant AND id=OLD.id) IS NOT json_extract(OLD.result,'$.valueMinor')\n OR (SELECT COALESCE(SUM(COALESCE(json_extract(l.value,'$.netMinor'),CAST(json_extract(l.value,'$.quantity') AS INTEGER)*json_extract(l.value,'$.rateMinor'))),0) FROM json_each(OLD.payload,'$.command.lines') l) IS NOT json_extract(OLD.result,'$.originalValueMinor')\n OR json_extract(OLD.result,'$.varianceMinor') IS NOT json_extract(OLD.result,'$.valueMinor')-json_extract(OLD.result,'$.originalValueMinor')\n OR json_array_length(OLD.result,'$.gl') IS NOT (CASE WHEN json_extract(OLD.result,'$.valueMinor')<>0 THEN 1 ELSE 0 END+CASE WHEN json_extract(OLD.result,'$.originalValueMinor')<>0 THEN 1 ELSE 0 END+CASE WHEN json_extract(OLD.result,'$.varianceMinor')<>0 THEN 1 ELSE 0 END)\n OR (OLD.kind='Delivery Return' AND json_extract(OLD.result,'$.varianceMinor')<>0)\n OR EXISTS(SELECT 1 FROM p_stock s WHERE s.tenant=OLD.tenant AND s.id=OLD.id AND (\n  s.item IS NOT json_extract(OLD.payload,'$.command.lines['||s.line_idx||'].item')\n  OR s.warehouse IS NOT json_extract(OLD.payload,'$.command.lines['||s.line_idx||'].warehouse')\n  OR ABS(s.quantity) IS NOT CAST(json_extract(OLD.payload,'$.command.lines['||s.line_idx||'].quantity') AS INTEGER)\n  OR (OLD.kind='Delivery Return' AND (s.quantity<=0 OR s.value_diff IS NOT COALESCE(json_extract(OLD.payload,'$.command.lines['||s.line_idx||'].netMinor'),s.quantity*json_extract(OLD.payload,'$.command.lines['||s.line_idx||'].rateMinor'))))\n  OR (OLD.kind='Purchase Receipt Return' AND (s.quantity>=0 OR s.value_diff>0))))\n OR EXISTS(SELECT 1 FROM p_stock s WHERE s.tenant=OLD.tenant AND s.id=OLD.id AND NOT EXISTS(\n  SELECT 1 FROM p_stock orig JOIN p_doc src ON src.tenant=orig.tenant AND src.id=orig.id\n  WHERE orig.tenant=OLD.tenant AND orig.id=json_extract(OLD.payload,'$.command.returnAgainst')\n  AND orig.line_idx=json_extract(OLD.payload,'$.command.lines['||s.line_idx||'].sourceIndex')\n  AND orig.item=s.item AND orig.warehouse=s.warehouse AND ABS(orig.quantity)>=ABS(s.quantity)\n  AND ABS(orig.value_diff)=COALESCE(json_extract(OLD.payload,'$.command.lines['||s.line_idx||'].sourceValueMinor'),ABS(orig.quantity)*json_extract(OLD.payload,'$.command.lines['||s.line_idx||'].rateMinor'))\n  AND json_extract(src.payload,'$.command.lines['||orig.line_idx||'].lineIndex')=json_extract(OLD.payload,'$.command.lines['||s.line_idx||'].lineIndex')\n ))\n OR EXISTS(SELECT 1 FROM p_stock s WHERE s.tenant=OLD.tenant AND s.id=OLD.id AND (\n  json_extract(OLD.result,'$.returnLines['||s.line_idx||'].lineIndex') IS NOT json_extract(OLD.payload,'$.command.lines['||s.line_idx||'].lineIndex')\n  OR json_extract(OLD.result,'$.returnLines['||s.line_idx||'].sourceIndex') IS NOT json_extract(OLD.payload,'$.command.lines['||s.line_idx||'].sourceIndex')\n  OR json_extract(OLD.result,'$.returnLines['||s.line_idx||'].quantity') IS NOT ABS(s.quantity)\n  OR json_extract(OLD.result,'$.returnLines['||s.line_idx||'].rateMinor') IS NOT json_extract(OLD.payload,'$.command.lines['||s.line_idx||'].rateMinor')\n  OR json_extract(OLD.result,'$.returnLines['||s.line_idx||'].item') IS NOT s.item\n  OR json_extract(OLD.result,'$.returnLines['||s.line_idx||'].warehouse') IS NOT s.warehouse\n  OR json_extract(OLD.result,'$.returnLines['||s.line_idx||'].actualValueMinor') IS NOT ABS(s.value_diff)\n  OR json_extract(OLD.result,'$.returnLines['||s.line_idx||'].originalValueMinor') IS NOT COALESCE(json_extract(OLD.payload,'$.command.lines['||s.line_idx||'].netMinor'),ABS(s.quantity)*json_extract(OLD.payload,'$.command.lines['||s.line_idx||'].rateMinor'))\n ))\n OR (json_extract(OLD.result,'$.valueMinor')<>0 AND NOT EXISTS(SELECT 1 FROM p_gl g WHERE g.tenant=OLD.tenant AND g.id=OLD.id AND g.account=json_extract(OLD.payload,'$.policy.inventory') AND (CASE WHEN OLD.kind='Delivery Return' THEN g.debit-g.credit ELSE g.credit-g.debit END)=json_extract(OLD.result,'$.valueMinor')))\n OR (json_extract(OLD.result,'$.originalValueMinor')<>0 AND NOT EXISTS(SELECT 1 FROM p_gl g WHERE g.tenant=OLD.tenant AND g.id=OLD.id AND g.account=json_extract(OLD.payload,'$.policy.counterAccount') AND (CASE WHEN OLD.kind='Delivery Return' THEN g.credit-g.debit ELSE g.debit-g.credit END)=json_extract(OLD.result,'$.originalValueMinor')))\n OR (json_extract(OLD.result,'$.varianceMinor')<>0 AND NOT EXISTS(SELECT 1 FROM p_gl g WHERE g.tenant=OLD.tenant AND g.id=OLD.id AND g.account=json_extract(OLD.payload,'$.policy.varianceAccount') AND g.debit-g.credit=json_extract(OLD.result,'$.varianceMinor')))\n )) OR (OLD.kind IN ('Allocated Payment','Credit Allocation') AND (\n json_extract(OLD.result,'$.kind') IS NOT OLD.kind OR json_extract(OLD.payload,'$.command.kind') IS NOT OLD.kind\n OR json_extract(OLD.payload,'$.command.direction') NOT IN ('Receive','Pay')\n OR json_extract(OLD.result,'$.direction') IS NOT json_extract(OLD.payload,'$.command.direction')\n OR json_extract(OLD.result,'$.party') IS NOT json_extract(OLD.payload,'$.command.party')\n OR json_type(OLD.result,'$.ple') IS NOT NULL\n OR json_array_length(CASE WHEN json_type(OLD.result,'$.stocks')='array' THEN json_extract(OLD.result,'$.stocks') WHEN json_type(OLD.result,'$.stock')='object' THEN json_array(json_extract(OLD.result,'$.stock')) ELSE json_array() END)<>0\n OR COALESCE(json_array_length(OLD.payload,'$.command.allocations'),0) NOT BETWEEN 1 AND 100\n OR json_array_length(OLD.result,'$.pleRows') IS NOT json_array_length(OLD.payload,'$.command.allocations')+CASE WHEN OLD.kind='Credit Allocation' THEN 1 ELSE 0 END\n OR COALESCE(json_extract(OLD.result,'$.amountMinor'),0)<=0\n OR (SELECT COALESCE(SUM(json_extract(a.value,'$.amountMinor')),0) FROM json_each(OLD.payload,'$.command.allocations') a) IS NOT json_extract(OLD.result,'$.amountMinor')\n OR EXISTS(SELECT 1 FROM p_ple p WHERE p.tenant=OLD.tenant AND p.id=OLD.id AND (\n  p.account IS NOT json_extract(OLD.payload,'$.policy.partyAccount') OR NOT EXISTS(SELECT 1 FROM json_each(OLD.result,'$.pleRows') j WHERE p.invoice IS json_extract(j.value,'$.invoice') AND p.account IS json_extract(j.value,'$.account') AND p.amount IS json_extract(j.value,'$.amountMinor'))\n  OR (p.amount<0 AND NOT EXISTS(SELECT 1 FROM json_each(OLD.payload,'$.command.allocations') a JOIN p_doc d ON d.tenant=OLD.tenant AND d.id=json_extract(a.value,'$.invoice') WHERE d.id=p.invoice AND d.sealed=1 AND d.date<=OLD.date AND ((json_extract(OLD.payload,'$.command.direction')='Receive' AND d.kind IN ('Sales Invoice','Sales Debit Note')) OR (json_extract(OLD.payload,'$.command.direction')='Pay' AND d.kind IN ('Purchase Invoice','Purchase Debit Note'))) AND p.amount=-json_extract(a.value,'$.amountMinor')))\n  OR (p.amount>0 AND (OLD.kind<>'Credit Allocation' OR p.invoice IS NOT json_extract(OLD.payload,'$.command.credit') OR p.amount IS NOT json_extract(OLD.result,'$.amountMinor') OR NOT EXISTS(SELECT 1 FROM p_doc c WHERE c.tenant=OLD.tenant AND c.id=p.invoice AND c.sealed=1 AND c.date<=OLD.date AND ((json_extract(OLD.payload,'$.command.direction')='Receive' AND c.kind IN ('Sales Return','Customer Advance','Sales Credit Note')) OR (json_extract(OLD.payload,'$.command.direction')='Pay' AND c.kind IN ('Purchase Return','Supplier Advance','Purchase Credit Note'))))))\n ))\n OR (OLD.kind='Allocated Payment' AND (\n  json_array_length(OLD.result,'$.gl') IS NOT 2\n  OR json_extract(OLD.payload,'$.command.amountMinor') IS NOT json_extract(OLD.result,'$.amountMinor')\n  OR json_extract(OLD.payload,'$.policy.paymentAccount') IS json_extract(OLD.payload,'$.policy.partyAccount')\n  OR (SELECT COALESCE(SUM(amount),0) FROM p_ple WHERE tenant=OLD.tenant AND id=OLD.id) IS NOT -json_extract(OLD.result,'$.amountMinor')\n  OR NOT EXISTS(SELECT 1 FROM p_gl g WHERE g.tenant=OLD.tenant AND g.id=OLD.id AND g.account=json_extract(OLD.payload,'$.policy.partyAccount') AND (CASE WHEN json_extract(OLD.payload,'$.command.direction')='Receive' THEN g.credit-g.debit ELSE g.debit-g.credit END)=json_extract(OLD.result,'$.amountMinor'))\n  OR NOT EXISTS(SELECT 1 FROM p_gl g WHERE g.tenant=OLD.tenant AND g.id=OLD.id AND g.account=json_extract(OLD.payload,'$.policy.paymentAccount') AND (CASE WHEN json_extract(OLD.payload,'$.command.direction')='Receive' THEN g.debit-g.credit ELSE g.credit-g.debit END)=json_extract(OLD.result,'$.amountMinor'))\n ))\n OR (OLD.kind='Credit Allocation' AND (json_array_length(OLD.result,'$.gl') IS NOT 0 OR (SELECT COALESCE(SUM(amount),0) FROM p_ple WHERE tenant=OLD.tenant AND id=OLD.id)<>0))\n )) OR (OLD.kind='Credit Refund' AND (\n json_extract(OLD.payload,'$.command.kind') IS NOT 'Credit Refund'\n OR json_extract(OLD.result,'$.kind') IS NOT 'Credit Refund'\n OR json_extract(OLD.result,'$.direction') IS NOT json_extract(OLD.payload,'$.command.direction')\n OR json_extract(OLD.result,'$.party') IS NOT json_extract(OLD.payload,'$.command.party')\n OR json_extract(OLD.result,'$.direction') NOT IN ('Pay','Receive')\n OR json_type(OLD.result,'$.ple') IS NOT NULL\n OR json_array_length(CASE WHEN json_type(OLD.result,'$.stocks')='array' THEN json_extract(OLD.result,'$.stocks') WHEN json_type(OLD.result,'$.stock')='object' THEN json_array(json_extract(OLD.result,'$.stock')) ELSE json_array() END)<>0\n OR COALESCE(json_array_length(OLD.payload,'$.command.allocations'),0) NOT BETWEEN 1 AND 100\n OR json_array_length(OLD.result,'$.pleRows') IS NOT json_array_length(OLD.payload,'$.command.allocations')\n OR COALESCE(json_extract(OLD.result,'$.amountMinor'),0)<=0\n OR json_extract(OLD.result,'$.amountMinor') IS NOT json_extract(OLD.payload,'$.command.amountMinor')\n OR (SELECT COALESCE(SUM(json_extract(a.value,'$.amountMinor')),0) FROM json_each(OLD.payload,'$.command.allocations') a) IS NOT json_extract(OLD.result,'$.amountMinor')\n OR (SELECT COALESCE(SUM(amount),0) FROM p_ple WHERE tenant=OLD.tenant AND id=OLD.id) IS NOT json_extract(OLD.result,'$.amountMinor')\n OR json_array_length(OLD.result,'$.gl') IS NOT 2\n OR json_extract(OLD.payload,'$.policy.paymentAccount') IS json_extract(OLD.payload,'$.policy.partyAccount')\n OR NOT EXISTS(SELECT 1 FROM p_gl g WHERE g.tenant=OLD.tenant AND g.id=OLD.id AND g.account=json_extract(OLD.payload,'$.policy.partyAccount') AND (CASE WHEN json_extract(OLD.result,'$.direction')='Pay' THEN g.debit-g.credit ELSE g.credit-g.debit END)=json_extract(OLD.result,'$.amountMinor'))\n OR NOT EXISTS(SELECT 1 FROM p_gl g WHERE g.tenant=OLD.tenant AND g.id=OLD.id AND g.account=json_extract(OLD.payload,'$.policy.paymentAccount') AND (CASE WHEN json_extract(OLD.result,'$.direction')='Pay' THEN g.credit-g.debit ELSE g.debit-g.credit END)=json_extract(OLD.result,'$.amountMinor'))\n OR EXISTS(SELECT 1 FROM p_ple p WHERE p.tenant=OLD.tenant AND p.id=OLD.id AND (\n  p.amount<=0 OR p.account IS NOT json_extract(OLD.payload,'$.policy.partyAccount')\n  OR NOT EXISTS(SELECT 1 FROM json_each(OLD.result,'$.pleRows') j WHERE p.invoice IS json_extract(j.value,'$.invoice') AND p.account IS json_extract(j.value,'$.account') AND p.amount IS json_extract(j.value,'$.amountMinor'))\n  OR NOT EXISTS(SELECT 1 FROM json_each(OLD.payload,'$.command.allocations') a JOIN p_doc source ON source.tenant=OLD.tenant AND source.id=json_extract(a.value,'$.credit') WHERE source.id=p.invoice AND source.sealed=1 AND source.date<=OLD.date AND ((json_extract(OLD.result,'$.direction')='Pay' AND source.kind IN ('Sales Return','Customer Advance','Sales Credit Note')) OR (json_extract(OLD.result,'$.direction')='Receive' AND source.kind IN ('Purchase Return','Supplier Advance','Purchase Credit Note'))) AND p.amount=json_extract(a.value,'$.amountMinor'))\n  OR (SELECT COALESCE(SUM(q.amount),0) FROM p_ple q WHERE q.tenant=OLD.tenant AND q.invoice=p.invoice)>0\n ))\n )) OR (OLD.kind IN ('Customer Advance','Supplier Advance') AND (\n json_extract(OLD.result,'$.kind') IS NOT OLD.kind\n OR json_extract(OLD.payload,'$.command.kind') IS NOT OLD.kind\n OR json_extract(OLD.result,'$.party') IS NOT json_extract(OLD.payload,'$.command.party')\n OR json_extract(OLD.result,'$.direction') IS NOT CASE WHEN OLD.kind='Customer Advance' THEN 'Receive' ELSE 'Pay' END\n OR json_extract(OLD.result,'$.direction') IS NOT json_extract(OLD.payload,'$.command.direction')\n OR COALESCE(json_extract(OLD.result,'$.amountMinor'),0)<=0\n OR json_extract(OLD.result,'$.amountMinor') IS NOT json_extract(OLD.payload,'$.command.amountMinor')\n OR json_array_length(OLD.result,'$.gl') IS NOT 2\n OR json_array_length(CASE WHEN json_type(OLD.result,'$.stocks')='array' THEN json_extract(OLD.result,'$.stocks') WHEN json_type(OLD.result,'$.stock')='object' THEN json_array(json_extract(OLD.result,'$.stock')) ELSE json_array() END)<>0\n OR json_extract(OLD.payload,'$.policy.paymentAccount') IS json_extract(OLD.payload,'$.policy.partyAccount')\n OR NOT EXISTS(SELECT 1 FROM p_ple p WHERE p.tenant=OLD.tenant AND p.id=OLD.id AND p.invoice=OLD.id AND p.account=json_extract(OLD.payload,'$.policy.partyAccount') AND p.amount=-json_extract(OLD.result,'$.amountMinor'))\n OR NOT EXISTS(SELECT 1 FROM p_gl g WHERE g.tenant=OLD.tenant AND g.id=OLD.id AND g.account=json_extract(OLD.payload,'$.policy.partyAccount') AND (CASE WHEN OLD.kind='Customer Advance' THEN g.credit-g.debit ELSE g.debit-g.credit END)=json_extract(OLD.result,'$.amountMinor'))\n OR NOT EXISTS(SELECT 1 FROM p_gl g WHERE g.tenant=OLD.tenant AND g.id=OLD.id AND g.account=json_extract(OLD.payload,'$.policy.paymentAccount') AND (CASE WHEN OLD.kind='Customer Advance' THEN g.debit-g.credit ELSE g.credit-g.debit END)=json_extract(OLD.result,'$.amountMinor'))\n )) BEGIN SELECT RAISE(ABORT,'Invalid journal seal'); END"
+    },
+    {
+      "type": "trigger",
+      "name": "p_fifo_delete",
+      "sql": "CREATE TRIGGER p_fifo_delete BEFORE DELETE ON p_fifo BEGIN SELECT RAISE(ABORT,'Immutable ledger'); END"
+    },
+    {
+      "type": "trigger",
+      "name": "p_fifo_insert",
+      "sql": "CREATE TRIGGER p_fifo_insert BEFORE INSERT ON p_fifo WHEN COALESCE((SELECT sealed FROM p_doc WHERE tenant=NEW.tenant AND id=NEW.id),-1)<>0 BEGIN SELECT RAISE(ABORT,'Frozen document'); END"
+    },
+    {
+      "type": "trigger",
+      "name": "p_fifo_update",
+      "sql": "CREATE TRIGGER p_fifo_update BEFORE UPDATE ON p_fifo BEGIN SELECT RAISE(ABORT,'Immutable ledger'); END"
+    },
+    {
+      "type": "trigger",
+      "name": "p_gl_delete",
+      "sql": "CREATE TRIGGER p_gl_delete BEFORE DELETE ON p_gl BEGIN SELECT RAISE(ABORT,'Immutable ledger'); END"
+    },
+    {
+      "type": "trigger",
+      "name": "p_gl_insert",
+      "sql": "CREATE TRIGGER p_gl_insert BEFORE INSERT ON p_gl WHEN COALESCE((SELECT sealed FROM p_doc WHERE tenant=NEW.tenant AND id=NEW.id),-1)<>0 BEGIN SELECT RAISE(ABORT,'Frozen document'); END"
+    },
+    {
+      "type": "trigger",
+      "name": "p_gl_update",
+      "sql": "CREATE TRIGGER p_gl_update BEFORE UPDATE ON p_gl BEGIN SELECT RAISE(ABORT,'Immutable ledger'); END"
+    },
+    {
+      "type": "trigger",
+      "name": "p_ple_delete",
+      "sql": "CREATE TRIGGER p_ple_delete BEFORE DELETE ON p_ple BEGIN SELECT RAISE(ABORT,'Immutable ledger'); END"
+    },
+    {
+      "type": "trigger",
+      "name": "p_ple_insert",
+      "sql": "CREATE TRIGGER p_ple_insert BEFORE INSERT ON p_ple WHEN COALESCE((SELECT sealed FROM p_doc WHERE tenant=NEW.tenant AND id=NEW.id),-1)<>0 BEGIN SELECT RAISE(ABORT,'Frozen document'); END"
+    },
+    {
+      "type": "trigger",
+      "name": "p_ple_update",
+      "sql": "CREATE TRIGGER p_ple_update BEFORE UPDATE ON p_ple BEGIN SELECT RAISE(ABORT,'Immutable ledger'); END"
+    },
+    {
+      "type": "trigger",
+      "name": "p_price_note_seal",
+      "sql": "CREATE TRIGGER p_price_note_seal BEFORE UPDATE ON p_doc WHEN OLD.kind IN ('Sales Credit Note','Sales Debit Note','Purchase Credit Note','Purchase Debit Note') AND (\n OLD.sealed<>0 OR NEW.sealed<>1\n OR json_extract(OLD.result,'$.kind') IS NOT OLD.kind\n OR json_extract(OLD.result,'$.priceAdjustment') IS NOT 1\n OR json_extract(OLD.result,'$.original') IS NOT json_extract(OLD.payload,'$.command.original')\n OR json_extract(OLD.result,'$.reason') IS NOT json_extract(OLD.payload,'$.command.reason')\n OR json_extract(OLD.result,'$.direction') IS NOT json_extract(OLD.payload,'$.command.direction')\n OR OLD.kind IS NOT (CASE WHEN OLD.kind LIKE 'Sales %' THEN 'Sales ' ELSE 'Purchase ' END)||json_extract(OLD.payload,'$.command.direction')||' Note'\n OR json_array_length(OLD.result,'$.adjustmentLines') IS NOT json_array_length(OLD.payload,'$.command.lines')\n OR COALESCE(json_array_length(OLD.result,'$.adjustmentLines'),0) NOT BETWEEN 1 AND 100\n OR (json_extract(OLD.result,'$.stockCostAdjustment') IS NOT 1 AND json_array_length(CASE WHEN json_type(OLD.result,'$.stocks')='array' THEN json_extract(OLD.result,'$.stocks') WHEN json_type(OLD.result,'$.stock')='object' THEN json_array(json_extract(OLD.result,'$.stock')) ELSE json_array() END)<>0)\n OR NOT EXISTS(SELECT 1 FROM p_doc src WHERE src.tenant=OLD.tenant AND src.id=json_extract(OLD.result,'$.original') AND src.sealed=1 AND src.date<=OLD.date AND src.kind=CASE WHEN OLD.kind LIKE 'Sales %' THEN 'Sales Invoice' ELSE 'Purchase Invoice' END)\n OR NOT EXISTS(SELECT 1 FROM p_doc src WHERE src.tenant=OLD.tenant AND src.id=json_extract(OLD.result,'$.original') AND src.sealed=1 AND json_extract(src.payload,'$.policy.taxRate') IS json_extract(OLD.payload,'$.policy.taxRate') AND json_extract(src.payload,'$.policy.currency') IS json_extract(OLD.payload,'$.policy.currency') AND json_extract(src.payload,'$.policy.accounts') IS json_extract(OLD.payload,'$.policy.accounts'))\n OR json_extract(OLD.result,'$.ple.account') IS NOT json_extract(OLD.payload,CASE WHEN OLD.kind LIKE 'Sales %' THEN '$.policy.accounts.receivable' ELSE '$.policy.accounts.payable' END)\n OR ABS(json_extract(OLD.result,'$.calculation.taxMinor')) IS NOT (ABS(json_extract(OLD.result,'$.calculation.netMinor'))*json_extract(OLD.payload,'$.policy.taxRate')+5000)/10000\n OR json_extract(OLD.result,'$.calculation.netMinor') IS NOT (SELECT COALESCE(SUM(json_extract(l.value,'$.netMinor')),0) FROM json_each(OLD.result,'$.adjustmentLines') l)\n OR EXISTS(SELECT 1 FROM json_each(OLD.result,'$.adjustmentLines') l WHERE json_extract(l.value,'$.originalLineIndex') IS NOT json_extract(OLD.payload,'$.command.lines['||l.key||'].originalLineIndex') OR json_extract(l.value,'$.netMinor') IS NOT (CASE WHEN OLD.kind LIKE '%Credit Note' THEN -1 ELSE 1 END)*json_extract(OLD.payload,'$.command.lines['||l.key||'].netMinor'))\n OR json_extract(OLD.result,'$.calculation.totalMinor') IS NOT json_extract(OLD.result,'$.calculation.netMinor')+json_extract(OLD.result,'$.calculation.taxMinor')\n OR (CASE WHEN OLD.kind LIKE '%Credit Note' THEN -1 ELSE 1 END)*json_extract(OLD.result,'$.calculation.netMinor')<=0\n OR (CASE WHEN OLD.kind LIKE '%Credit Note' THEN -1 ELSE 1 END)*json_extract(OLD.result,'$.calculation.taxMinor')<0\n OR json_extract(OLD.result,'$.ple.invoice') IS NOT OLD.id\n OR json_extract(OLD.result,'$.ple.amountMinor') IS NOT json_extract(OLD.result,'$.calculation.totalMinor')\n OR (json_extract(OLD.result,'$.stockCostAdjustment') IS NOT 1 AND json_array_length(OLD.result,'$.gl') IS NOT CASE WHEN json_extract(OLD.result,'$.calculation.taxMinor')<>0 THEN 3 ELSE 2 END)\n OR NOT EXISTS(SELECT 1 FROM p_gl g WHERE g.tenant=OLD.tenant AND g.id=OLD.id AND g.account=json_extract(OLD.result,'$.ple.account') AND (CASE WHEN OLD.kind LIKE 'Sales %' THEN g.debit-g.credit ELSE g.credit-g.debit END)=json_extract(OLD.result,'$.calculation.totalMinor'))\n OR (json_extract(OLD.result,'$.stockCostAdjustment') IS NOT 1 AND NOT EXISTS(SELECT 1 FROM p_gl g WHERE g.tenant=OLD.tenant AND g.id=OLD.id AND g.account=json_extract(OLD.payload,CASE WHEN OLD.kind LIKE 'Sales %' THEN '$.policy.accounts.revenue' ELSE '$.policy.accounts.expense' END) AND (CASE WHEN OLD.kind LIKE 'Sales %' THEN g.credit-g.debit ELSE g.debit-g.credit END)=json_extract(OLD.result,'$.calculation.netMinor')))\n OR (json_extract(OLD.result,'$.calculation.taxMinor')<>0 AND NOT EXISTS(SELECT 1 FROM p_gl g WHERE g.tenant=OLD.tenant AND g.id=OLD.id AND g.account=json_extract(OLD.payload,CASE WHEN OLD.kind LIKE 'Sales %' THEN '$.policy.accounts.outputTax' ELSE '$.policy.accounts.inputTax' END) AND (CASE WHEN OLD.kind LIKE 'Sales %' THEN g.credit-g.debit ELSE g.debit-g.credit END)=json_extract(OLD.result,'$.calculation.taxMinor')))\n ) BEGIN SELECT RAISE(ABORT,'Invalid price adjustment seal'); END"
+    },
+    {
+      "type": "trigger",
+      "name": "p_purchase_cost_seal",
+      "sql": "CREATE TRIGGER p_purchase_cost_seal BEFORE UPDATE ON p_doc WHEN (\n (OLD.kind='Purchase Receipt' AND EXISTS(SELECT 1 FROM json_each(OLD.payload,'$.command.lines') l WHERE json_type(l.value,'$.netMinor') IS NOT NULL AND (json_type(l.value,'$.netMinor') IS NOT 'integer' OR json_extract(l.value,'$.netMinor')<0 OR json_extract(l.value,'$.rateMinor') IS NOT (2*json_extract(l.value,'$.netMinor')+CAST(json_extract(l.value,'$.quantity') AS INTEGER))/(2*CAST(json_extract(l.value,'$.quantity') AS INTEGER)))))\n OR ((json_type(OLD.payload,'$.command.purchaseCosts') IS NOT NULL OR json_type(OLD.payload,'$.purchaseCosts') IS NOT NULL OR json_extract(OLD.result,'$.purchaseConsideration') IS 1) AND (\n  OLD.kind NOT IN ('Purchase Invoice','Purchase Return') OR json_extract(OLD.result,'$.purchaseConsideration') IS NOT 1\n  OR COALESCE(json_type(OLD.payload,'$.command.purchaseCosts'),json_type(OLD.payload,'$.purchaseCosts')) IS NOT 'array'\n  OR json(COALESCE(json_extract(OLD.payload,'$.command.purchaseCosts'),json_extract(OLD.payload,'$.purchaseCosts'))) IS NOT json(json_extract(OLD.result,'$.purchaseCosts'))\n  OR json_array_length(OLD.result,'$.purchaseCosts') IS NOT json_array_length(OLD.result,'$.calculation.lines')\n  OR EXISTS(SELECT 1 FROM json_each(OLD.result,'$.purchaseCosts') c WHERE\n   json_array_length(c.value,'$.links') IS NOT json_array_length(OLD.payload,CASE WHEN OLD.kind='Purchase Invoice' THEN '$.command.allocations['||c.key||'].links' ELSE '$.creditAllocations['||c.key||'].links' END)\n   OR json_extract(c.value,CASE WHEN OLD.kind='Purchase Invoice' THEN '$.lineIndex' ELSE '$.orderLineIndex' END) IS NOT json_extract(OLD.payload,CASE WHEN OLD.kind='Purchase Invoice' THEN '$.command.allocations['||c.key||'].lineIndex' ELSE '$.creditAllocations['||c.key||'].orderLineIndex' END)\n   OR (SELECT COALESCE(SUM(json_extract(k.value,'$.netMinor')),0) FROM json_each(c.value,'$.links') k) IS NOT ABS(json_extract(OLD.result,'$.calculation.lines['||c.key||'].netMinor'))\n   OR EXISTS(SELECT 1 FROM json_each(c.value,'$.links') k WHERE\n    json_type(k.value,'$.netMinor') IS NOT 'integer' OR json_extract(k.value,'$.netMinor')<0\n    OR json_extract(k.value,'$.doc') IS NOT json_extract(OLD.payload,CASE WHEN OLD.kind='Purchase Invoice' THEN '$.command.allocations['||c.key||'].links['||k.key||'].doc' ELSE '$.creditAllocations['||c.key||'].links['||k.key||'].doc' END)\n    OR json_extract(k.value,'$.quantity') IS NOT json_extract(OLD.payload,CASE WHEN OLD.kind='Purchase Invoice' THEN '$.command.allocations['||c.key||'].links['||k.key||'].quantity' ELSE '$.creditAllocations['||c.key||'].links['||k.key||'].quantity' END)\n   )\n  )\n  OR (SELECT COALESCE(SUM(ABS(json_extract(l.value,'$.netMinor'))),0) FROM json_each(OLD.result,'$.calculation.lines') l) IS NOT ABS(json_extract(OLD.result,'$.calculation.netMinor'))\n ))\n ) BEGIN SELECT RAISE(ABORT,'Invalid purchase cost seal'); END"
+    },
+    {
+      "type": "trigger",
+      "name": "p_return_delete",
+      "sql": "CREATE TRIGGER p_return_delete BEFORE DELETE ON p_return BEGIN SELECT RAISE(ABORT,'Immutable ledger'); END"
+    },
+    {
+      "type": "trigger",
+      "name": "p_return_insert",
+      "sql": "CREATE TRIGGER p_return_insert BEFORE INSERT ON p_return WHEN COALESCE((SELECT sealed FROM p_doc WHERE tenant=NEW.tenant AND id=NEW.id),-1)<>0 BEGIN SELECT RAISE(ABORT,'Frozen document'); END"
+    },
+    {
+      "type": "trigger",
+      "name": "p_return_line_delete",
+      "sql": "CREATE TRIGGER p_return_line_delete BEFORE DELETE ON p_return_line BEGIN SELECT RAISE(ABORT,'Immutable ledger'); END"
+    },
+    {
+      "type": "trigger",
+      "name": "p_return_line_insert",
+      "sql": "CREATE TRIGGER p_return_line_insert BEFORE INSERT ON p_return_line WHEN COALESCE((SELECT sealed FROM p_doc WHERE tenant=NEW.tenant AND id=NEW.id),-1)<>0 BEGIN SELECT RAISE(ABORT,'Frozen document'); END"
+    },
+    {
+      "type": "trigger",
+      "name": "p_return_line_update",
+      "sql": "CREATE TRIGGER p_return_line_update BEFORE UPDATE ON p_return_line BEGIN SELECT RAISE(ABORT,'Immutable ledger'); END"
+    },
+    {
+      "type": "trigger",
+      "name": "p_return_update",
+      "sql": "CREATE TRIGGER p_return_update BEFORE UPDATE ON p_return BEGIN SELECT RAISE(ABORT,'Immutable ledger'); END"
+    },
+    {
+      "type": "trigger",
+      "name": "p_stock_delete",
+      "sql": "CREATE TRIGGER p_stock_delete BEFORE DELETE ON p_stock BEGIN SELECT RAISE(ABORT,'Immutable ledger'); END"
+    },
+    {
+      "type": "trigger",
+      "name": "p_stock_insert",
+      "sql": "CREATE TRIGGER p_stock_insert BEFORE INSERT ON p_stock WHEN COALESCE((SELECT sealed FROM p_doc WHERE tenant=NEW.tenant AND id=NEW.id),-1)<>0 BEGIN SELECT RAISE(ABORT,'Frozen document'); END"
+    },
+    {
+      "type": "trigger",
+      "name": "p_stock_note_seal",
+      "sql": "CREATE TRIGGER p_stock_note_seal BEFORE UPDATE ON p_doc WHEN (\n (EXISTS(SELECT 1 FROM p_stock s WHERE s.tenant=OLD.tenant AND s.id=OLD.id AND s.quantity=0) AND json_extract(OLD.result,'$.stockCostAdjustment') IS NOT 1)\n OR (json_extract(OLD.result,'$.stockCostAdjustment') IS 1 AND (\n  OLD.kind NOT IN ('Purchase Credit Note','Purchase Debit Note')\n  OR json_type(OLD.result,'$.costAllocation') IS NOT 'array' OR json_array_length(OLD.result,'$.costAllocation')<1\n  OR EXISTS(SELECT 1 FROM p_stock s WHERE s.tenant=OLD.tenant AND s.id=OLD.id AND (s.quantity<>0 OR s.value_diff=0 OR (SELECT COUNT(*) FROM json_each(OLD.result,'$.costAllocation') a,json_each(a.value,'$.stockIndices') i WHERE i.value=s.line_idx)<>1))\n  OR EXISTS(SELECT 1 FROM json_each(OLD.result,'$.adjustmentLines') l WHERE (json_extract(OLD.payload,'$.policy.items['||json_extract(l.value,'$.originalLineIndex')||'].stock')=1) IS NOT EXISTS(SELECT 1 FROM json_each(OLD.result,'$.costAllocation') c WHERE json_extract(c.value,'$.originalLineIndex')=json_extract(l.value,'$.originalLineIndex')))\n  OR EXISTS(SELECT 1 FROM json_each(OLD.result,'$.costAllocation') c WHERE\n   json_extract(c.value,'$.netMinor') IS NOT (SELECT json_extract(l.value,'$.netMinor') FROM json_each(OLD.result,'$.adjustmentLines') l WHERE json_extract(l.value,'$.originalLineIndex')=json_extract(c.value,'$.originalLineIndex'))\n   OR json_extract(c.value,'$.inventoryMinor') IS NOT (SELECT COALESCE(SUM(s.value_diff),0) FROM json_each(c.value,'$.stockIndices') i JOIN p_stock s ON s.tenant=OLD.tenant AND s.id=OLD.id AND s.line_idx=i.value)\n   OR json_array_length(c.value,'$.stockIndices') IS NOT (SELECT COUNT(*) FROM json_each(c.value,'$.stockIndices') i JOIN p_stock s ON s.tenant=OLD.tenant AND s.id=OLD.id AND s.line_idx=i.value)\n   OR json_extract(c.value,'$.netMinor') IS NOT json_extract(c.value,'$.inventoryMinor')+(SELECT COALESCE(SUM(json_extract(e.value,'$.amountMinor')),0) FROM json_each(c.value,'$.expenses') e)\n   OR EXISTS(SELECT 1 FROM json_each(c.value,'$.expenses') e WHERE json_type(e.value,'$.amountMinor') IS NOT 'integer' OR json_extract(e.value,'$.account') IN (json_extract(OLD.payload,'$.policy.accounts.inventory'),json_extract(OLD.payload,'$.policy.accounts.payable'),json_extract(OLD.payload,'$.policy.accounts.inputTax')))\n  )\n  OR (SELECT COALESCE(SUM(value_diff),0) FROM p_stock WHERE tenant=OLD.tenant AND id=OLD.id) IS NOT (SELECT COALESCE(SUM(debit-credit),0) FROM p_gl WHERE tenant=OLD.tenant AND id=OLD.id AND account=json_extract(OLD.payload,'$.policy.accounts.inventory'))\n  OR EXISTS(SELECT 1 FROM p_gl g WHERE g.tenant=OLD.tenant AND g.id=OLD.id AND g.account NOT IN (json_extract(OLD.payload,'$.policy.accounts.inventory'),json_extract(OLD.payload,'$.policy.accounts.payable'),json_extract(OLD.payload,'$.policy.accounts.inputTax')) AND g.debit-g.credit IS NOT (\n   (SELECT COALESCE(SUM(json_extract(e.value,'$.amountMinor')),0) FROM json_each(OLD.result,'$.costAllocation') c,json_each(c.value,'$.expenses') e WHERE json_extract(e.value,'$.account')=g.account)\n   +CASE WHEN g.account=json_extract(OLD.payload,'$.policy.accounts.expense') THEN (SELECT COALESCE(SUM(json_extract(l.value,'$.netMinor')),0) FROM json_each(OLD.result,'$.adjustmentLines') l WHERE json_extract(OLD.payload,'$.policy.items['||json_extract(l.value,'$.originalLineIndex')||'].stock')=0) ELSE 0 END\n  ))\n  OR (SELECT COALESCE(SUM(g.debit-g.credit),0) FROM p_gl g WHERE g.tenant=OLD.tenant AND g.id=OLD.id AND g.account NOT IN (json_extract(OLD.payload,'$.policy.accounts.payable'),json_extract(OLD.payload,'$.policy.accounts.inputTax'))) IS NOT json_extract(OLD.result,'$.calculation.netMinor')\n ))\n ) BEGIN SELECT RAISE(ABORT,'Invalid stock cost note seal'); END"
+    },
+    {
+      "type": "trigger",
+      "name": "p_stock_update",
+      "sql": "CREATE TRIGGER p_stock_update BEFORE UPDATE ON p_stock BEGIN SELECT RAISE(ABORT,'Immutable ledger'); END"
+    }
+  ],
+  "rows": {
+    "p_doc": [
+      {
+        "tenant": "migration-test",
+        "id": "i",
+        "kind": "Sales Invoice",
+        "date": "2026-12-31",
+        "payload": "{\"command\":{\"doc\":\"i\",\"kind\":\"Sales Invoice\",\"date\":\"2026-12-31\",\"lines\":[{\"item\":\"SERVICE\",\"quantity\":\"1\",\"unitPrice\":\"100\"}],\"discount\":\"0\",\"included\":false},\"policy\":{\"taxRate\":1500,\"accounts\":{\"receivable\":\"AR\",\"payable\":\"AP\",\"cash\":\"Cash\",\"paymentAccount\":\"Cash\",\"revenue\":\"Revenue\",\"expense\":\"COGS\",\"outputTax\":\"Output VAT\",\"inputTax\":\"Input VAT\",\"inventory\":\"Inventory\"},\"items\":[{\"wholeUnit\":true,\"stock\":false}],\"currency\":\"SAR\"}}",
+        "result": "{\"id\":\"i\",\"kind\":\"Sales Invoice\",\"date\":\"2026-12-31\",\"calculation\":{\"subtotalMinor\":10000,\"discountMinor\":0,\"netMinor\":10000,\"taxMinor\":1500,\"totalMinor\":11500,\"lines\":[{\"amountMinor\":10000,\"netMinor\":10000,\"netRateMinor\":10000,\"unitMinor\":10000}]},\"gl\":[{\"account\":\"AR\",\"debit\":11500,\"credit\":0},{\"account\":\"Revenue\",\"debit\":0,\"credit\":10000},{\"account\":\"Output VAT\",\"debit\":0,\"credit\":1500}],\"ple\":{\"invoice\":\"i\",\"account\":\"AR\",\"amountMinor\":11500},\"stock\":null}",
+        "sealed": 1
+      },
+      {
+        "tenant": "migration-test",
+        "id": "receipt",
+        "kind": "Payment Entry",
+        "date": "2026-12-31",
+        "payload": "{\"doc\":\"receipt\",\"date\":\"2026-12-31\",\"invoice\":\"i\",\"amountMinor\":1000,\"accounts\":{\"receivable\":\"AR\",\"payable\":\"AP\",\"cash\":\"Cash\",\"paymentAccount\":\"Cash\",\"revenue\":\"Revenue\",\"expense\":\"COGS\",\"outputTax\":\"Output VAT\",\"inputTax\":\"Input VAT\",\"inventory\":\"Inventory\"}}",
+        "result": "{\"id\":\"receipt\",\"kind\":\"Payment Entry\",\"date\":\"2026-12-31\",\"gl\":[{\"account\":\"Cash\",\"debit\":1000,\"credit\":0},{\"account\":\"AR\",\"debit\":0,\"credit\":1000}],\"ple\":{\"invoice\":\"i\",\"account\":\"AR\",\"amountMinor\":-1000},\"stock\":null}",
+        "sealed": 1
+      },
+      {
+        "tenant": "migration-test",
+        "id": "adv",
+        "kind": "Customer Advance",
+        "date": "2026-12-31",
+        "payload": "{\"command\":{\"doc\":\"adv\",\"kind\":\"Customer Advance\",\"date\":\"2026-12-31\",\"direction\":\"Receive\",\"party\":\"C\",\"amountMinor\":3000},\"policy\":{\"currency\":\"SAR\",\"partyAccount\":\"AR\",\"paymentAccount\":\"Cash\"}}",
+        "result": "{\"id\":\"adv\",\"kind\":\"Customer Advance\",\"date\":\"2026-12-31\",\"direction\":\"Receive\",\"party\":\"C\",\"amountMinor\":3000,\"gl\":[{\"account\":\"Cash\",\"debit\":3000,\"credit\":0},{\"account\":\"AR\",\"debit\":0,\"credit\":3000}],\"ple\":{\"invoice\":\"adv\",\"account\":\"AR\",\"amountMinor\":-3000},\"stock\":null}",
+        "sealed": 1
+      },
+      {
+        "tenant": "migration-test",
+        "id": "alloc",
+        "kind": "Credit Allocation",
+        "date": "2026-12-31",
+        "payload": "{\"command\":{\"doc\":\"alloc\",\"kind\":\"Credit Allocation\",\"date\":\"2026-12-31\",\"direction\":\"Receive\",\"party\":\"C\",\"credit\":\"adv\",\"allocations\":[{\"invoice\":\"i\",\"amountMinor\":1000}]},\"policy\":{\"currency\":\"SAR\",\"partyAccount\":\"AR\"}}",
+        "result": "{\"id\":\"alloc\",\"kind\":\"Credit Allocation\",\"date\":\"2026-12-31\",\"direction\":\"Receive\",\"party\":\"C\",\"credit\":\"adv\",\"amountMinor\":1000,\"gl\":[],\"pleRows\":[{\"invoice\":\"adv\",\"account\":\"AR\",\"amountMinor\":1000},{\"invoice\":\"i\",\"account\":\"AR\",\"amountMinor\":-1000}],\"stock\":null}",
+        "sealed": 1
+      },
+      {
+        "tenant": "migration-test",
+        "id": "refund",
+        "kind": "Credit Refund",
+        "date": "2026-12-31",
+        "payload": "{\"command\":{\"doc\":\"refund\",\"kind\":\"Credit Refund\",\"date\":\"2026-12-31\",\"direction\":\"Pay\",\"party\":\"C\",\"amountMinor\":500,\"allocations\":[{\"credit\":\"adv\",\"amountMinor\":500}]},\"policy\":{\"currency\":\"SAR\",\"partyAccount\":\"AR\",\"paymentAccount\":\"Cash\"}}",
+        "result": "{\"id\":\"refund\",\"kind\":\"Credit Refund\",\"date\":\"2026-12-31\",\"direction\":\"Pay\",\"party\":\"C\",\"amountMinor\":500,\"gl\":[{\"account\":\"AR\",\"debit\":500,\"credit\":0},{\"account\":\"Cash\",\"debit\":0,\"credit\":500}],\"pleRows\":[{\"invoice\":\"adv\",\"account\":\"AR\",\"amountMinor\":500}],\"stock\":null}",
+        "sealed": 1
+      }
+    ],
+    "p_fifo": [],
+    "p_gl": [
+      {
+        "tenant": "migration-test",
+        "id": "i",
+        "idx": 0,
+        "account": "AR",
+        "debit": 11500,
+        "credit": 0
+      },
+      {
+        "tenant": "migration-test",
+        "id": "i",
+        "idx": 1,
+        "account": "Revenue",
+        "debit": 0,
+        "credit": 10000
+      },
+      {
+        "tenant": "migration-test",
+        "id": "i",
+        "idx": 2,
+        "account": "Output VAT",
+        "debit": 0,
+        "credit": 1500
+      },
+      {
+        "tenant": "migration-test",
+        "id": "receipt",
+        "idx": 0,
+        "account": "Cash",
+        "debit": 1000,
+        "credit": 0
+      },
+      {
+        "tenant": "migration-test",
+        "id": "receipt",
+        "idx": 1,
+        "account": "AR",
+        "debit": 0,
+        "credit": 1000
+      },
+      {
+        "tenant": "migration-test",
+        "id": "adv",
+        "idx": 0,
+        "account": "Cash",
+        "debit": 3000,
+        "credit": 0
+      },
+      {
+        "tenant": "migration-test",
+        "id": "adv",
+        "idx": 1,
+        "account": "AR",
+        "debit": 0,
+        "credit": 3000
+      },
+      {
+        "tenant": "migration-test",
+        "id": "refund",
+        "idx": 0,
+        "account": "AR",
+        "debit": 500,
+        "credit": 0
+      },
+      {
+        "tenant": "migration-test",
+        "id": "refund",
+        "idx": 1,
+        "account": "Cash",
+        "debit": 0,
+        "credit": 500
+      }
+    ],
+    "p_ple": [
+      {
+        "tenant": "migration-test",
+        "id": "i",
+        "invoice": "i",
+        "account": "AR",
+        "amount": 11500
+      },
+      {
+        "tenant": "migration-test",
+        "id": "receipt",
+        "invoice": "i",
+        "account": "AR",
+        "amount": -1000
+      },
+      {
+        "tenant": "migration-test",
+        "id": "adv",
+        "invoice": "adv",
+        "account": "AR",
+        "amount": -3000
+      },
+      {
+        "tenant": "migration-test",
+        "id": "alloc",
+        "invoice": "adv",
+        "account": "AR",
+        "amount": 1000
+      },
+      {
+        "tenant": "migration-test",
+        "id": "alloc",
+        "invoice": "i",
+        "account": "AR",
+        "amount": -1000
+      },
+      {
+        "tenant": "migration-test",
+        "id": "refund",
+        "invoice": "adv",
+        "account": "AR",
+        "amount": 500
+      }
+    ],
+    "p_return": [],
+    "p_return_line": [],
+    "p_stock": []
+  }
+}

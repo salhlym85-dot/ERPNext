@@ -1,3 +1,4 @@
+import {planPaymentReversal,REVERSIBLE_PAYMENTS} from './payment-reversal-plan.mjs';
 import {planPurchaseStockCost} from "./purchase-origin-store.mjs";
 import {allocateReceiptCost,purchaseCostCalculation,purchaseCreditCosts} from "./purchase-receipt-cost.mjs";
 import {allocatedBillingCalculation,remainingConsideration} from './allocated-consideration.mjs';
@@ -490,6 +491,46 @@ function migrateStockValueRows(db){
  for(const t of triggers)db.run(t.name==='p_doc_seal'?sealV14:t.sql);
  db.run('UPDATE p_schema_version SET version=14 WHERE slot=1');
 }
+// V15: a linked inverse of a sealed payment, never a free-form posting.
+const reversiblePaymentKinds=REVERSIBLE_PAYMENTS.map(k=>"'"+k+"'").join(',');
+const previousSealPredicate=sealV14.slice(sealV14.indexOf('WHEN')+4,sealV14.lastIndexOf(' BEGIN SELECT RAISE'));
+const reversalPredicate=`OLD.sealed<>0 OR NEW.sealed<>1 OR NEW.tenant<>OLD.tenant OR NEW.id<>OLD.id OR NEW.kind<>OLD.kind OR NEW.date<>OLD.date OR NEW.payload<>OLD.payload OR NEW.result<>OLD.result
+ OR json_valid(OLD.result)=0 OR json_valid(OLD.payload)=0
+ OR json_extract(OLD.result,'$.id') IS NOT OLD.id OR json_extract(OLD.result,'$.kind') IS NOT OLD.kind OR json_extract(OLD.result,'$.date') IS NOT OLD.date
+ OR json_extract(OLD.payload,'$.command.id') IS NOT OLD.id OR json_extract(OLD.payload,'$.command.date') IS NOT OLD.date OR json_extract(OLD.payload,'$.command.kind') IS NOT OLD.kind
+ OR json_extract(OLD.result,'$.original') IS NOT json_extract(OLD.payload,'$.command.original') OR json_extract(OLD.result,'$.reason') IS NOT json_extract(OLD.payload,'$.command.reason')
+ OR json_extract(OLD.payload,'$.policy.currency') IS NOT 'SAR' OR json_type(OLD.result,'$.reason') IS NOT 'text' OR length(trim(json_extract(OLD.result,'$.reason'))) NOT BETWEEN 1 AND 500
+ OR json_type(OLD.result,'$.gl') IS NOT 'array' OR json_type(OLD.result,'$.pleRows') IS NOT 'array' OR json_type(OLD.result,'$.ple') IS NOT NULL
+ OR json_type(OLD.result,'$.stock') NOT IN ('null') OR json_array_length(COALESCE(json_extract(OLD.result,'$.stocks'),'[]'))<>0 OR json_type(OLD.result,'$.returnLink') IS NOT NULL
+ OR NOT EXISTS(SELECT 1 FROM p_doc src WHERE src.tenant=OLD.tenant AND src.id=json_extract(OLD.result,'$.original') AND src.sealed=1 AND src.date<=OLD.date AND src.kind IN (${reversiblePaymentKinds})
+  AND src.kind IS json_extract(OLD.result,'$.originalKind') AND json_extract(OLD.result,'$.amountMinor') IS COALESCE(json_extract(src.result,'$.amountMinor'),ABS(json_extract(src.result,'$.ple.amountMinor')))
+  AND json_extract(OLD.result,'$.direction') IS CASE WHEN src.kind='Credit Allocation' THEN 'Allocation' WHEN COALESCE(json_extract(src.result,'$.direction'),json_extract(src.result,'$.paymentType'),'Receive')='Receive' THEN 'Pay' ELSE 'Receive' END)
+ OR json_type(OLD.result,'$.amountMinor') IS NOT 'integer' OR json_extract(OLD.result,'$.amountMinor')<=0
+ OR (SELECT COUNT(*) FROM p_stock WHERE tenant=OLD.tenant AND id=OLD.id)<>0 OR (SELECT COUNT(*) FROM p_fifo WHERE tenant=OLD.tenant AND id=OLD.id)<>0 OR (SELECT COUNT(*) FROM p_return WHERE tenant=OLD.tenant AND id=OLD.id)<>0 OR (SELECT COUNT(*) FROM p_return_line WHERE tenant=OLD.tenant AND id=OLD.id)<>0
+ OR (SELECT COUNT(*) FROM p_gl WHERE tenant=OLD.tenant AND id=OLD.id) IS NOT json_array_length(OLD.result,'$.gl')
+ OR (SELECT COUNT(*) FROM p_gl WHERE tenant=OLD.tenant AND id=json_extract(OLD.result,'$.original')) IS NOT json_array_length(OLD.result,'$.gl')
+ OR json_array_length(OLD.result,'$.gl') IS NOT CASE WHEN json_extract(OLD.result,'$.originalKind')='Credit Allocation' THEN 0 ELSE 2 END
+ OR EXISTS(SELECT 1 FROM p_gl g WHERE g.tenant=OLD.tenant AND g.id=OLD.id AND (NOT EXISTS(SELECT 1 FROM p_gl src WHERE src.tenant=g.tenant AND src.id=json_extract(OLD.result,'$.original') AND src.idx=g.idx AND src.account=g.account AND src.debit=g.credit AND src.credit=g.debit)
+  OR NOT EXISTS(SELECT 1 FROM json_each(OLD.result,'$.gl') j WHERE CAST(j.key AS INTEGER)=g.idx AND json_extract(j.value,'$.account') IS g.account AND json_extract(j.value,'$.debit') IS g.debit AND json_extract(j.value,'$.credit') IS g.credit)))
+ OR json_array_length(OLD.result,'$.pleRows') NOT BETWEEN 1 AND 101
+ OR (SELECT COUNT(*) FROM p_ple WHERE tenant=OLD.tenant AND id=OLD.id) IS NOT json_array_length(OLD.result,'$.pleRows')
+ OR (SELECT COUNT(*) FROM p_ple WHERE tenant=OLD.tenant AND id=json_extract(OLD.result,'$.original')) IS NOT json_array_length(OLD.result,'$.pleRows')
+ OR EXISTS(SELECT 1 FROM p_ple p WHERE p.tenant=OLD.tenant AND p.id=OLD.id AND (
+  NOT EXISTS(SELECT 1 FROM p_ple src WHERE src.tenant=p.tenant AND src.id=json_extract(OLD.result,'$.original') AND src.invoice=p.invoice AND src.account=p.account AND src.amount=-p.amount)
+  OR NOT EXISTS(SELECT 1 FROM json_each(OLD.result,'$.pleRows') j WHERE json_extract(j.value,'$.invoice') IS p.invoice AND json_extract(j.value,'$.account') IS p.account AND json_extract(j.value,'$.amountMinor') IS p.amount)
+  OR NOT EXISTS(SELECT 1 FROM p_ple initial JOIN p_doc target ON target.tenant=initial.tenant AND target.id=initial.id AND target.sealed=1 WHERE initial.tenant=p.tenant AND initial.id=p.invoice AND initial.invoice=p.invoice AND initial.account=p.account
+    AND (SELECT SUM(q.amount) FROM p_ple q WHERE q.tenant=p.tenant AND q.invoice=p.invoice) BETWEEN MIN(initial.amount,0) AND MAX(initial.amount,0)
+    AND (SELECT SUM(q.amount) FROM p_ple q WHERE q.tenant=p.tenant AND q.invoice=p.invoice)-p.amount BETWEEN MIN(initial.amount,0) AND MAX(initial.amount,0))
+  OR EXISTS(SELECT 1 FROM p_ple q JOIN p_doc d ON d.tenant=q.tenant AND d.id=q.id AND d.sealed=1 WHERE q.tenant=p.tenant AND q.invoice=p.invoice AND d.date>OLD.date)
+ ))
+`;
+const sealV15=`CREATE TRIGGER p_doc_seal BEFORE UPDATE ON p_doc WHEN (OLD.kind<>'Payment Reversal' AND (${previousSealPredicate})) OR (OLD.kind='Payment Reversal' AND (${reversalPredicate})) BEGIN SELECT RAISE(ABORT,'Invalid journal seal'); END`;
+const reversalIndex="CREATE UNIQUE INDEX p_payment_reversal_original ON p_doc(tenant,json_extract(result,'$.original')) WHERE kind='Payment Reversal'";
+function migratePaymentReversal(db){
+ const predicate=sealV14.slice(sealV14.indexOf(' OR json_valid(OLD.result)'),sealV14.lastIndexOf(' BEGIN SELECT RAISE')).replaceAll('OLD.','migrated_doc.');
+ OK(db.rows(`SELECT migrated_doc.id FROM p_doc migrated_doc WHERE migrated_doc.sealed<>1 OR migrated_doc.kind='Payment Reversal'${predicate} LIMIT 1`).length===0,'Existing v14 posting snapshot failed migration integrity check');
+ db.run('DROP TRIGGER p_doc_seal');db.run(sealV15);db.run(reversalIndex);db.run('UPDATE p_schema_version SET version=15 WHERE slot=1');
+}
 const priceNoteKinds="'Sales Credit Note','Sales Debit Note','Purchase Credit Note','Purchase Debit Note'";
 const priceNoteSeal=`CREATE TRIGGER p_price_note_seal BEFORE UPDATE ON p_doc WHEN OLD.kind IN (${priceNoteKinds}) AND (
  OLD.sealed<>0 OR NEW.sealed<>1
@@ -608,8 +649,9 @@ export function initializePosting(db){
  const versionResult=(()=>{
   db.run('CREATE TABLE IF NOT EXISTS p_schema_version(slot INTEGER PRIMARY KEY CHECK(slot=1),version INTEGER NOT NULL CHECK(version>0)) STRICT');
   const version=db.rows('SELECT version FROM p_schema_version WHERE slot=1')[0]?.version;
-  OK(version===undefined||version===1||version===2||version===3||version===4||version===5||version===6||version===7||version===8||version===9||version===10||version===postingVersion||version===12||version===13||version===14,'Unsupported posting schema version');
+  OK(version===undefined||version===1||version===2||version===3||version===4||version===5||version===6||version===7||version===8||version===9||version===10||version===postingVersion||version===12||version===13||version===14||version===15,'Unsupported posting schema version');
   const actual=()=>db.rows("SELECT sql FROM sqlite_master WHERE type='trigger' AND name='p_doc_seal'")[0]?.sql;
+  if(version===15){OK(actual()===sealV15&&db.rows("SELECT sql FROM sqlite_master WHERE type='index' AND name='p_payment_reversal_original'")[0]?.sql===reversalIndex,'Payment reversal integrity guard mismatch');return version;}
   if(version===14){OK(actual()===sealV14,'Posting seal definition mismatch');return version;}
   if(version===13){OK(actual()===sealV13,'Posting seal definition mismatch');return version;}
   if(version===12){OK(actual()===sealV12,'Posting seal definition mismatch');return version;}
@@ -642,8 +684,9 @@ export function initializePosting(db){
  if(versionResult===11)migratePriceNoteAllocation(db);
  if(versionResult<13)migrateExactTransfer(db);
  if(versionResult<14)migrateStockValueRows(db);
+ if(versionResult<15)migratePaymentReversal(db);
  initializePriceNoteGuard(db);initializeAllocatedBillingGuard(db);initializePurchaseCostGuard(db);
- return 14;
+ return 15;
  });
 }
 function authority(a,cap,date){
@@ -665,7 +708,7 @@ function existing(db,a,doc,payload){
 function persist(db,a,doc,kind,date,payload,result){
  if(result.returnLink)assertPriceNoteReturnCompatible(db,a,result);
  const debit=result.gl.reduce((n,r)=>add(n,r.debit),0),credit=result.gl.reduce((n,r)=>add(n,r.credit),0);
- OK(debit===credit&&(debit>0||(kind==="Credit Allocation"||['Stock Entry','Delivery Note','Purchase Receipt','Delivery Return','Purchase Receipt Return'].includes(kind)&&result.valueMinor===0&&(result.originalValueMinor??0)===0||kind==="Stock Entry"&&result.purpose==="Material Transfer")&&result.gl.length===0),"Unbalanced journal");
+ OK(debit===credit&&(debit>0||(kind==="Credit Allocation"||kind==="Payment Reversal"&&result.originalKind==="Credit Allocation"||['Stock Entry','Delivery Note','Purchase Receipt','Delivery Return','Purchase Receipt Return'].includes(kind)&&result.valueMinor===0&&(result.originalValueMinor??0)===0||kind==="Stock Entry"&&result.purpose==="Material Transfer")&&result.gl.length===0),"Unbalanced journal");
  db.run("INSERT INTO p_doc VALUES(?,?,?,?,?,?,0)",a.tenant,doc,kind,date,payload,JSON.stringify(result));
  result.gl.forEach((r,i)=>db.run("INSERT INTO p_gl VALUES(?,?,?,?,?,?)",a.tenant,doc,i,r.account,r.debit,r.credit));
  OK(!(result.ple&&result.pleRows),'Invalid payment ledger shape');
@@ -682,6 +725,22 @@ function persist(db,a,doc,kind,date,payload,result){
  }
  db.run("UPDATE p_doc SET sealed=1 WHERE tenant=? AND id=?",a.tenant,doc);
  return {...result,replayed:false};
+}
+export function postReferencePaymentReversal(db,a,command){
+ authority(a,'payment:reverse',command.date);currency(a);
+ OK(command&&Object.keys(command).sort().join(',')==='date,id,original,reason'&&id(command.id)&&id(command.original)&&command.id!==command.original&&typeof command.reason==='string'&&command.reason===command.reason.trim()&&command.reason.length>=1&&command.reason.length<=500&&!/[\u0000-\u001f\u007f]/.test(command.reason),'Invalid payment reversal command');
+ const payload=JSON.stringify({command:{id:command.id,kind:'Payment Reversal',date:command.date,original:command.original,reason:command.reason},policy:{currency:a.currency}});
+ return db.transaction(()=>{
+  const prior=existing(db,a,command.id,payload);if(prior)return prior;
+  const source=db.rows('SELECT * FROM p_doc WHERE tenant=? AND id=? AND sealed=1',a.tenant,command.original)[0];
+  OK(source&&REVERSIBLE_PAYMENTS.includes(source.kind),'Invalid payment reversal source');
+  OK(!db.rows("SELECT 1 FROM p_doc WHERE tenant=? AND kind='Payment Reversal' AND json_extract(result,'$.original')=?",a.tenant,source.id).length,'Payment already reversed');
+  const r=JSON.parse(source.result),gl=db.rows('SELECT account,debit,credit FROM p_gl WHERE tenant=? AND id=? ORDER BY idx',a.tenant,source.id),pleRows=db.rows('SELECT invoice,account,amount amountMinor FROM p_ple WHERE tenant=? AND id=? ORDER BY invoice',a.tenant,source.id);
+  const lookup=invoice=>{const target=db.rows('SELECT d.sealed,d.date,p.account,p.amount initialMinor,(SELECT SUM(q.amount) FROM p_ple q WHERE q.tenant=d.tenant AND q.invoice=d.id) currentMinor FROM p_doc d JOIN p_ple p ON p.tenant=d.tenant AND p.id=d.id AND p.invoice=d.id WHERE d.tenant=? AND d.id=?',a.tenant,invoice)[0];OK(!db.rows('SELECT 1 FROM p_ple p JOIN p_doc d ON d.tenant=p.tenant AND d.id=p.id WHERE p.tenant=? AND p.invoice=? AND d.sealed=1 AND d.date>? LIMIT 1',a.tenant,invoice,command.date).length,'Reversal date precedes a later settlement');return target;};
+  const p=planPaymentReversal({...source,amountMinor:r.amountMinor??Math.abs(r.ple?.amountMinor),gl,pleRows},command.date,lookup);
+  const direction=source.kind==='Credit Allocation'?'Allocation':(r.direction??r.paymentType??'Receive')==='Receive'?'Pay':'Receive';
+  return persist(db,a,command.id,'Payment Reversal',command.date,payload,{id:command.id,kind:'Payment Reversal',date:command.date,original:source.id,originalKind:source.kind,reason:command.reason,direction,...p,stock:null});
+ });
 }
 function line(acc,debit,credit){cents(debit);cents(credit);OK((debit>0)!==(credit>0),"Zero or contradictory posting");return {account:acc,debit,credit};}
 function appendInvoiceGL(gl,a,calc,sales,stockPurchaseMinor,party,vat){

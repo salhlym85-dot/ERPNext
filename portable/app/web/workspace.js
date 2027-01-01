@@ -1,10 +1,10 @@
-import {newPaymentUI,paymentQueryFor,renderPaymentScreen,clearPaymentDraft} from './payment-screen.mjs?v=1';
+import {newPaymentUI,paymentQueryFor,renderPaymentScreen,clearPaymentDraft} from './payment-screen.mjs?v=2';
 import {renderBankScreen} from './bank-screen.mjs?v=2';
-import {newAccountingUI,accountingQueryFor,renderAccountingScreen} from './accounting-screen.mjs?v=2';
+import {newAccountingUI,accountingQueryFor,renderAccountingScreen} from './accounting-screen.mjs?v=3';
 import {newPOSUI,renderPOSScreen} from "./pos-screen.mjs?v=2";
 import {renderInventoryScreen,newInventoryUI,inventoryQueryFor} from './inventory-screen.mjs?v=1';
 'use strict';
-import {submissionCoordinator,FISCAL_PATHS} from './submission-state.mjs?v=fiscal9';
+import {submissionCoordinator,FISCAL_PATHS} from './submission-state.mjs?v=fiscal10';
 import {modules,tradeTypes,tradeStatus,overview} from './overview.mjs';
 const $=id=>document.getElementById(id),root=$('screen');
 const E=(tag,text,cls)=>{const n=document.createElement(tag);if(text!==undefined&&text!==null)n.textContent=text;if(cls)n.className=cls;return n;};
@@ -14,7 +14,7 @@ const field=(name,label,value='',type='text')=>{const w=E('label',label),i=E('in
 const select=(name,label,options,value)=>{const w=E('label',label),i=E('select');i.name=name;i.required=true;for(const [v,t] of options){const o=E('option',t);o.value=v;i.append(o);}if(value!==undefined)i.value=value;w.append(i);return w;};
 const money=n=>n==null?'—':new Intl.NumberFormat('en-SA',{style:'currency',currency:'SAR'}).format(n/100);
 const labels={home:'الرئيسية',...Object.fromEntries(modules.map(([key,label])=>[key,label]))};
-const kind={'Sales Invoice':'فاتورة مبيعات','Purchase Invoice':'فاتورة مشتريات','Sales Return':'مرتجع مبيعات','Purchase Return':'مرتجع مشتريات','Sales Credit Note':'إشعار دائن','Sales Debit Note':'إشعار مدين','Purchase Credit Note':'إشعار دائن من المورد','Purchase Debit Note':'إشعار مدين من المورد','Delivery Note':'إذن تسليم','Delivery Return':'مرتجع تسليم','Purchase Receipt':'إذن استلام','Purchase Receipt Return':'مرتجع استلام','Supplier Advance':'دفعة مقدمة لمورد','Allocated Payment':'سند موزع','Credit Allocation':'تسوية رصيد دائن','Credit Refund':'استرداد رصيد دائن','Customer Advance':'دفعة مقدمة','Payment Entry':'سند قبض'};
+const kind={'Sales Invoice':'فاتورة مبيعات','Purchase Invoice':'فاتورة مشتريات','Sales Return':'مرتجع مبيعات','Purchase Return':'مرتجع مشتريات','Sales Credit Note':'إشعار دائن','Sales Debit Note':'إشعار مدين','Purchase Credit Note':'إشعار دائن من المورد','Purchase Debit Note':'إشعار مدين من المورد','Delivery Note':'إذن تسليم','Delivery Return':'مرتجع تسليم','Purchase Receipt':'إذن استلام','Purchase Receipt Return':'مرتجع استلام','Supplier Advance':'دفعة مقدمة لمورد','Allocated Payment':'سند موزع','Credit Allocation':'تسوية رصيد دائن','Credit Refund':'استرداد رصيد دائن','Customer Advance':'دفعة مقدمة','Payment Reversal':'تصحيح سند','Payment Entry':'سند قبض'};
 const roles={owner:'مالك المنشأة',accountant:'محاسب',sales:'موظف مبيعات',purchasing:'موظف مشتريات',viewer:'عرض فقط'};
 const accountingUI=newAccountingUI(),paymentUI=newPaymentUI();
 let state,view='home',draft=null,detail=null,message='',busy=false,noticeGeneration=0,loading=false,coordinator=null,completion=null,storageProblem=false,nonFiscalRefresh=false,capacityInfo=null,capacityLoading=false,homeScope='period',searchGeneration=0,searchTimer=null;
@@ -401,7 +401,7 @@ function backupPanel(recover=false){
   return section('استعادة نسخة محفوظة',E('p','الاستعادة لمساحة جديدة فارغة فقط، ولا تستبدل أي بيانات. لن تتغير بيانات الحساب والمستخدمين، ولا يُستعاد مفتاح الدخول. يدعم الاستيراد المرحلي حتى 16 ميغابايت من البيانات غير المشفرة، ويمكن إعادة المحاولة دون تكرار السجلات.'),status,form([file,pass],async(_,f)=>{
    if(busy)return;busy=true;const b=f.querySelector('button[type=submit]');b.disabled=true;
    try{const {uploadRecoveryArchive,RESTORE_MAX_ENCRYPTED}=await import('/restore-client.mjs');const chosen=f.elements.archive.files[0];if(!chosen||chosen.size>RESTORE_MAX_ENCRYPTED)throw Error('حجم ملف الاستعادة يتجاوز الحد الحالي');status.textContent='جارٍ فك التشفير والتحقق من البيانات…';
-    const {decryptWorkspaceArchive}=await import('/archive-crypto.mjs'),raw=await decryptWorkspaceArchive(await chosen.text(),passInput.value);passInput.value='';
+    const {decryptWorkspaceArchive}=await import('/archive-crypto.mjs?v=49'),raw=await decryptWorkspaceArchive(await chosen.text(),passInput.value);passInput.value='';
     const result=await uploadRecoveryArchive(raw,api,(done,total)=>{status.textContent='جارٍ نقل أجزاء النسخة والتحقق منها: '+done+' / '+total;});status.textContent='تمت الاستعادة بنجاح. جارٍ تحديث الشاشة…';try{await load();}catch{nonFiscalRefresh=true;showPending();status.textContent='تمت الاستعادة بنجاح، لكن تعذر تحديث الشاشة. استخدم زر التحديث، ولا تُعد الاستيراد.';return;}view='home';message='تمت الاستعادة والتحقق من '+result.result.restored+' مستند؛ لم تتغير مساحة المصدر';draw();
    }catch(e){status.textContent='تعذرت الاستعادة: '+e.message;}finally{passInput.value='';busy=false;b.disabled=false;}
   },'استعادة والتحقق'),btn('إلغاء جلسة استعادة معلقة',async()=>{if(busy||!confirm('إلغاء الأجزاء المرفوعة من محاولة الاستعادة فقط؟ لن تحذف هذه العملية أي بيانات أعمال.'))return;try{await api('restore-stage-abort',{});status.textContent='تم إلغاء جلسة الاستعادة المعلقة.';}catch(e){status.textContent='تعذر إلغاء الجلسة: '+e.message;}}));
@@ -410,7 +410,7 @@ function backupPanel(recover=false){
  return section('نسخة احتياطية مشفرة',E('p','تحفظ جميع سجلات هذه المساحة دون مفاتيح الدخول. التشفير على متصفحك؛ احتفظ بعبارة الحماية والملف في مكانين آمنين. الاستعادة المرحلية إلى حساب مالك جديد فارغ متاحة للنسخ حتى 16 ميغابايت.'),status,form([pass,repeat],async(v,f)=>{
   if(busy)return;busy=true;const b=f.querySelector('button[type=submit]');b.disabled=true;
   try{if(v.passphrase!==v.repeat)throw Error('عبارتا الحماية غير متطابقتين');status.textContent='جارٍ إعداد النسخة والتحقق…';const res=await fetch('/api/export');if(!res.ok)throw Error('تعذر تصدير البيانات');
-   const raw=await res.text(),{encryptWorkspaceArchive}=await import('/archive-crypto.mjs'),encrypted=await encryptWorkspaceArchive(raw,v.passphrase),url=URL.createObjectURL(new Blob([encrypted],{type:'application/json'}));const link=E('a');link.href=url;link.download='NEXT-'+new Date().toISOString().slice(0,10)+'.nextbackup';document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),2000);status.textContent='تم إعداد النسخة المشفرة وتنزيلها. احتفظ بها وعبارة الحماية.';
+   const raw=await res.text(),{encryptWorkspaceArchive}=await import('/archive-crypto.mjs?v=49'),encrypted=await encryptWorkspaceArchive(raw,v.passphrase),url=URL.createObjectURL(new Blob([encrypted],{type:'application/json'}));const link=E('a');link.href=url;link.download='NEXT-'+new Date().toISOString().slice(0,10)+'.nextbackup';document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),2000);status.textContent='تم إعداد النسخة المشفرة وتنزيلها. احتفظ بها وعبارة الحماية.';
   }catch(e){status.textContent='تعذر إنشاء النسخة: '+e.message;}finally{passInput.value='';repeat.querySelector('input').value='';busy=false;b.disabled=false;}
  },'تنزيل نسخة مشفرة'));
 }

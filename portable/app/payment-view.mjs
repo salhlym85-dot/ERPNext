@@ -10,7 +10,7 @@ const sum=(rows,f)=>rows.reduce((a,r)=>safe(a+safe(f(r))),0);
 const batches=50;
 const invoices=['Sales Invoice','Sales Debit Note','Purchase Invoice','Purchase Debit Note'];
 const credits=['Sales Return','Sales Credit Note','Customer Advance','Purchase Return','Purchase Credit Note','Supplier Advance'];
-const voucherKinds=['Payment Entry','Allocated Payment','Credit Allocation','Credit Refund','Customer Advance','Supplier Advance'];
+const voucherKinds=['Payment Entry','Allocated Payment','Credit Allocation','Credit Refund','Customer Advance','Supplier Advance','Payment Reversal'];
 const quoted=a=>a.map(x=>"'"+x+"'").join(',');
 // Materialize the finite POS identity set once instead of a correlated scan
 // of every refund's JSON for every commercial document.
@@ -32,14 +32,17 @@ export function paymentVisibility(db,a){
  return {sides,allows:(id,kind)=>sides.includes(kind)&&(!scope||branchScopeAllows(a,businessDocumentBranches(scope,a,id)))};
 }
 function voucherDirection(r){return r.kind==='Credit Allocation'?'Allocation':r.direction;}
-function rowMatches(r,q){return (!q.party||r.partyCode===q.party)&&(!q.query||[r.id,r.partyCode,r.partyName,r.kind,r.original].some(x=>String(x??'').toLowerCase().includes(q.query)));}
+const names={'Payment Entry':'سند قبض صرف','Allocated Payment':'سند قبض صرف موزع','Credit Allocation':'تسوية تخصيص رصيد دائن','Credit Refund':'رد استرداد رصيد','Customer Advance':'دفعة مقدمة عميل','Supplier Advance':'دفعة مقدمة مورد','Payment Reversal':'تصحيح سند عكس إلغاء','Sales Invoice':'فاتورة مبيعات','Purchase Invoice':'فاتورة مشتريات','Sales Debit Note':'إشعار مدين','Purchase Debit Note':'إشعار مدين','Sales Credit Note':'إشعار دائن','Purchase Credit Note':'إشعار دائن','Sales Return':'مرتجع مبيعات','Purchase Return':'مرتجع مشتريات'};
+const normal=v=>String(v??'').normalize('NFKD').replace(/[\u064B-\u065F\u0670]/g,'').replace(/[أإآ]/g,'ا').replace(/[٠-٩]/g,n=>String(n.charCodeAt(0)-1632)).toLowerCase();
+function rowMatches(r,q){return (!q.party||r.partyCode===q.party)&&(!q.query||[r.id,r.partyCode,r.partyName,r.kind,r.original,r.reversedBy,names[r.kind],r.direction==='Receive'?'قبض':r.direction==='Pay'?'صرف':'تسوية'].some(x=>normal(x).includes(normal(q.query))));}
+
 function page(rows,q,all){const count=rows.length,pages=Math.max(1,Math.ceil(count/batches)),page=Math.min(pages,q.page);return {rows:all?rows:rows.slice((page-1)*batches,page*batches),count,pages,page};}
 export function paymentDirectory(db,a,c,v,all=false){
  const q=paymentQuery(v,c),scope=paymentVisibility(db,a),sides=scope.sides.filter(s=>q.side==='All'||q.side===s);
  ok(scope.sides.length&&sides.length,'Permission denied');
  const params=[a.tenant,JSON.stringify(sides),...Array(5).fill(a.tenant)],base=`FROM p_doc d JOIN w_meta m ON m.tenant=d.tenant AND m.id=d.id WHERE d.tenant=? AND m.party_kind IN(SELECT value FROM json_each(?)) AND d.sealed=1 AND ${nonPOS}`;
  const partyFields="m.party_code partyCode,m.party_kind partyKind,json_extract(m.party_json,'$.name') partyName";
- const vouchers=db.rows(`SELECT d.id,d.kind,d.date,${partyFields},COALESCE(json_extract(d.result,'$.direction'),json_extract(d.result,'$.paymentType'),CASE WHEN d.kind='Payment Entry' THEN 'Receive' END) direction,COALESCE(json_extract(d.result,'$.amountMinor'),ABS(json_extract(d.result,'$.ple.amountMinor'))) amountMinor,COALESCE(json_extract(d.result,'$.original'),json_extract(d.result,'$.ple.invoice'),json_extract(d.result,'$.credit')) original,m.actor,m.created ${base} AND d.kind IN(${quoted(voucherKinds)}) AND d.date>=? AND d.date<=? ORDER BY d.date DESC,d.id DESC`,...params,q.from,q.to).filter(r=>scope.allows(r.id,r.partyKind)).map(r=>({...r,amountMinor:safe(r.amountMinor),direction:voucherDirection(r)}));
+ const vouchers=db.rows(`SELECT d.id,d.kind,d.date,${partyFields},COALESCE(json_extract(d.result,'$.direction'),json_extract(d.result,'$.paymentType'),CASE WHEN d.kind='Payment Entry' THEN 'Receive' END) direction,COALESCE(json_extract(d.result,'$.amountMinor'),ABS(json_extract(d.result,'$.ple.amountMinor'))) amountMinor,COALESCE(json_extract(d.result,'$.original'),json_extract(d.result,'$.ple.invoice'),json_extract(d.result,'$.credit')) original,json_extract(d.result,'$.reason') reason,(SELECT z.id FROM p_doc z WHERE z.tenant=d.tenant AND z.kind='Payment Reversal' AND z.sealed=1 AND json_extract(z.result,'$.original')=d.id) reversedBy,m.actor,m.created ${base} AND d.kind IN(${quoted(voucherKinds)}) AND d.date>=? AND d.date<=? ORDER BY d.date DESC,d.id DESC`,...params,q.from,q.to).filter(r=>scope.allows(r.id,r.partyKind)).map(r=>({...r,amountMinor:safe(r.amountMinor),direction:voucherDirection(r)}));
  const asOf=q.tab==='compose'?'9999-12-31':q.asOf;
  const open=db.rows(`WITH balances AS MATERIALIZED(SELECT p.invoice,SUM(p.amount) balanceMinor FROM p_ple p JOIN p_doc e ON e.tenant=p.tenant AND e.id=p.id WHERE p.tenant=? AND e.sealed=1 AND e.date<=? GROUP BY p.invoice)
  SELECT d.id,d.kind,d.date,${partyFields},COALESCE(json_extract(d.result,'$.calculation.totalMinor'),json_extract(d.result,'$.amountMinor')) amountMinor,COALESCE(b.balanceMinor,0) balanceMinor
@@ -51,5 +54,5 @@ export function paymentDirectory(db,a,c,v,all=false){
  const directory=db.rows('SELECT code,kind,name FROM w_party WHERE tenant=? AND kind IN(SELECT value FROM json_each(?)) ORDER BY name,code',a.tenant,JSON.stringify(scope.sides));
  const selectedParty=q.party?directory.find(r=>r.code===q.party&&(q.side==='All'||q.side===r.kind)):null;
  const compose=q.tab==='compose'&&selectedParty?open.filter(r=>r.partyCode===selectedParty.code&&r.partyKind===selectedParty.kind&&r.balanceMinor!==0&&rowMatches(r,q)):[];
- return {query:q,sides:scope.sides,summary:{customers:bySide('Customer'),suppliers:bySide('Supplier'),receivedMinor:sum(vouchers.filter(r=>r.direction==='Receive'),r=>r.amountMinor),paidMinor:sum(vouchers.filter(r=>r.direction==='Pay'),r=>r.amountMinor),allocatedMinor:sum(vouchers.filter(r=>r.direction==='Allocation'),r=>r.amountMinor)},history:page(history,q,all),aging:page(aging,q,all),parties:directory,selectedParty,compose:page(compose,q,all)};
+ return {query:q,sides:scope.sides,summary:{customers:bySide('Customer'),suppliers:bySide('Supplier'),receivedMinor:sum(history.filter(r=>r.direction==='Receive'),r=>r.amountMinor),paidMinor:sum(history.filter(r=>r.direction==='Pay'),r=>r.amountMinor),allocatedMinor:sum(history.filter(r=>r.direction==='Allocation'),r=>r.kind==='Payment Reversal'?-r.amountMinor:r.amountMinor),reversalCount:history.filter(r=>r.kind==='Payment Reversal').length},history:page(history,q,all),aging:page(aging,q,all),parties:directory,selectedParty,compose:page(compose,q,all)};
 }

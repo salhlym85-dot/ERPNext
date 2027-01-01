@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {nodeStore} from '../src/node-store.mjs';
-import {initializeWorkspace,saveCompany,saveParty,saveItem,issueStockEntry,createWorkspacePOSTerminal,setWorkspacePOSPrice,openWorkspacePOSShift,postWorkspacePOSSale,postWorkspacePOSRefund,closeWorkspacePOSShift,readWorkspacePOS,workspaceState,workspaceExport,restoreWorkspace,issueAllocatedPayment,issueCreditRefund,issueCreditAllocation,postWorkspacePOSSettlement,workspacePrint,workspacePOSRefundQuote} from '../app/workspace.mjs';
+import {initializeWorkspace,saveCompany,saveParty,saveItem,issueStockEntry,createWorkspacePOSTerminal,setWorkspacePOSPrice,openWorkspacePOSShift,postWorkspacePOSSale,postWorkspacePOSRefund,closeWorkspacePOSShift,readWorkspacePOS,workspaceState,workspaceExport,restoreWorkspace,issuePaymentReversal,issueAllocatedPayment,issueCreditRefund,issueCreditAllocation,postWorkspacePOSSettlement,workspacePrint,workspacePOSRefundQuote} from '../app/workspace.mjs';
 const a={tenant:'WS-00000001-0000-4000-8000-000000000000',login:'owner',role:'owner'},b={...a,tenant:'WS-00000002-0000-4000-8000-000000000000'},cashier={...a,login:'cashier',role:'sales'},date='2026-12-01';
 test('credit-only and mixed POS, account credit after later collection, replay and restore',()=>{
  const db=nodeStore();try{
@@ -22,7 +22,7 @@ test('credit-only and mixed POS, account credit after later collection, replay a
  assert.equal(workspacePOSRefundQuote(db,cashier,{shift:shift.id,sale:sale.id,lines:refund.lines}).totalMinor,11500);const r=postWorkspacePOSRefund(db,a,refund);assert.equal(bal(sale.invoice),6500);assert.equal(bal(r.credit),0);assert.equal(JSON.parse(r.result).payments[0].appliedMinor,11500);
  // Later collection of part of the outstanding credit, then mixed return:
  const collection={requestId:'collect',shift:shift.id,record:sale.id,direction:'Collect',method:'CASH',amountMinor:4000,reason:'Receipt of balance'};const collected=postWorkspacePOSSettlement(db,cashier,collection);assert.equal(postWorkspacePOSSettlement(db,cashier,collection).replayed,true);assert.match(workspacePrint(db,cashier,collected.id),/40.00/);
- assert.equal(bal(sale.invoice),2500);
+ assert.equal(bal(sale.invoice),2500);assert.throws(()=>issuePaymentReversal(db,a,{requestId:'reverse-pos-bypass',original:collected.document,date,reason:'No ordinary correction'}),/Permission denied/);assert.equal(bal(sale.invoice),2500);
  const r2=postWorkspacePOSRefund(db,a,{...refund,requestId:'refund2',payments:[{method:'CASH',amountMinor:5000},{method:'CREDIT',amountMinor:6500}]});
  assert.equal(bal(sale.invoice),0);assert.equal(bal(r2.credit),-4000);assert.equal(JSON.parse(r2.result).payments[1].appliedMinor,2500);assert.equal(JSON.parse(r2.result).payments[1].onAccountMinor,4000);
  const payout={requestId:'refund-later',shift:shift.id,record:r2.id,direction:'Payout',method:'CASH',amountMinor:4000,reason:'Account refund'};assert.throws(()=>postWorkspacePOSSettlement(db,cashier,payout),/Permission/);postWorkspacePOSSettlement(db,a,payout);

@@ -76,6 +76,7 @@ export function businessDocumentBranches(db,a,id,seen=new Set()){
   if(m){const lines=JSON.parse(m.lines_json),mapped=serviceAttribution(db,a,'Document',id)??(r.original?serviceAttribution(db,a,'Document',r.original):null)??(r.billingOrder?serviceAttribution(db,a,'Trade',r.billingOrder):null);if(lines.length)fields.push(lineBranches(db,a,lines,mapped?.branch??'MAIN'));}
   return fields.length?combine(fields):['MAIN'];
  }
+ if(d.kind==='Payment Reversal')return businessDocumentBranches(db,a,r.original,path);
  if(['Customer Advance','Supplier Advance'].includes(d.kind))return [serviceAttribution(db,a,'Document',id)?.branch??'MAIN'];
  if(['Payment Entry','Allocated Payment','Credit Allocation','Credit Refund'].includes(d.kind)){
   const pos=row(db,a,'ps_payment','id',id)??db.rows('SELECT shift FROM ps_settlement WHERE tenant=? AND document=?',a.tenant,id)[0]??db.rows("SELECT x.shift FROM ps_refund x,json_each(x.result,'$.payments') p WHERE x.tenant=? AND json_extract(p.value,'$.kind')='Credit' AND json_extract(p.value,'$.id')=?",a.tenant,id)[0];if(pos)return shiftBranches(db,a,pos.shift);
@@ -125,6 +126,7 @@ export function enforceBranchScope(db,a,path,v){
  }else if(['reservation','fulfillment','trade-invoice','service-progress','purchase-progress'].includes(path))branches=tradeBranches(db,a,v?.order);
  else if(['return','price-note','physical-return','fulfillment-credit'].includes(path))branches=businessDocumentBranches(db,a,v?.original);
  else if(['receipt','supplier-payment'].includes(path))branches=businessDocumentBranches(db,a,v?.invoice);
+ else if(path==='payment-reverse')branches=businessDocumentBranches(db,a,v?.original);
  else if(path==='allocated-payment'||path==='credit-allocation'||path==='credit-refund'){
   require(Array.isArray(v?.allocations)&&v.allocations.length>0&&v.allocations.length<=100);
   const refs=v.allocations.map(l=>path==='credit-refund'?l.credit:l.invoice);
@@ -190,4 +192,4 @@ export function projectBranchCarts(db,a,state){
  return {...state,carts,kitchens:state.kitchens.filter(k=>ids.has(k.cart)),tables:state.tables.filter(t=>terminals.has(t.terminal))};
 }
 
-export const BRANCH_SCOPE_ROUTES=Object.freeze(['state','branches','branch-stock','settings-read','settings-save','settings-history','message-recipients','messages','message-send','message-mark','notes','note-create','note-revise','notifications','notification-mark','pos-read','pos-carts','invoice','trade','stock-entry','stock-count','reservation','fulfillment','trade-invoice','service-progress','purchase-progress','return','price-note','physical-return','fulfillment-credit','receipt','supplier-payment','allocated-payment','credit-allocation','credit-refund','advance','print','pos-price','pos-open','pos-table','pos-sale','pos-drawer','pos-settlement','pos-close','pos-cart','pos-refund','pos-cart-revise','pos-cart-checkout','pos-cart-cancel','pos-kitchen']);
+export const BRANCH_SCOPE_ROUTES=Object.freeze(['state','branches','branch-stock','settings-read','settings-save','settings-history','message-recipients','messages','message-send','message-mark','notes','note-create','note-revise','notifications','notification-mark','pos-read','pos-carts','invoice','trade','stock-entry','stock-count','reservation','fulfillment','trade-invoice','service-progress','purchase-progress','return','price-note','physical-return','fulfillment-credit','receipt','supplier-payment','allocated-payment','credit-allocation','credit-refund','payment-reverse','advance','print','pos-price','pos-open','pos-table','pos-sale','pos-drawer','pos-settlement','pos-close','pos-cart','pos-refund','pos-cart-revise','pos-cart-checkout','pos-cart-cancel','pos-kitchen']);

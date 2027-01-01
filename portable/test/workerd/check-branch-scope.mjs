@@ -38,7 +38,7 @@ try{
  for(const [id,tag] of [[eastInvoice.id,'EAST'],[westInvoice.id,'WEST']])notes.push((await data('note-create',{requestId:'note-'+tag,visibility:'Team',referenceType:'Document',referenceId:id,title:tag+' note',body:'Branch evidence'},a.cookie)).result);
  const prior=await data('settings-read',{},a.cookie);await data('settings-save',{requestId:'alerts',scope:'company',expectedRevision:0,value:{...prior.company.value,alerts:{...prior.company.value.alerts,stockLow:true,stockThreshold:10}}},a.cookie);
  const nq={includeMuted:false,includeDismissed:false};const pre=await data('notifications',nq,e);const westNotice=pre.entries.find(n=>n.business?.target.warehouse==='WEST-W');assert.ok(westNotice);
- const profile={requestId:'east-role',code:'EAST-ROLE',expectedRevision:0,nameAr:'موظف الشرق',nameEn:'East clerk',baseRole:'accountant',viewModules:['sales','inventory','pos'],operations:['state','branches','branch-stock','invoice','trade','trade-invoice','reservation','fulfillment','return','receipt','allocated-payment','advance','stock-entry','stock-count','print','notes','note-create','note-revise','notifications','notification-mark','pos-read','pos-open','pos-sale','pos-refund','pos-close','pos-cart','pos-carts','pos-kitchen','pos-cart-checkout'],discounts:false,costs:false,profits:false,enabled:true,branchCodes:['EAST']};
+ const profile={requestId:'east-role',code:'EAST-ROLE',expectedRevision:0,nameAr:'موظف الشرق',nameEn:'East clerk',baseRole:'accountant',viewModules:['sales','inventory','pos'],operations:['state','branches','branch-stock','invoice','trade','trade-invoice','reservation','fulfillment','return','receipt','allocated-payment','payment-reverse','advance','stock-entry','stock-count','print','notes','note-create','note-revise','notifications','notification-mark','pos-read','pos-open','pos-sale','pos-refund','pos-close','pos-cart','pos-carts','pos-kitchen','pos-cart-checkout'],discounts:false,costs:false,profits:false,enabled:true,branchCodes:['EAST']};
  assert.equal((await req('roles/profile',{...profile,requestId:'foreign-grant',branchCodes:['FOREIGN']},a.cookie)).status,403);
  assert.equal((await req('roles/profile',{...profile,requestId:'unknown-grant',branchCodes:['MISSING']},a.cookie)).status,403);
  assert.equal((await req('verify-branch-grant',{branchCodes:['EAST']},a.cookie)).status,404);
@@ -83,6 +83,7 @@ try{
  const adv=(await data('advance',{requestId:'service-advance',date,direction:'Receive',party:'C',account:'1102',amountMinor:1000,branch:'EAST'},e)).result;
  assert.ok((await es()).documents.some(d=>d.id===adv.id));assert.ok(!(await ws()).documents.some(d=>d.id===adv.id));
  const first=(await data('receipt',{requestId:'east-receipt',date,invoice:eastInvoice.id,amountMinor:100},e)).result;assert.equal(first.ple.amountMinor,-100);assert.ok((await es()).documents.some(d=>d.id===first.id));
+ const reversalInput={requestId:'east-reversal',original:first.id,date,reason:'Correct source receipt'};assert.equal((await req('payment-reverse',reversalInput,w)).status,403);const reversal=(await data('payment-reverse',reversalInput,e)).result;assert.ok((await es()).documents.some(d=>d.id===reversal.id));assert.ok(!(await ws()).documents.some(d=>d.id===reversal.id));assert.equal((await req('payment-detail',{id:reversal.id},w)).status,403);
  const defaultSale=(await data('invoice',sale('east-default',null,'EITEM'),e)).result;assert.ok((await es()).documents.some(d=>d.id===defaultSale.id));
  const stockLine=(await es()).stocks.find(x=>x.item==='EITEM'),count={requestId:'east-count',date,differenceAccount:'5101',memo:'Physical count',lines:[{item:'EITEM',warehouse:'EAST-W',expectedSeq:stockLine.seq,expectedQuantity:stockLine.qty,countedQuantity:stockLine.qty-1,receiptRateMinor:null}]};
  assert.equal((await req('stock-count',{...count,requestId:'positive-count',lines:[{...count.lines[0],countedQuantity:stockLine.qty+1,receiptRateMinor:30}]},e)).status,403);
@@ -153,7 +154,7 @@ try{
  const paid=(await data('supplier-payment',{requestId:'east-supplier-pay',date,invoice:purchase.id,amountMinor:100},e)).result;assert.equal(paid.ple.amountMinor,-100);assert.ok((await es()).documents.some(d=>d.id===paid.id));
  await data('roles/assign',{...assign,requestId:'sales-again',expectedRevision:4},a.cookie);
  const recovery=await account('service-recovery'),archive=await data('export',undefined,a.cookie,'GET');
- assert.equal(archive.payload.schemaVersion,32);assert.ok(archive.payload.data.w_service_branch.some(r=>r.source_id===convertedService.id&&r.branch==='EAST'));
+ assert.equal(archive.payload.schemaVersion,49);assert.ok(archive.payload.data.w_service_branch.some(r=>r.source_id===convertedService.id&&r.branch==='EAST'));
  const bad=structuredClone(archive);bad.payload.data.w_service_branch[0].branch='WEST';bad.sha256=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(bad.payload)))),x=>x.toString(16).padStart(2,'0')).join('');
  assert.equal((await req('restore',bad,recovery.cookie)).status,409);assert.equal((await data('state',undefined,recovery.cookie,'GET')).company,null);
  await data('restore',archive,recovery.cookie);
