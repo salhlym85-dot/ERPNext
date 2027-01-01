@@ -191,7 +191,7 @@ export class OperationalWorkspace extends DurableObject{
     const data=attendance?workspaceHRAttendanceView(db,actor,input,true):profile?workspaceHRDetail(db,actor,input):workspaceHRView(db,actor,input,true).hr;
     const company=db.rows('SELECT legal_name FROM w_company WHERE tenant=?',actor.tenant)[0]?.legal_name;if(!company)return err('Complete company setup first',409);
     if(exportCSV)return new Response(attendance?attendanceCSV(data):hrCSV(data),{headers:{...HEADERS,'Content-Type':'text/csv; charset=utf-8','Content-Disposition':'attachment; filename="NEXT-HR.csv"'}});
-    return new Response(attendance?hrAttendancePrint(company,data):profile?hrProfilePrint(company,data):hrDirectoryPrint(company,data),{headers:{...HEADERS,...(preview?{'X-Frame-Options':'SAMEORIGIN'}:{}),'Content-Type':'text/html; charset=utf-8','Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; font-src 'self'; frame-ancestors "+(preview?"'self'":"'none'")+"; base-uri 'none'"}});
+    return new Response(reportDocument(db,actor,attendance?hrAttendancePrint(company,data):profile?hrProfilePrint(company,data):hrDirectoryPrint(company,data),preview,{}),{headers:{...HEADERS,...(preview?{'X-Frame-Options':'SAMEORIGIN'}:{}),'Content-Type':'text/html; charset=utf-8','Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; font-src 'self'; img-src data:; frame-ancestors "+(preview?"'self'":"'none'")+"; base-uri 'none'"}});
    }
    if(path==='/leave-policy')return js(workspaceLeavePolicy(db,actor,input));
    if(path==='/leave-policy-save')return js({ok:true,result:saveWorkspaceLeaveCategory(db,actor,input)});
@@ -215,7 +215,7 @@ export class OperationalWorkspace extends DurableObject{
     const exp=path==='/expense-export';if(actor.roleProfile&&!actor.roleProfile.operations.includes(exp?'export':'print')||exp&&!['owner','accountant'].includes(actor.role))return err('Permission denied',403);
     const view=workspaceExpenseView(db,actor,input,true);if(!view.company)return err('Complete company setup first',409);
     if(exp)return new Response(expenseCSV(view.expenses),{headers:{...HEADERS,'Content-Type':'text/csv; charset=utf-8','Content-Disposition':'attachment; filename="NEXT-expenses.csv"'}});
-    return new Response(expensePrint(view.company.legal_name,view.expenses),{headers:{...HEADERS,'Content-Type':'text/html; charset=utf-8','Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; font-src 'self'; frame-ancestors 'none'; base-uri 'none'"}});
+    return new Response(reportDocument(db,actor,expensePrint(view.company.legal_name,view.expenses),false,{}),{headers:{...HEADERS,'Content-Type':'text/html; charset=utf-8','Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; font-src 'self'; img-src data:; frame-ancestors 'none'; base-uri 'none'"}});
    }
 
    if(path==='/payment-view')return js(projectEntitledState(db,actor,workspacePaymentView(db,actor,input)));
@@ -224,7 +224,7 @@ export class OperationalWorkspace extends DurableObject{
     const exp=path==='/payment-export';if(actor.roleProfile&&!actor.roleProfile.operations.includes(exp?'export':'print')||exp&&!['owner','accountant'].includes(actor.role))return err('Permission denied',403);
     const view=workspacePaymentView(db,actor,input,true);if(!view.company)return err('Complete company setup first',409);
     if(exp)return new Response(paymentCSV(view.payments),{headers:{...HEADERS,'Content-Type':'text/csv; charset=utf-8','Content-Disposition':'attachment; filename="NEXT-payments.csv"'}});
-    return new Response(paymentPrint(view.company.legal_name,view.payments),{headers:{...HEADERS,'Content-Type':'text/html; charset=utf-8','Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; font-src 'self'; frame-ancestors 'none'; base-uri 'none'"}});
+    return new Response(reportDocument(db,actor,paymentPrint(view.company.legal_name,view.payments),false,{}),{headers:{...HEADERS,'Content-Type':'text/html; charset=utf-8','Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; font-src 'self'; img-src data:; frame-ancestors 'none'; base-uri 'none'"}});
    }
    if(path==='/payment-terms')return js(workspacePaymentTerms(db,actor,input));
    if(path==='/payment-terms-save')return js({ok:true,result:saveWorkspacePaymentTerms(db,actor,input)});
@@ -236,7 +236,7 @@ export class OperationalWorkspace extends DurableObject{
     const exportMode=path==='/accounting-export';if(actor.roleProfile&&!actor.roleProfile.operations.includes(exportMode?'export':'print')||exportMode&&!['owner','accountant'].includes(actor.role))return err('Permission denied',403);
     const detail=detailMode?workspaceAccountingDetail(db,actor,input):null,view=detailMode?null:workspaceAccountingView(db,actor,input,true),company=detailMode?db.rows('SELECT legal_name FROM w_company WHERE tenant=?',actor.tenant)[0]?.legal_name:view.company?.legal_name;if(!company)return err('Complete company setup first',409);
     if(exportMode)return new Response(accountingCSV(view.accounting),{headers:{...HEADERS,'Content-Type':'text/csv; charset=utf-8','Content-Disposition':'attachment; filename="NEXT-accounting.csv"'}});
-    const html=detailMode?reportDocument(db,actor,accountingDetailPrint(company,detail),preview,{}):accountingPrint(company,view.accounting);
+    const html=detailMode?reportDocument(db,actor,accountingDetailPrint(company,detail),preview,{}):reportDocument(db,actor,accountingPrint(company,view.accounting),false,{});
     return new Response(html,{headers:{...HEADERS,...(preview?{'X-Frame-Options':'SAMEORIGIN'}:{}),'Content-Type':'text/html; charset=utf-8','Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; font-src 'self'; img-src data:; frame-ancestors "+(preview?"'self'":"'none'")+"; base-uri 'none'"}});
    }
    if(path==='/confirmation-list')return js(workspaceListConfirmations(db,actor,input));
@@ -371,8 +371,8 @@ export class OperationalWorkspace extends DurableObject{
     const csv=path==='/payroll-register-csv',op=csv?'export':'print';
     if(actor.roleProfile&&!actor.roleProfile.operations.includes(op))return err('Permission denied',403);
     const preview=path==='/payroll-payment-preview',payment=path==='/payroll-payment-print'||preview;const v=payment?workspacePayrollPaymentDetail(db,actor,input):workspacePayrollRegister(db,actor,input,op);
-    const bodyText=csv?payrollRegisterCSV(v):payment?payrollPaymentPrint(v):payrollRegisterPrint(v);
-    return new Response(bodyText,{headers:{...HEADERS,...(preview?{'X-Frame-Options':'SAMEORIGIN'}:{}),'Content-Type':csv?'text/csv; charset=utf-8':'text/html; charset=utf-8',...(csv?{'Content-Disposition':'attachment; filename="payroll.csv"'}:{'Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; font-src 'self'; frame-ancestors "+(preview?"'self'":"'none'")+"; base-uri 'none'"})}});
+    const bodyText=csv?payrollRegisterCSV(v):reportDocument(db,actor,payment?payrollPaymentPrint(v):payrollRegisterPrint(v),preview,{});
+    return new Response(bodyText,{headers:{...HEADERS,...(preview?{'X-Frame-Options':'SAMEORIGIN'}:{}),'Content-Type':csv?'text/csv; charset=utf-8':'text/html; charset=utf-8',...(csv?{'Content-Disposition':'attachment; filename="payroll.csv"'}:{'Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; font-src 'self'; img-src data:; frame-ancestors "+(preview?"'self'":"'none'")+"; base-uri 'none'"})}});
    }
    if(path==='/payroll-stage-command')return js(workspacePayrollStage(db,actor,input));
    if(path==='/payroll-execute-command')return js({ok:true,result:workspacePayrollExecute(db,actor,input)});
@@ -403,7 +403,7 @@ export class OperationalWorkspace extends DurableObject{
     if(!cap||!(path==='/asset-export'?cap.export:cap.print))return err('Permission denied',403);
     const c=kind==='list'?view.company:workspaceAssetView(db,actor,{query:'',status:'All',page:1}).company;
     if(path==='/asset-export')return new Response(assetCSV(data,kind),{headers:{...HEADERS,'Content-Type':'text/csv; charset=utf-8','Content-Disposition':'attachment; filename="NEXT-assets.csv"'}});
-    return new Response(assetPrint(c.legal_name,data,kind),{headers:{...HEADERS,'Content-Type':'text/html; charset=utf-8','Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; font-src 'self'; frame-ancestors 'none'; base-uri 'none'"}});
+    return new Response(reportDocument(db,actor,assetPrint(c.legal_name,data,kind),false,{}),{headers:{...HEADERS,'Content-Type':'text/html; charset=utf-8','Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; font-src 'self'; img-src data:; frame-ancestors 'none'; base-uri 'none'"}});
    }
    if(path==='/asset-register')return js({ok:true,result:registerWorkspaceAsset(db,actor,input)});
    if(path==='/asset-profile')return js({ok:true,result:saveWorkspaceAssetProfile(db,actor,input)});
@@ -419,7 +419,7 @@ export class OperationalWorkspace extends DurableObject{
     if(!cap||!(path==='/project-export'?cap.export:cap.print))return err('Permission denied',403);
     const c=kind==='list'?view.company:workspaceProjectView(db,actor,{from:v.from,to:v.to,query:'',status:'All',page:1}).company;
     if(path==='/project-export')return new Response(projectCSV(data,kind),{headers:{...HEADERS,'Content-Type':'text/csv; charset=utf-8','Content-Disposition':'attachment; filename="NEXT-projects.csv"'}});
-    return new Response(projectPrint(c.legal_name,data,kind),{headers:{...HEADERS,'Content-Type':'text/html; charset=utf-8','Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; font-src 'self'; frame-ancestors 'none'; base-uri 'none'"}});
+    return new Response(reportDocument(db,actor,projectPrint(c.legal_name,data,kind),false,{}),{headers:{...HEADERS,'Content-Type':'text/html; charset=utf-8','Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; font-src 'self'; img-src data:; frame-ancestors 'none'; base-uri 'none'"}});
    }
    if(path==='/project-view')return js(projectEntitledState(db,actor,workspaceProjectView(db,actor,input)));
    if(path==='/project-detail')return js(workspaceProjectDetail(db,actor,input));
@@ -458,7 +458,7 @@ export class OperationalWorkspace extends DurableObject{
     if(!cap||!(path==='/rental-export'?cap.export:cap.print))return err('Permission denied',403);
     const c=kind==='list'?view.company:workspaceRentalView(db,actor,{tab:'contracts',query:'',status:'All',from:'1900-01-01',to:'9999-12-31',page:1}).company;
     if(path==='/rental-export')return new Response(rentalCSV(data,kind),{headers:{...HEADERS,'Content-Type':'text/csv; charset=utf-8','Content-Disposition':'attachment; filename="NEXT-rentals.csv"'}});
-    return new Response(rentalPrint(c.legal_name,data,kind),{headers:{...HEADERS,'Content-Type':'text/html; charset=utf-8','Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; font-src 'self'; frame-ancestors 'none'; base-uri 'none'"}});
+    return new Response(reportDocument(db,actor,rentalPrint(c.legal_name,data,kind),false,{}),{headers:{...HEADERS,'Content-Type':'text/html; charset=utf-8','Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; font-src 'self'; img-src data:; frame-ancestors 'none'; base-uri 'none'"}});
    }
    if(['/rental-invoice-print','/rental-invoice-preview'].includes(path)){const html=workspaceRentalInvoicePreview(db,actor,input?.id);if(!html)return err('Document not found',404);const inline=path.endsWith('-preview'),body=inline?html.replace('</head>',"<style>@media screen{html{background:#ece4d8}body{box-sizing:border-box;background:white;width:720px;max-width:100%;min-height:1018px;padding:21px;zoom:.48}}@media screen and (min-width:480px){body{zoom:.65}}@media screen and (min-width:660px){body{zoom:.89}}</style></head>"):html;return new Response(body,{headers:{...HEADERS,'Content-Type':'text/html; charset=utf-8',...(inline?{'X-Frame-Options':'SAMEORIGIN'}:{}),'Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; font-src 'self'; img-src data:; frame-ancestors "+(inline?"'self'":"'none'")+"; base-uri 'none'"}});}
    if(path==='/rental-invoice')return js({ok:true,result:invoiceWorkspaceRental(db,actor,input)});
@@ -474,9 +474,9 @@ export class OperationalWorkspace extends DurableObject{
     const inline=path==='/reports-document-preview',html=reportDocument(db,actor,unifiedReport(db,actor,input,'print'),inline,input);
     return new Response(html,{headers:{...HEADERS,'Content-Type':'text/html; charset=utf-8',...(inline?{'X-Frame-Options':'SAMEORIGIN'}:{}),'Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; font-src 'self'; img-src data:; frame-ancestors "+(inline?"'self'":"'none'")+"; base-uri 'none'",'Cache-Control':'private, no-store'}});
    }
-   if(path==='/reports-print')return new Response(unifiedReport(db,actor,input,'print'),{headers:{...HEADERS,'Content-Type':'text/html; charset=utf-8','Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; font-src 'self'; frame-ancestors 'none'; base-uri 'none'",'Cache-Control':'private, no-store'}});
+   if(path==='/reports-print')return new Response(reportDocument(db,actor,unifiedReport(db,actor,input,'print'),false,input),{headers:{...HEADERS,'Content-Type':'text/html; charset=utf-8','Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; font-src 'self'; img-src data:; frame-ancestors 'none'; base-uri 'none'",'Cache-Control':'private, no-store'}});
    if(path==='/documents-view')return js(projectEntitledState(db,actor,workspaceDocumentsView(db,actor,input)));
-   if(path==='/documents-print'){const x=workspaceDocumentsView(db,actor,input,'print');if(!x.documentRegister)return err('Complete company setup first',409);return new Response(documentRegisterPrint(x.company.legal_name,x.documentRegister),{headers:{...HEADERS,'Content-Type':'text/html; charset=utf-8','Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'",'Cache-Control':'private, no-store'}});}
+   if(path==='/documents-print'){const x=workspaceDocumentsView(db,actor,input,'print');if(!x.documentRegister)return err('Complete company setup first',409);return new Response(reportDocument(db,actor,documentRegisterPrint(x.company.legal_name,x.documentRegister),false,{}),{headers:{...HEADERS,'Content-Type':'text/html; charset=utf-8','Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; font-src 'self'; img-src data:; frame-ancestors 'none'; base-uri 'none'",'Cache-Control':'private, no-store'}});}
    if(path==='/documents-export'){const x=workspaceDocumentsView(db,actor,input,true);if(!x.documentRegister)return err('Complete company setup first',409);return new Response(documentRegisterCSV(x.documentRegister),{headers:{...HEADERS,'Content-Type':'text/csv; charset=utf-8','Content-Disposition':'attachment; filename="NEXT-documents.csv"','Cache-Control':'private, no-store'}});}
    if(path==='/approvals-view')return js(projectEntitledState(db,actor,workspaceApprovalsView(db,actor,input)));
    if(path==='/manufacturing-view')return js(projectEntitledState(db,actor,workspaceManufacturingView(db,actor,input)));
@@ -493,7 +493,7 @@ export class OperationalWorkspace extends DurableObject{
     const view=kind==='list'?workspaceManufacturingView(db,actor,v,true):workspaceManufacturingDetail(db,actor,v,true),data=kind==='list'?view.manufacturing:view,cap=data?.capabilities;if(!cap||!(path==='/manufacturing-export'?cap.export:cap.print))return err('Permission denied',403);
     const c=kind==='list'?view.company:workspaceManufacturingView(db,actor,{tab:'orders',query:'',status:'All',from:'1900-01-01',to:'9999-12-31',page:1}).company;
     if(path==='/manufacturing-export')return new Response(manufacturingCSV(data,kind),{headers:{...HEADERS,'Content-Type':'text/csv; charset=utf-8','Content-Disposition':'attachment; filename="NEXT-manufacturing.csv"'}});
-    return new Response(manufacturingPrint(c.legal_name,data,kind),{headers:{...HEADERS,'Content-Type':'text/html; charset=utf-8','Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; font-src 'self'; frame-ancestors 'none'; base-uri 'none'"}});}
+    return new Response(reportDocument(db,actor,manufacturingPrint(c.legal_name,data,kind),false,{}),{headers:{...HEADERS,'Content-Type':'text/html; charset=utf-8','Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; font-src 'self'; img-src data:; frame-ancestors 'none'; base-uri 'none'"}});}
 
    if(path==='/pos-catalog')return js({ok:true,result:saveWorkspacePOSCatalog(db,actor,input)});
    if(path==='/pos-terminal')return js({ok:true,result:createWorkspacePOSTerminal(db,actor,input)});
@@ -535,7 +535,7 @@ export class OperationalWorkspace extends DurableObject{
     const r=workspaceBankView(db,actor,input,true);
     if(exporting)return new Response(bankCSV(r),{headers:{...HEADERS,'Content-Type':'text/csv; charset=utf-8','Content-Disposition':'attachment; filename="NEXT-bank-reconciliation.csv"'}});
     const company=db.rows('SELECT legal_name FROM w_company WHERE tenant=?',actor.tenant)[0]?.legal_name;
-    return new Response(bankPrint(company,r),{headers:{...HEADERS,'Content-Type':'text/html; charset=utf-8','Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'"}});
+    return new Response(reportDocument(db,actor,bankPrint(company,r),false,{}),{headers:{...HEADERS,'Content-Type':'text/html; charset=utf-8','Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; font-src 'self'; img-src data:; frame-ancestors 'none'; base-uri 'none'"}});
    }
    if(path==='/bank-view')return js(workspaceBankView(db,actor,input));
    if(path==='/bank-detail')return js(workspaceBankDetail(db,actor,input));

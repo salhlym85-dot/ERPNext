@@ -24,3 +24,14 @@ test('operational daily/customer summary reconciles positive invoices and actual
  const day=unifiedReport(db,a,q('sales-by-day')).model.rows[0];assert.deepEqual(day.slice(0,6),[date,2,'230.00','0.00','-57.50','172.50']);assert.equal(unifiedReport(db,a,q('sales-by-customer')).model.rows[0][5],'172.50');
  }finally{db.close();}
 });
+test('native print envelopes preserve the original paper, exact rows and escaped literal footer across legacy fragment templates',()=>{
+ const db=setup();try{
+  const p=readWorkspaceSettings(db,a).company;
+  saveWorkspaceSettings(db,a,{requestId:'native-print-profile',scope:'company',expectedRevision:p.revision,value:{...p.value,printing:{...emptyPrintProfile(),nameAr:'شركة تجربة',footer:'Literal $& $1 $\x27 <footer>'}}});
+  const row='<tr><td>مرجع 123</td><td dir="ltr">97,750.00</td></tr>';
+  const html='<!doctype html><html lang="ar" dir="rtl"><meta charset="utf-8"><title>سجل</title><style>@page{size:A4 landscape;margin:12mm}</style><h1>سجل</h1><table><tbody>'+row+'</tbody></table></html>';
+  const rendered=reportDocument(db,a,html,false,{}, {preservePaper:true});
+  assert.match(rendered,/size:A4 landscape/);assert.ok(rendered.includes(row));assert.ok(rendered.includes('Literal $&amp; $1 $&#39; &lt;footer&gt;'));assert.ok(rendered.indexOf('class="next-report-letterhead"')>rendered.lastIndexOf('</style>'));assert.match(rendered,/NotoSansArabic-Bold.ttf/);
+  assert.ok(rendered.includes('counter(pages)'));assert.equal((rendered.match(/class="next-report-letterhead"/g)||[]).length,1);
+ }finally{db.close();}
+});
