@@ -28,7 +28,7 @@ import {expenseCSV,expensePrint} from './expense-print.mjs';
 import {paymentCSV,paymentPrint} from './payment-print.mjs';
 import {accountingCSV,accountingPrint,accountingDetailPrint,bankPrint,bankCSV} from './accounting-print.mjs';
 import {inventoryView,inventoryDirectory,inventoryQuery,inventoryCSV,stockLedgerCSV,inventoryPrintInput,renderInventoryPrint} from './inventory-view.mjs';
-import {commercialSalesPage,salesListInput,commercialTradePage,commercialListCSV} from './sales-query.mjs';
+import {commercialSalesPage,salesListInput,commercialTradePage,commercialListCSV,tradeListInput} from './sales-query.mjs';
 import {renderBalanceConfirmation} from './confirmation-print.mjs';
 import {listInput,detailInput,statementInput,contactMatches,contactDirectory,contactDetail,contactsCSV,statementHTML} from './contact-query.mjs';
 import {homeProjection} from './home-state.mjs';
@@ -292,23 +292,23 @@ export class OperationalWorkspace extends DurableObject{
    if(['/sales-export','/purchase-export','/sales-trade-export','/purchase-trade-export'].includes(path)){
     if(!['owner','accountant'].includes(actor.role)||actor.roleProfile&&!actor.roleProfile.operations.includes('export'))return err('Permission denied',403);
     const purchase=path.startsWith('/purchase'),trade=path.includes('-trade-');
-    const source=trade?workspaceSalesTradeSource(db,actor,input?.kind,purchase):workspaceSalesSource(db,actor,purchase,salesListInput(input,purchase));
-    const scoped=projectEntitledState(db,actor,projectBranchState(db,actor,source));
-    const page=trade?commercialTradePage(scoped,input,purchase,25,true):commercialSalesPage(scoped,salesListInput(input,purchase),purchase,25,true);
+    const v=trade?tradeListInput(input,purchase):salesListInput(input,purchase),source=trade?workspaceSalesTradeSource(db,actor,v.kind,purchase,v):workspaceSalesSource(db,actor,purchase,v);
+    const scoped=projectEntitledState(db,actor,projectBranchState(db,actor,source,(trade?source.commercial:source.documents).length<=64));
+    const page=trade?commercialTradePage(scoped,v,purchase,25,true):commercialSalesPage(scoped,v,purchase,25,true);
     return new Response(commercialListCSV(page,trade),{headers:{...HEADERS,'Content-Type':'text/csv; charset=utf-8','Content-Disposition':'attachment; filename="NEXT-commercial.csv"','Cache-Control':'private, no-store'}});
    }
    if(['/sales-trade-list','/sales-trade-detail','/purchase-trade-list','/purchase-trade-detail'].includes(path)){
-    const purchase=path.startsWith('/purchase'),list=path.endsWith('-list');const source=list?workspaceSalesTradeSource(db,actor,input?.kind,purchase):workspaceSalesTradeDetailSource(db,actor,input,purchase);
-    const scoped=projectEntitledState(db,actor,projectBranchState(db,actor,source,!list));
-    if(list)return js(commercialTradePage(scoped,input,purchase,readWorkspaceSettings(db,actor).effective.pageSize));
+    const purchase=path.startsWith('/purchase'),list=path.endsWith('-list');
+    if(list){const v=tradeListInput(input,purchase),size=readWorkspaceSettings(db,actor).effective.pageSize;return js(this.workspaceReadCache.get(db,actor,path,{v,size},()=>{const source=workspaceSalesTradeSource(db,actor,v.kind,purchase,v),scoped=projectEntitledState(db,actor,projectBranchState(db,actor,source,source.commercial.length<=64));return commercialTradePage(scoped,v,purchase,size);}));}
+    const source=workspaceSalesTradeDetailSource(db,actor,input,purchase),scoped=projectEntitledState(db,actor,projectBranchState(db,actor,source,true));
     const selected=scoped.commercial.find(d=>d.id===input.id&&d.kind===input.kind);if(!selected)return err('Permission denied',403);
     selected.workflow=commercialWorkflow(db,actor,input.id,purchase);return js(scoped);
    }
    if(['/sales-lookup','/purchase-lookup'].includes(path))return js(this.workspaceReadCache.get(db,actor,path,input,()=>workspaceCommercialMasterLookup(db,actor,input,path==='/purchase-lookup')));
    if(['/sales-list','/sales-detail','/sales-form','/purchase-list','/purchase-detail','/purchase-form'].includes(path)){
-    const purchase=path.startsWith('/purchase'),list=path.endsWith('-list'),detail=path.endsWith('-detail');if(list&&!Array.isArray(actor.roleProfile?.branchCodes)){const v=salesListInput(input,purchase),size=readWorkspaceSettings(db,actor).effective.pageSize;const produce=()=>projectEntitledState(db,actor,workspaceSalesPagedSource(db,actor,v,purchase,size)),ready=db.rows('SELECT complete FROM w_commercial_read_sync WHERE tenant=?',actor.tenant)[0]?.complete===1;return js(ready?this.workspaceReadCache.get(db,actor,path,{v,size},produce):produce());}const source=list?workspaceSalesSource(db,actor,purchase,salesListInput(input,purchase)):detail?workspaceSalesDetailSource(db,actor,input,purchase):workspaceSalesFormSource(db,actor,purchase,input??{});
-    const scoped=projectEntitledState(db,actor,projectBranchState(db,actor,source,!list));
-    if(list)return js(commercialSalesPage(scoped,salesListInput(input,purchase),purchase,readWorkspaceSettings(db,actor).effective.pageSize));
+    const purchase=path.startsWith('/purchase'),list=path.endsWith('-list'),detail=path.endsWith('-detail');
+    if(list){const v=salesListInput(input,purchase),size=readWorkspaceSettings(db,actor).effective.pageSize,branch=Array.isArray(actor.roleProfile?.branchCodes);const produce=()=>{if(!branch)return projectEntitledState(db,actor,workspaceSalesPagedSource(db,actor,v,purchase,size));const source=workspaceSalesSource(db,actor,purchase,v),scoped=projectEntitledState(db,actor,projectBranchState(db,actor,source,source.documents.length<=64));return commercialSalesPage(scoped,v,purchase,size);};const ready=db.rows('SELECT complete FROM w_commercial_read_sync WHERE tenant=?',actor.tenant)[0]?.complete===1;return js(ready?this.workspaceReadCache.get(db,actor,path,{v,size},produce):produce());}
+    const source=detail?workspaceSalesDetailSource(db,actor,input,purchase):workspaceSalesFormSource(db,actor,purchase,input??{}),scoped=projectEntitledState(db,actor,projectBranchState(db,actor,source,true));
     if(detail){if(!scoped.documents.length)return err('Permission denied',403);scoped.documents[0].workflow=commercialWorkflow(db,actor,input.id,purchase);}
     return js(scoped);
    }
