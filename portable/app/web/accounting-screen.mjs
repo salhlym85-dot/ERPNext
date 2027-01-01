@@ -10,7 +10,7 @@ const minor=x=>{const s=String(x??'').trim()||'0';if(!/^\d{1,10}(?:\.\d{1,2})?$/
 export const newAccountingUI=()=>({tab:'overview',from:null,to:null,root:'',account:'',query:'',report:'trial',cashScope:'current',page:1,detail:null,editing:false,busy:false});
 export const accountingQueryFor=(ui,company)=>({tab:ui.tab,from:ui.from??company?.open_from,to:ui.to??company?.open_to,root:ui.root,account:ui.account,query:ui.query,report:ui.report,cashScope:ui.cashScope,page:ui.page});
 export function renderAccountingScreen(ctx){
- const {root,state,ui,E,add,btn,field,select,form,table,section,heading,optional,money,can,operation,api,save,draw,date,moduleAccess,pendingWrite,writeAccess,errors,fiscalPanel,setState}=ctx;
+ const {root,state,ui,E,add,btn,field,select,form,table,section,heading,optional,money,can,operation,api,save,draw,date,moduleAccess,pendingWrite,writeAccess,sourceAction,errors,fiscalPanel,setState}=ctx;
  const view=state.accounting;if(!view)return;
  const q=view.query,d=view.data,m=view.metrics;
  ui.from=q.from;ui.to=q.to;ui.page=d.page??d.movements?.page??d.details?.page??q.page;
@@ -39,6 +39,7 @@ export function renderAccountingScreen(ctx){
  const amountRows=(rows,cols)=>rows.map(r=>cols.map(k=>money(r[k])));
  function openRecord(r){return btn('فتح القيد',async()=>{if(ui.editing){if(!confirm('مغادرة القيد غير المحفوظ؟'))return;ui.editing=false;}try{ui.detail=await api('accounting-detail',{source:r.source,id:r.id});draw();}catch(e){error(e);}});}
  function showDetail(){const x=ui.detail;if(!x)return;const panel=section('القيد · '+x.id,E('p',(x.closing?'إقفال مالي':kinds[x.kind]??x.kind)+' · '+x.date+' · '+(x.actor??'')+' · '+x.memo),table(['الحساب','مدين','دائن'],[...x.lines.map(l=>[l.label,money(l.debit),money(l.credit)]),['الإجمالي',money(x.totals.debit),money(x.totals.credit)]]),btn('إغلاق المعاينة',()=>{ui.detail=null;draw();}));
+ const source=sourceAction?.(x);if(source)panel.append(source);
  if(operation('print'))panel.append(btn('طباعة القيد',()=>window.open('/api/accounting-journal-print?'+new URLSearchParams({source:x.source,id:x.id}),'_blank','noopener')));
  if(x.canReverse&&can('journal')&&permit('journal'))panel.append(form([field('date','تاريخ التصحيح',date(),'date'),field('memo','سبب التصحيح')],v=>{if(!confirm('اعتماد قيد عكسي مستقل؟ سيبقى القيد الأصلي محفوظًا.'))return;save('journal',{requestId:rid(),kind:'Reversal',date:v.date,memo:v.memo.trim(),lines:[],original:x.id},()=>{ui.detail=null;});},'ترحيل قيد عكسي'));
  if(x.protectedSource)panel.append(E('p','هذا القيد مرتبط بمستند تشغيلي؛ التصحيح من الوحدة الأصلية.','field-note'));root.append(panel);}

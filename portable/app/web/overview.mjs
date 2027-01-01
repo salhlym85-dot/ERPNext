@@ -6,7 +6,7 @@ export const modules = [
  ['sales','المبيعات',0],['pos','نقطة البيع',12],['quotes','عروض الأسعار',10],['salesOrders','أوامر البيع',6],
  ['purchases','المشتريات',3],['purchaseOrders','أوامر الشراء',7],
  ['inventory','المخزون',2],['contacts','العملاء والموردون',4],['payments','المدفوعات',1],
- ['accounting','المحاسبة',9],['expenses','المصروفات',8],['hr','الموارد البشرية',5],['payroll','الرواتب',1],['projects','المشاريع',13],['assets','الأصول الثابتة',14],['rental','تأجير المعدات',15],['manufacturing','التصنيع والإنتاج',16],['approvals','الموافقات والمراجعة',17],['documents','مركز المستندات',18],['reports','مركز التقارير',19],['settings','الإعدادات',11]
+ ['accounting','المحاسبة',9],['expenses','المصروفات',8],['hr','الموارد البشرية',5],['payroll','الرواتب',20],['projects','المشاريع',13],['assets','الأصول الثابتة',14],['rental','تأجير المعدات',15],['manufacturing','التصنيع والإنتاج',16],['approvals','الموافقات والمراجعة',17],['documents','مركز المستندات',18],['reports','مركز التقارير',19],['settings','الإعدادات',11]
 ];
 export function tradeStatus(row){
  if(row.kind==='Quotation')return row.linkedOrder?'تم التحويل':'غير محوّل';

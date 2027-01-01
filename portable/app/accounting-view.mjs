@@ -1,4 +1,5 @@
 import {reportingState,classificationRows,cashClassification} from './reporting-policy.mjs';
+import {hasModule,moduleForDocument} from './entitlement-policy.mjs';
 // Accounting reads share the actual sealed source-document and manual GL.
 // All amounts are integer halalas; no client-side guessed ledger or balances.
 const ok=(v,m)=>{if(!v)throw Error(m);},ROOTS=['Asset','Liability','Equity','Income','Expense'];
@@ -107,5 +108,7 @@ export function accountingDetail(db,a,v){
  const rows=db.rows(CTE+' SELECT * FROM ledger WHERE source=? AND id=? ORDER BY idx',...args(a.tenant,'9999-12-31'),v.source,v.id);
  ok(rows.length,'Unknown accounting record');const first=rows[0],totals={debit:sum(rows,r=>r.debit),credit:sum(rows,r=>r.credit)};ok(totals.debit===totals.credit,'Unbalanced accounting record');
  const manual=v.source==='G'?db.rows('SELECT kind,actor,original,request FROM g_journal WHERE tenant=? AND id=? AND sealed=1',a.tenant,v.id)[0]:null,protectedJournal=manual?protectedJournalSource(db,a,v.id):null;
- return {source:v.source,id:v.id,date:first.date,kind:first.kind,memo:first.memo,reference:first.reference,created:first.created,closing:!!first.closing,manual:!!manual,protectedSource:protectedJournal,actor:manual?.actor??db.rows('SELECT actor FROM w_meta WHERE tenant=? AND id=?',a.tenant,v.id)[0]?.actor??null,original:manual?.original??null,canReverse:!!manual&&!protectedJournal&&!['Reversal','Opening Balance'].includes(manual.kind)&&!db.rows('SELECT 1 FROM g_journal WHERE tenant=? AND original=? AND sealed=1',a.tenant,v.id).length,totals,lines:rows.map(({idx,code,label,debit,credit})=>({idx,code,label,debit,credit}))};
+ const posSource=v.source==='P'&&moduleForDocument(db,a,v.id)==='pos';
+ const posReceipt=posSource&&hasModule(a,'pos')&&['owner','accountant'].includes(a.role)&&(!a.roleProfile||a.roleProfile.operations.includes('pos-read'))?(db.rows('SELECT id FROM ps_sale WHERE tenant=? AND invoice=? UNION ALL SELECT id FROM ps_refund WHERE tenant=? AND credit=?',a.tenant,v.id,a.tenant,v.id)[0]?.id??null):null;
+ return {source:v.source,id:v.id,posSource,posReceipt,date:first.date,kind:first.kind,memo:first.memo,reference:first.reference,created:first.created,closing:!!first.closing,manual:!!manual,protectedSource:protectedJournal,actor:manual?.actor??db.rows('SELECT actor FROM w_meta WHERE tenant=? AND id=?',a.tenant,v.id)[0]?.actor??null,original:manual?.original??null,canReverse:!!manual&&!protectedJournal&&!['Reversal','Opening Balance'].includes(manual.kind)&&!db.rows('SELECT 1 FROM g_journal WHERE tenant=? AND original=? AND sealed=1',a.tenant,v.id).length,totals,lines:rows.map(({idx,code,label,debit,credit})=>({idx,code,label,debit,credit}))};
 }

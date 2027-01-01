@@ -403,3 +403,56 @@ body[data-density=compact] .workspace-panel{padding-block:13px}
 @media(max-width:900px){.platform-shell{padding:14px}.platform-top{padding:10px 14px}.platform-shell .developer-table,.platform-shell .developer-table tbody,.platform-shell .developer-table tr,.platform-shell .developer-table td{display:block;width:100%;box-sizing:border-box}.platform-shell .developer-table thead{display:none}.platform-shell .developer-table tr{border:1px solid #e0d2bf;border-radius:12px;background:#fffaf4;padding:5px 10px;margin:8px 0}.platform-shell .developer-table td{display:flex;align-items:baseline;gap:10px;justify-content:space-between;border:0;max-width:100%!important;padding:6px 3px;text-align:end}.platform-shell .developer-table td::before{content:attr(data-label);font-size:11px;color:#74604b;flex:0 0 35%;text-align:start}.platform-shell .developer-table td:last-child{border-top:1px solid #e8dccb}.platform-shell .actions{justify-content:flex-end}.platform-shell .developer-panel{padding:12px}.platform-shell .platform-title h1{font-size:19px}}@media(max-width:430px){.platform-shell{padding:10px}.platform-top{gap:6px;padding:8px 10px}.platform-brand img{width:32px;height:32px}.platform-brand strong{font-size:15px}.platform-brand span{font-size:10px}.platform-top-tools{gap:4px}.platform-top-tools button{padding:6px 8px;font-size:12px}.platform-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.platform-nav button{flex:1 1 42%}.platform-shell form{grid-template-columns:minmax(0,1fr)}.platform-shell .developer-table td{word-break:break-word}}
 
 .platform-metrics .home-metric{width:auto!important;max-width:none!important;margin:0!important;justify-self:stretch;box-sizing:border-box}.platform-metrics .home-metric strong{direction:ltr;unicode-bidi:isolate;text-align:start}.platform-nav button{flex:1 1 140px}@media(max-width:430px){.platform-metrics .home-metric:last-child{grid-column:1/-1}.platform-metrics .home-metric{padding:10px 12px}.platform-nav button{flex:1 1 42%}}
+
+/* Visual audit: retain the beige reference, with density adapted to 21 authorised modules. */
+@media(min-width:1200px){
+ .modulegrid:has(>.app-icon:nth-child(16)){gap:clamp(12px,2vh,24px) 0;margin-block:clamp(18px,2.7vh,34px)}
+ .modulegrid:has(>.app-icon:nth-child(16)) .app-icon{width:calc(100% / 7);gap:8px}
+ .modulegrid:has(>.app-icon:nth-child(16)) .orb{width:clamp(90px,9vw,124px)}
+ .modulegrid:has(>.app-icon:nth-child(16)) .app-title{font-size:clamp(12px,1vw,16px)}
+}
+@media(min-width:901px) and (max-width:1199px){
+ .modulegrid:has(>.app-icon:nth-child(16)){gap:15px 0;margin-block:22px}
+ .modulegrid:has(>.app-icon:nth-child(16)) .app-icon{width:calc(100% / 6)}
+ .modulegrid:has(>.app-icon:nth-child(16)) .orb{width:clamp(80px,10vw,113px)}
+}
+@media(max-width:900px) and (orientation:portrait){
+ .modulegrid:has(>.app-icon:nth-child(16)){grid-template-columns:repeat(3,minmax(0,1fr));row-gap:12px}
+ .modulegrid:has(>.app-icon:nth-child(16)) .app-icon,.modulegrid:has(>.app-icon:nth-child(16)) .app-icon:nth-child(5n+4){grid-column:auto;width:auto}
+}
+[data-view=payroll]{--tint:#b98a4b;--base:#f7e5c8}
+.btn.with-icon{gap:6px;justify-content:center}
+.action-icon{flex:none;width:15px;height:15px}
+[dir=rtl] .directional-icon{transform:scaleX(-1)}
+.actions{gap:7px;flex-wrap:wrap}
+.document-actions{margin-block-start:12px;gap:8px}
+.openable-row{cursor:pointer}
+.openable-row:hover td{background:#f8eee2}
+.openable-row:focus-within td{background:#f8eee2}
+@media(max-width:760px){
+ .invoice-line-table{overflow:visible!important;min-width:0}
+ .invoice-line-table table,.invoice-line-table tbody{display:block;width:100%;min-width:0}
+ .invoice-line-table thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+ .invoice-line-table tbody tr{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;padding:11px;margin:8px 0;border:1px solid #e5d6c3;border-radius:11px;background:#fffcf8}
+ .invoice-line-table td{display:grid;min-width:0;gap:3px;border:0;padding:0;white-space:normal}
+ .invoice-line-table td[data-label]:not([data-label=""])::before{content:attr(data-label);color:var(--muted);font-size:12px;font-weight:600}
+ .invoice-line-table td:first-child,.invoice-line-table td:nth-child(4),.invoice-line-table td:last-child{grid-column:1/-1}
+ .invoice-line-table td:last-child{justify-items:start}
+ .invoice-line-table select,.invoice-line-table input{width:100%;min-width:0;max-width:100%;font-size:16px}
+ .document-actions .btn{flex:1 1 126px;min-height:44px}
+ .workspace-table .openable-row td .btn{min-height:40px}
+}
+/* Previously clipped records now expose all values and open/print actions on phones. */
+@media(max-width:600px){
+ .workspace-table.mobile-readable{overflow:visible;min-width:0}
+ .workspace-table.mobile-readable table,.workspace-table.mobile-readable tbody{display:block;width:100%;min-width:0}
+ .workspace-table.mobile-readable thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+ .workspace-table.mobile-readable tbody tr{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px 10px;padding:10px;margin-block:7px;border:1px solid #e5d6c3;border-radius:11px;background:#fffdf9}
+ .workspace-table.mobile-readable td{display:flex;flex-direction:column;align-items:start;gap:2px;min-width:0;padding:2px;border:0;white-space:normal;overflow-wrap:anywhere;font-size:12px}
+ .workspace-table.mobile-readable td[data-label]:not([data-label=""])::before{content:attr(data-label);font-size:11px;font-weight:650;color:#806957}
+ .workspace-table.mobile-readable td:first-child,.workspace-table.mobile-readable td[colspan],.workspace-table.mobile-readable td:has(.actions){grid-column:1/-1}
+ .workspace-table.mobile-readable td[colspan]{align-items:center;color:var(--muted)}
+ .workspace-table.mobile-readable td .actions{flex-wrap:wrap;justify-content:start}
+ .workspace-table.mobile-readable .btn{max-width:100%;white-space:normal;min-height:40px}
+}
+/* Preserve the existing arrow/label for the top bar and expose hover affordances. */

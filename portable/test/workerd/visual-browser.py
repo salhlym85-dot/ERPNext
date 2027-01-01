@@ -1,0 +1,63 @@
+"""Cross-screen visual evidence, authenticated with real isolated Worker data."""
+import os,sys,json
+from pathlib import Path
+from playwright.sync_api import sync_playwright,expect
+url=sys.argv[1].rstrip('/')
+out=Path(os.environ['NEXT_VISUAL_OUTPUT']);out.mkdir(parents=True,exist_ok=True)
+views=['home','sales','pos','quotes','salesOrders','purchases','purchaseOrders','inventory','contacts','payments','accounting','expenses','hr','payroll','projects','assets','rental','manufacturing','approvals','documents','reports','settings']
+metrics=[]
+with sync_playwright() as pw:
+ browser=pw.chromium.launch(executable_path=os.environ['NEXT_CHROMIUM_BINARY'],args=['--no-sandbox','--disable-dev-shm-usage'])
+ ctx=browser.new_context(ignore_https_errors=True,viewport={'width':1440,'height':900});page=ctx.new_page();errors=[];page.on('pageerror',lambda e:errors.append(str(e)))
+ def capture(name,width):
+  page.set_viewport_size({'width':width,'height':900 if width>=768 else 844})
+  page.evaluate('document.fonts.ready')
+  page.wait_for_timeout(160)
+  page.screenshot(path=str(out/f'{name}-{width}.png'))
+  if width==1440:page.screenshot(path=str(out/f'{name}-full.png'),full_page=True)
+  result=page.evaluate("""()=>({width:innerWidth,scrollWidth:document.documentElement.scrollWidth,heading:document.querySelector('#screen h1')?.textContent||document.title,buttons:[...document.querySelectorAll('button')].filter(x=>x.getClientRects().length&&getComputedStyle(x).visibility==='visible').map(x=>({text:x.innerText.trim()||x.getAttribute('aria-label')||'',width:Math.round(x.getBoundingClientRect().width),height:Math.round(x.getBoundingClientRect().height),disabled:x.disabled})),brokenImgs:[...document.images].filter(x=>x.getClientRects().length&&(!x.complete||!x.naturalWidth)).map(x=>x.getAttribute('src')),tables:[...document.querySelectorAll('#screen table')].map(x=>({width:x.offsetWidth,parent:x.parentElement.clientWidth,overflow:getComputedStyle(x.parentElement).overflowX}))})""")
+  result['view']=name;metrics.append(result)
+  print(name,width,result['scrollWidth'],len(result['buttons']),len(result['brokenImgs']),flush=True)
+ def go(v):
+  page.set_viewport_size({'width':1440,'height':900})
+  if v=='home':page.locator('.wordmark').click()
+  elif page.locator('body.launcher').count():page.locator('.modulegrid [data-view="'+v+'"]').click()
+  else:page.locator('.rail [data-view="'+v+'"]').click()
+  expect(page.locator("#screen")).to_have_attribute("aria-busy","false")
+  page.wait_for_timeout(450)
+  if v!='home':expect(page.locator('.rail [data-view="'+v+'"]')).to_have_attribute('aria-current','page')
+ page.goto(url+'/login');expect(page.locator('#auth-submit')).to_be_visible()
+ for w in [1440,1024,390,320]:capture('login',w)
+ page.set_viewport_size({'width':1440,'height':900});page.locator('#login').fill('visualowner');page.locator('#key').fill(os.environ['NEXT_VISUAL_KEY']);page.locator('#auth-submit').click();page.wait_for_url('**/desk');expect(page.locator('.modulegrid .orb')).to_have_count(21,timeout=15000)
+ for v in views:
+  if v!='home':go(v)
+  for w in [1440,1024,390,320]:capture(v,w)
+ page.set_viewport_size({'width':1440,'height':900});go('sales');row=page.locator('#screen tbody tr').first;invoice_id=row.locator('td').first.inner_text();row.locator('td').nth(3).click();expect(page.get_by_role('heading',name=invoice_id,exact=True)).to_be_visible()
+ # Financial navigation uses the authorised exact source, not an approximate text-search result.
+ page.get_by_role('button',name='فتح القيد المحاسبي').click();expect(page.get_by_role('heading',name='القيد · '+invoice_id,exact=True)).to_be_visible()
+ page.get_by_role('button',name='فتح المستند التشغيلي').click();expect(page.get_by_role('heading',name=invoice_id,exact=True)).to_be_visible()
+ page.get_by_role('button',name='فتح ملف الجهة').click();expect(page.get_by_role('heading',name='مؤسسة الأعمال المتكاملة للتجارة والمقاولات',exact=True)).to_be_visible()
+ payment_row=page.locator('#screen tbody tr').filter(has_text='سند قبض').first
+ if payment_row.count()==0:payment_row=page.locator('#screen tbody tr').filter(has_text='سند').first
+ payid=payment_row.locator('td').first.inner_text();payment_row.get_by_role('button',name='فتح',exact=True).click();expect(page.get_by_role('heading',name='تفاصيل السند · '+payid,exact=True)).to_be_visible()
+ go('sales');page.locator('#screen tbody tr').first.get_by_role('button',name='فتح',exact=True).click();expect(page.get_by_role('heading',name=invoice_id,exact=True)).to_be_visible()
+ related=page.locator('.workspace-panel').filter(has=page.get_by_role('heading',name='المستندات المرتبطة',exact=True));related.get_by_role('button',name='فتح',exact=True).click();expect(page.get_by_role('heading',name='تفاصيل السند · '+payid,exact=True)).to_be_visible()
+ go('sales');page.locator('#screen tbody tr').first.get_by_role('button',name='فتح',exact=True).click();expect(page.get_by_role('heading',name=invoice_id,exact=True)).to_be_visible()
+ for w in [1440,390]:capture('sales-detail',w)
+ page.set_viewport_size({'width':1440,'height':900});go('sales');page.get_by_role('button',name='فاتورة جديدة').click()
+ for w in [1440,390]:capture('sales-form',w)
+ for width in [390,320]:
+  page.set_viewport_size({'width':width,'height':844});line=page.locator('.invoice-line-table tbody tr').first
+  for field in ['item','quantity','unitPrice','warehouse']:
+   el=line.locator('[name='+field+']');expect(el).to_be_visible()
+   assert el.evaluate('(e)=>{const r=e.getBoundingClientRect();return r.left>=0&&r.right<=innerWidth}'),(width,field)
+ assert all(r['scrollWidth']<=r['width'] and not r['brokenImgs'] for r in metrics)
+ assert page.locator('.invoice-line-table input[name=quantity]').get_attribute('aria-label')
+ # A restricted sales user must never see the new accounting link or payment links merely because a related document exists.
+ staffctx=browser.new_context(ignore_https_errors=True,viewport={'width':390,'height':844});staff=staffctx.new_page();staff.goto(url+'/login');staff.locator('#login').fill('visualstaff');staff.locator('#key').fill(os.environ['NEXT_VISUAL_STAFF']);staff.locator('#auth-submit').click();staff.wait_for_url('**/desk');expect(staff.locator('.modulegrid [data-view=sales]')).to_be_visible();expect(staff.locator('.modulegrid [data-view=accounting]')).to_have_count(0)
+ staff.locator('.modulegrid [data-view=sales]').click();staff.locator('#screen tbody tr').first.get_by_role('button',name='فتح',exact=True).click();expect(staff.get_by_role('heading',name=invoice_id,exact=True)).to_be_visible();expect(staff.get_by_role('button',name='فتح القيد المحاسبي')).to_have_count(0)
+ assert staff.evaluate("async id=>(await fetch('/api/accounting-detail',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({source:'P',id})})).status",invoice_id)==403
+ staffctx.close()
+ (out/'metrics.json').write_text(json.dumps({'screens':metrics,'errors':errors},ensure_ascii=False,indent=2))
+ assert not errors,errors
+ browser.close()
