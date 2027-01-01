@@ -1,11 +1,16 @@
 import {normalizeSearch,sqlSearchKey,sqlUnsupportedSearch} from './search-normalize.mjs';
+import {initializeStockEntrySearch} from './inventory-history-index.mjs';
 // Derived latest balance and reservation totals. Source stock/FIFO and
 // reservation events are immutable; restoration recreates this projection.
 const latestFields="tenant,item,warehouse,qty,value,rate,seq,date";
 const latestUpdate="qty=excluded.qty,value=excluded.value,rate=excluded.rate,seq=excluded.seq,date=excluded.date WHERE excluded.seq>w_stock_latest.seq";
 export function initializeInventoryReadIndex(db){db.transaction(()=>{
+ initializeStockEntrySearch(db);
  db.run("CREATE TABLE IF NOT EXISTS w_stock_latest(tenant TEXT NOT NULL,item TEXT NOT NULL,warehouse TEXT NOT NULL,qty INTEGER NOT NULL,value INTEGER NOT NULL,rate INTEGER NOT NULL,seq INTEGER NOT NULL,date TEXT NOT NULL,PRIMARY KEY(tenant,item,warehouse)) STRICT");
  db.run("CREATE INDEX IF NOT EXISTS next_stock_latest_warehouse ON w_stock_latest(tenant,warehouse,item)");
+ db.run("CREATE INDEX IF NOT EXISTS next_stock_entry_read_date ON p_doc(tenant,date DESC,id DESC) WHERE kind='Stock Entry' AND sealed=1");
+ db.run('CREATE INDEX IF NOT EXISTS next_stock_count_read_date ON w_count(tenant,date DESC,id DESC)');
+ db.run('CREATE INDEX IF NOT EXISTS next_stock_reservation_read_date ON w_reservation(tenant,date DESC,id DESC)');
  db.run("CREATE TABLE IF NOT EXISTS w_inventory_reserved(tenant TEXT NOT NULL,item TEXT NOT NULL,warehouse TEXT NOT NULL,qty INTEGER NOT NULL,PRIMARY KEY(tenant,item,warehouse)) STRICT");
  db.run("CREATE TABLE IF NOT EXISTS w_inventory_reservation_seen(tenant TEXT NOT NULL,id TEXT NOT NULL,PRIMARY KEY(tenant,id)) STRICT");
  db.run("CREATE TABLE IF NOT EXISTS w_stock_latest_sync(tenant TEXT PRIMARY KEY,id TEXT NOT NULL,line INTEGER NOT NULL,complete INTEGER NOT NULL CHECK(complete IN(0,1))) STRICT");

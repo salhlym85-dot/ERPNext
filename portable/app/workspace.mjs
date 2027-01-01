@@ -1,3 +1,4 @@
+import {inventoryHistoryPage} from './inventory-history-index.mjs';
 import {initializeInventoryReadIndex,inventoryReadIndexReady,inventoryLatestRows,inventoryIndexedPage} from './inventory-read-index.mjs';
 import {initializeContactReadIndex,contactReadIndexReady,contactDocumentIndexReady,contactHistoryCounts,historyCategory,initializeContactStatementIndex,contactStatementIndexReady} from './contact-read-index.mjs';
 import {contactDirectory,contactDetail} from './contact-query.mjs';
@@ -1663,7 +1664,12 @@ export function workspaceInventoryPagedSource(db,a,v,controls,size){
  actor(a);ok(hasModule(a,'inventory')&&!scopedBranch(a),'Permission denied');
  if(!inventoryReadIndexReady(db,a.tenant))return null;
  const {entitlement,roleProfile,...base}=salesBase(db,a);if(!base.company)return null;
- return inventoryIndexedPage(db,a.tenant,base,controls,v,size);
+ if(['catalog','balances'].includes(v.tab))return inventoryIndexedPage(db,a.tenant,base,controls,v,size);
+ // Restricted roles and managed-package projections retain the established
+ // path, which applies the complete child-record visibility and cost policy.
+ if(a.roleProfile||a.entitlement?.managed||!financial(a)||!controls.costs||v.tab==='reservations'&&!hasModule(a,'sales'))return null;
+ const shell=inventoryIndexedPage(db,a.tenant,base,controls,{...v,tab:'catalog',query:'',status:'All',page:1},1);
+ return inventoryHistoryPage(db,a.tenant,shell,v,controls,size);
 }
 export function workspaceInventoryControls(db,a){
  actor(a);ok(hasModule(a,'inventory'),'Permission denied');const permitted=can(a,'stockPost')&&(!a.roleProfile||a.roleProfile.operations.some(x=>['stock-entry','stock-count'].includes(x))),differenceAccounts=permitted?db.rows("SELECT code,name FROM g_account WHERE tenant=? AND active=1 AND root='Expense' AND control='ordinary' ORDER BY code",a.tenant):[];
