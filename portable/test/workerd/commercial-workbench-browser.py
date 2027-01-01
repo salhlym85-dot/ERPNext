@@ -11,6 +11,7 @@ with sync_playwright() as pw:
  page.goto(url+'/login');page.locator('#login').fill('workbenchowner');page.locator('#key').fill(os.environ['NEXT_WORKBENCH_KEY']);page.locator('#auth-submit').click();page.wait_for_url('**/desk')
  expect(page.locator('.modulegrid [data-view=quotes]')).to_have_count(0)
  page.locator('.modulegrid [data-view=settings]').click()
+ page.locator('.settings-navigation').get_by_role('button',name='هوية المنشأة والمطبوعات',exact=True).click()
  panel=page.locator('.workspace-panel').filter(has=page.get_by_role('heading',name='هوية المنشأة والمطبوعات',exact=True))
  f=panel.locator('form');expect(f).to_be_visible()
  for k,v in {'nameAr':'شركة الاختبار التجارية','nameEn':'Example Trading Ltd','commercialId':'7000123456','address':'شارع المنشأة التجريبي، الخبر','phone':'0500000000','email':'office@example.invalid','website':'example.invalid','contactName':'مسؤول التواصل التجريبي','contactTitle':'مدير المبيعات','contactEmail':'sales@example.invalid','footer':'تذييل المنشأة','quoteValidityDays':'30'}.items():f.locator('[name="'+k+'"]').fill(v)

@@ -5,7 +5,7 @@ with sync_playwright() as p:
  browser=p.chromium.launch(executable_path=os.environ['NEXT_CHROMIUM_BINARY'],args=['--no-sandbox']);ctx=browser.new_context(viewport={'width':1440,'height':950},ignore_https_errors=True);ctx.add_init_script("window.showDirectoryPicker=async()=>await navigator.storage.getDirectory()");page=ctx.new_page();errors=[];page.on('pageerror',lambda e:errors.append(str(e)))
  def login(login,key):
   page.goto(url+'/login');page.locator('#login').fill(login);page.locator('#key').fill(key);page.locator('#auth-submit').click();page.wait_for_url('**/desk')
- login('backupbrowser',os.environ['NEXT_BACKUP_BROWSER']);page.locator('.modulegrid [data-view=settings]').click();panel=page.locator('#screen > .workspace-panel').filter(has=page.get_by_role('heading',name='النسخ الاحتياطي الشهري'))
+ login('backupbrowser',os.environ['NEXT_BACKUP_BROWSER']);page.locator('.modulegrid [data-view=settings]').click();page.locator('.settings-navigation').get_by_role('button',name='النسخ الاحتياطي الشهري',exact=True).click();panel=page.locator('#screen > .workspace-panel').filter(has=page.get_by_role('heading',name='النسخ الاحتياطي الشهري'))
  expect(panel.get_by_text('النسخ التلقائي غير مفعّل')).to_be_visible(timeout=10000)
  f=panel.locator('form').filter(has=page.get_by_role('button',name='إنشاء وتنزيل ملف المفتاح'));f.locator('[name=pass]').fill(phrase);f.locator('[name=confirmPass]').fill(phrase)
  with page.expect_download(timeout=30000) as dl:f.get_by_role('button',name='إنشاء وتنزيل ملف المفتاح').click()

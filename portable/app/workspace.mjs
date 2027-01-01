@@ -1353,6 +1353,10 @@ function salesBase(db,a){
  const c=company(db,a,false);
  return {ok:true,user:{login:a.login,role:a.role,tenant:a.tenant},company:c,capabilities:CAP[a.role],items:[],parties:[],warehouses:[],documents:[],commercial:[],ledger:[],stocks:[],chart:[],journals:[],reservations:[],inventoryCounts:[],accounts:[],entitlement:a.entitlement,roleProfile:a.roleProfile??null};
 }
+// Administrative pages do not need invoices, ledger, stock history or employees.
+ // Fiscal preview uses the chart's labels only; all posting checks remain in
+ // the original fiscal service and must not depend on this read model.
+export function workspaceSettingsSource(db,a){actor(a);const base=salesBase(db,a);if(base.company&&financial(a)&&can(a,'profile')&&hasModule(a,'accounting')&&!scopedBranch(a))base.chart=db.rows('SELECT code,name,root,control,active FROM g_account WHERE tenant=? ORDER BY code',a.tenant);return base;}
 const nonPOS="NOT EXISTS(SELECT 1 FROM ps_sale x WHERE x.tenant=d.tenant AND x.invoice=d.id) AND NOT EXISTS(SELECT 1 FROM ps_refund x WHERE x.tenant=d.tenant AND x.credit=d.id)";
 export function workspaceSalesSource(db,a,purchase=false,range={}){
  salesActor(a,purchase);const kinds=purchase?commercialPurchaseKinds:commercialSalesKinds,docKinds=kinds.map(k=>"'"+k+"'").join(','),moneyKinds=kinds.slice(0,4).map(k=>"'"+k+"'").join(',');const base=salesBase(db,a);
