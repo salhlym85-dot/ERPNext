@@ -10,7 +10,7 @@ const scopes={
  hr:['hr-hire','hr-profile','hr-profile-correct','hr-compensation','hr-compensation-correct','hr-compensation-read','hr-record-read','hr-record-save','hr-file-read','hr-file-save','leave-read','leave-policy-read','leave-policy-save','leave-quota-save','leave-submit','leave-decide','leave-revoke','hr-read','attendance','attendance-batch','attendance-read'],
  payroll:['payroll-preview','payroll-post','payroll-pay','payroll-pay-reverse','payroll-void','payroll-read'],
  assets:['assets','asset-register','asset-depreciate','asset-dispose'],
- projects:['project-create','project-status','project-assign','project-release','project-report','task-create','task-status','time-record','time-void','task-read','time-read'],
+ projects:['project-view','project-create','project-revise','project-status','project-assign','project-release','project-report','task-create','task-revise','task-status','time-record','time-void','task-read','time-read'],
  rental:['rental-unit','rental-book','rental-event','rental-read','rental-invoice'],
  manufacturing:['manufacturing-bom','manufacturing-order','manufacturing-complete','manufacturing-cancel','manufacturing-read'],
  pos:['pos-terminal','pos-price','pos-open','pos-sale','pos-refund','pos-drawer','pos-settlement','pos-close','pos-read','pos-table','pos-cart','pos-cart-revise','pos-cart-checkout','pos-cart-cancel','pos-kitchen','pos-carts'],
@@ -20,9 +20,9 @@ const scopes={
 };
 const fixed=new Map(Object.entries(scopes).flatMap(([module,routes])=>routes.map(route=>[route,module])));
 const common=new Set(['state','company','settings-read','settings-save','settings-history','message-send','message-mark','messages','note-create','note-revise','notes','notifications','notification-mark','confirmation-list','confirmation-create','confirmation-response','restore','export','branches','branch-create','branch-revise','branch-warehouse']);
-const reads=new Set(['state','settings-read','settings-history','messages','notes','notifications','confirmation-list','export','print','expenses','bank-state','hr-read','hr-compensation-read','hr-record-read','hr-file-read','leave-read','leave-policy-read','attendance-read','payroll-preview','payroll-read','claim-read','expense-attachment','assets','project-report','task-read','time-read','rental-read','manufacturing-read','pos-read','pos-carts','branches','branch-stock']);
+const reads=new Set(['project-view','state','settings-read','settings-history','messages','notes','notifications','confirmation-list','export','print','expenses','bank-state','hr-read','hr-compensation-read','hr-record-read','hr-file-read','leave-read','leave-policy-read','attendance-read','payroll-preview','payroll-read','claim-read','expense-attachment','assets','project-report','task-read','time-read','rental-read','manufacturing-read','pos-read','pos-carts','branches','branch-stock']);
 const product=['sales','purchasing','pos','inventory','rental','manufacturing'];
-const allowed=(a,m)=>(!a.entitlement?.managed||a.entitlement.modules.includes(m))&&(!a.roleProfile||a.roleProfile.viewModules.includes(m)&&(a.roleProfile.costs||['sales','pos','inventory'].includes(m)));
+const allowed=(a,m)=>(!a.entitlement?.managed||a.entitlement.modules.includes(m))&&(!a.roleProfile||a.roleProfile.viewModules.includes(m)&&(a.roleProfile.costs||['sales','pos','inventory','projects'].includes(m)));
 export function hasModule(a,m){return allowed(a,m);}
 function documentKindModule(row){
  if(!row)return null;
@@ -67,11 +67,11 @@ export function enforceWorkspaceEntitlement(db,a,path,v){
   // receipts/count valuations require cost access; the selected sales and
   // stock posting responses are projected by an explicit allow-list.
   if(!a.roleProfile.costs){
-   require(['state','settings-read','settings-history','settings-save','messages','message-send','message-mark','message-recipients','notes','note-create','note-revise','notifications','notification-mark','print','party','item','warehouse','reservation','branches','branch-stock','stock-count',...DOCUMENT_MUTATIONS,...scopes.pos].includes(path));
+   require(['state','project-view','task-read','task-create','task-revise','task-status','project-status','settings-read','settings-history','settings-save','messages','message-send','message-mark','message-recipients','notes','note-create','note-revise','notifications','notification-mark','print','party','item','warehouse','reservation','branches','branch-stock','stock-count',...DOCUMENT_MUTATIONS,...scopes.pos].includes(path));
    if(path==='stock-entry')require(['Material Issue','Material Transfer'].includes(v?.purpose));
    if(path==='stock-count')require(Array.isArray(v?.lines)&&v.lines.length>0&&v.lines.every(l=>l.receiptRateMinor===null&&Number.isSafeInteger(l.countedQuantity)&&Number.isSafeInteger(l.expectedQuantity)&&l.countedQuantity<=l.expectedQuantity));
   }
-  if(!a.roleProfile.profits)require(path!=='project-report');
+  if(!a.roleProfile.profits)require(!['project-report','project-assign','project-release'].includes(path));
  }
  if(common.has(path))return;
  if(fixed.has(path)){require(allowed(a,fixed.get(path)));return;}

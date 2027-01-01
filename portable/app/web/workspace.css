@@ -314,3 +314,8 @@ body[data-density=compact] .workspace-panel{padding-block:13px}
 .settings-view>.workspace-panel{scroll-margin-top:calc(var(--bar) + 125px)}
 .settings-mobile-navigation{display:none}
 @media(max-width:600px){.settings-navigation{padding:7px;margin:0;display:block}.settings-navigation>.btn{display:none}.settings-mobile-navigation{display:block;min-height:44px;width:100%;border:1px solid #dfcdb6;border-radius:10px;background:#fffdf9;color:#593a26;font:inherit;padding:7px}.settings-view>.workspace-panel{scroll-margin-top:calc(var(--bar) + 70px)}}
+.project-detail,.project-compose{scroll-margin-top:calc(var(--bar) + 15px)}
+.project-tabs{display:flex;flex-wrap:wrap;gap:8px;border-top:1px solid #e5d6c5;padding-top:10px;margin-bottom:12px}
+.project-lookup{display:grid;gap:7px;min-width:0;border:1px solid #e4d3bf;border-radius:12px;padding:10px;grid-column:1/-1}.project-lookup .actions{gap:6px;flex-wrap:wrap}.project-lookup small{color:#79634f}.project-lookup select{width:100%}
+.project-metrics{margin-block:12px}.project-view .project-metrics>.home-metric{display:flex;flex-direction:column;gap:5px;align-items:flex-start;min-height:78px}.project-view .actions{flex-wrap:wrap}
+@media(max-width:600px){.project-tabs>.btn{flex:1 1 42%}.project-view .project-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.project-view .workspace-table{max-width:100%}.project-view .project-compose .workspace-form{grid-template-columns:1fr}}

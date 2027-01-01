@@ -38,7 +38,7 @@ export function saveRoleProfile(db,a,v,now=new Date().toISOString(),proof=null){
   ok(Array.isArray(v.branchCodes)&&v.branchCodes.length>=1&&v.branchCodes.length<=20&&v.branchCodes.every(key)&&new Set(v.branchCodes).size===v.branchCodes.length&&proof?.tenant===a.tenant&&canonical(proof.branchCodes)===canonical(v.branchCodes),'Invalid branch grant');
   ok(v.viewModules.every(m=>['sales','purchasing','inventory','pos'].includes(m))&&!v.profits&&list(v.operations,BRANCH_SCOPE_ROUTES),'Branch-limited profile requires attributed sales, purchase, stock or POS scope');
  }
- ok(v.costs||v.viewModules.every(m=>['sales','pos','inventory'].includes(m)),'Cost-free profile requires a supported commercial or quantity-only view');
+ ok(v.costs||v.viewModules.every(m=>['sales','pos','inventory','projects'].includes(m)),'Cost-free profile requires a supported commercial or quantity-only view');
  return db.transaction(()=>{
   const old=db.rows('SELECT * FROM directory_role_profile WHERE tenant=? AND request=?',a.tenant,v.requestId)[0];if(old){ok(old.actor===a.login&&old.input===canonical(v),'Role request conflict');return {...old,replayed:true};}
   const prev=latestProfile(db,a.tenant,v.code);ok((prev?.revision??0)===v.expectedRevision,'Role revision conflict');
