@@ -52,7 +52,7 @@ import {initializeFinancialBudgets,saveFinancialBudget} from './financial-budget
 import {initializePaymentTerms,savePaymentTerms,termDocument,termHistory,paymentTermStatus} from './payment-terms.mjs';
 import {initializeHROrganization,saveHROrganization,hrOrganizationView,organizationPerson} from './hr-organization.mjs';
 import {initializeClaimBatches,saveClaimBatch,restoreClaimBatch} from './claim-batch.mjs';
-import {POSScreenPage,POSHomeTotals,POSHistoryCSV} from './pos-view.mjs';
+import {POSScreenPage,POSHomeTotals,POSProductPage,POSHistoryCSV} from './pos-view.mjs';
 import {initializePOSCatalog,POSCatalog,savePOSCatalog,catalogBarcodeEverUsed} from './pos-catalog.mjs';
 import {initializePOS,createPOSTerminal,setPOSPrice,openPOSShift,postPOSSale,postPOSRefund,closePOSShift,postPOSDrawer,postPOSSettlement,POSState,POSRecord,POSRefundQuote,POSOperationalSummary} from './pos-engine.mjs';
 import {initializePosting,postReferencePhysicalFulfillment,postReferencePhysicalReturn,postReferenceFulfillmentBilling,postReferenceFulfillmentCredit,postReferenceAllocatedPayment,postReferenceCreditAllocation,postReferenceCreditRefund,postReferenceAdvance,postReferencePaymentReversal,referenceAdvanceBalance,postReferenceInvoice,postReferencePriceNote,postReferenceReceipt,postReferenceSupplierPayment,postReferenceStockEntry,postReferenceReturn,invoiceOutstanding,referenceReturnBalance} from '../src/reference-posting.mjs';
@@ -1241,6 +1241,7 @@ export function workspacePOSViewSource(db,a,query){
  return {...base,pos};
 }
 
+export function workspacePOSProductPage(db,a,v,options={}){posAuthority(a);ok(hasModule(a,'pos'),'Permission denied');return POSProductPage(db,posAuthority(a),v,options);}
 export function postWorkspacePOSSale(db,a,v,cart=false){
  ok(cart||!String(v?.requestId??'').startsWith('pos-cart:'),'Reserved POS draft checkout request');
  const auth=posAuthority(a);company(db,a);
