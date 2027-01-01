@@ -1,5 +1,6 @@
 import test from 'node:test';import assert from 'node:assert/strict';import {nodeStore} from '../src/node-store.mjs';
 import {initializeWorkspace,saveCompany,saveParty,saveWarehouse,saveItem,createWorkspaceAccount,issueStockEntry,issueTrade,issueReservation,issueInvoice,invoiceTrade,workspaceInventorySource,workspaceInventoryPagedSource,workspaceInventoryControls,workspaceStockLedger,workspaceExport,restoreWorkspace} from '../app/workspace.mjs';
+import {unifiedReport} from '../app/report-preview.mjs';
 import {inventoryDirectory} from '../app/inventory-view.mjs';import {inventoryReadIndexReady} from '../app/inventory-read-index.mjs';
 const a={tenant:'WS-00000001-0000-4000-8000-000000000000',role:'owner',login:'owner'},b={...a,tenant:'WS-00000002-0000-4000-8000-000000000000'},date='2026-12-31';
 test('derived stocks and reservations retain exact FIFO values across bounded migration, new writes and restoration',()=>{
@@ -21,6 +22,7 @@ test('derived stocks and reservations retain exact FIFO values across bounded mi
  saveItem(db,a,{code:'U',name:'ＡＢＣ صنف',stock:true,wholeUnit:true,warehouse:'MAIN'});
  for(const tab of ['catalog','balances'])for(const query of ['A','abc','صنف','MAIN','nonexistent','A A','٣١']){const q={tab,warehouse:'',status:'All',query,page:1};assert.deepEqual(workspaceInventoryPagedSource(db,a,q,controls,25),inventoryDirectory(workspaceInventorySource(db,a,{tab},{legacy:true}),controls,q,false,25),JSON.stringify(q));}
  for(const who of [a,{...a,role:'viewer'}])for(const [from,to] of [['2026-01-01',date],[date,date],['2026-01-01','2026-12-30']])for(const page of [undefined,1,2,4,99999]){const v={item:'A',warehouse:'MAIN',from,to,...(page?{page}:{})};assert.deepEqual(workspaceStockLedger(db,who,v),workspaceStockLedger(db,who,v,{legacy:true}),JSON.stringify(v));}
+ for(const selector of ['','MAIN','W2'])for(const query of ['','A','missing'])for(const page of [1,99999]){const q={id:'stock',from:'2026-01-01',to:date,query,selector,month:'',status:'All',page};assert.deepEqual(unifiedReport(db,a,q),unifiedReport(db,a,q,'preview',{legacy:true}),JSON.stringify(q));}
  const archive=workspaceExport(db,a);assert.ok(!Object.hasOwn(archive.data,'w_stock_latest'));restoreWorkspace(target,b,archive);
  assert.deepEqual(workspaceInventorySource(target,b,{tab:'catalog'}).stocks,workspaceInventorySource(db,a,{tab:'catalog'}).stocks);
  }finally{db.close();target.close();}

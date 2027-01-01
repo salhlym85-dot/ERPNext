@@ -1,6 +1,6 @@
 // Unified read-only report projection. Domain models remain the only source
 // of calculations, dates, permissions and accounting totals.
-import {workspaceReportDirectory,workspaceFinancialAudit,workspaceAccountingView,workspaceBankView,workspaceSalesSource,workspaceSalesPagedSource,workspaceSalesTradeSource,workspacePaymentView,workspaceInventorySource,workspaceInventoryControls,workspaceProjectView,workspaceAssetView,workspaceRentalView,workspaceManufacturingView,workspaceDocumentsView,workspaceExpenseView,workspaceHRView,workspaceHRAttendanceView,workspacePayrollView,workspaceStockLedger,workspacePOSShiftReport,readWorkspaceSettings} from './workspace.mjs';
+import {workspaceReportDirectory,workspaceFinancialAudit,workspaceAccountingView,workspaceBankView,workspaceSalesSource,workspaceSalesPagedSource,workspaceSalesTradeSource,workspacePaymentView,workspaceInventorySource,workspaceInventoryPagedSource,workspaceInventoryControls,workspaceProjectView,workspaceAssetView,workspaceRentalView,workspaceManufacturingView,workspaceDocumentsView,workspaceExpenseView,workspaceHRView,workspaceHRAttendanceView,workspacePayrollView,workspaceStockLedger,workspacePOSShiftReport,readWorkspaceSettings} from './workspace.mjs';
 import {projectEntitledState} from './entitlement-policy.mjs';
 import {projectBranchState} from './branch-scope.mjs';
 import {commercialSalesPage,commercialTradePage} from './sales-query.mjs';
@@ -60,7 +60,7 @@ function summarizeCommercial(rows,purchase,groupBy){
  }
  return {groups:[...map.values()].sort((a,b)=>a.key.localeCompare(b.key)),totals};
 }
-export function unifiedReport(db,a,input,mode='preview'){
+export function unifiedReport(db,a,input,mode='preview',options={}){
  const directory=workspaceReportDirectory(db,a),dir=directory.reportDirectory,c=directory.company;ok(dir&&c,'Complete company setup first');const r=dir.items.find(x=>x.id===input?.id);ok(r,'Permission denied');ok(mode==='preview'||mode==='export'&&r.canExport||mode==='print'&&r.canPrint,'Permission denied');
  const q=queryFor(input,r,c,dir),all=mode!=='preview',company=c.legal_name,range='من '+q.from+' إلى '+q.to;
  let model,info,nativeCSV,nativePrint,rowLinks=[],source={view:r.module};
@@ -70,7 +70,7 @@ export function unifiedReport(db,a,input,mode='preview'){
  const pageSize=readWorkspaceSettings(db,a).effective.pageSize;
  if(['finance','account-picker'].includes(r.mode)){
   const v={tab:r.tab??'reports',report:r.report??'trial',from:q.from,to:q.to,root:'',account:q.selector,query:q.query,cashScope:'current',page:q.page};
-  const d=workspaceAccountingView(db,a,v,all).accounting;ok(d,'Report unavailable');const m=accountingTable(d),pg=d.data.details??d.data.movements??(d.data.pages?d.data:null);
+  const d=workspaceAccountingView(db,a,v,all,options).accounting;ok(d,'Report unavailable');const m=accountingTable(d),pg=d.data.details??d.data.movements??(d.data.pages?d.data:null);
   if(pg)set(m,pg);else{const p=pageModel(m,q,all);model=p.model;info=p.pageInfo;}
   nativeCSV=()=>accountingCSV(d);nativePrint=()=>accountingPrint(company,d);
   model.notice=r.id==='budgets'?'الأهداف تخطيطية؛ الفعلي من القيود المرحلة دون قيود الإقفال، حتى تاريخ التقرير.':'تقرير دفاتر محاسبي داخلي بالريال السعودي. لا يمثل قوائم إفصاح معتمدة أو إقرارًا ضريبيًا.';source={view:'accounting',options:v};
@@ -102,10 +102,10 @@ export function unifiedReport(db,a,input,mode='preview'){
  } else if(r.mode==='payment'){
   const v={tab:r.tab,side:r.side??'All',query:q.query,party:'',from:q.from,to:q.to,asOf:q.to,page:q.page,status:q.status},d=workspacePaymentView(db,a,v,all).payments;set(paymentTableModel(d),r.tab==='aging'?d.aging:d.history);nativeCSV=()=>paymentCSV(d);nativePrint=()=>paymentPrint(company,d);source={view:'payments',options:v};links(r.tab==='aging'?d.aging.rows:d.history.rows,x=>link(r.tab==='aging'&&/(Invoice|Return|Credit Note|Debit Note)$/.test(x.kind)?x.partyKind==='Customer'?'sales':'purchases':'payments',x.id));
  } else if(r.mode==='inventory'){
-  const v={tab:r.tab,query:q.query,warehouse:q.selector,status:'All',page:q.page},st=sourceState(workspaceInventorySource(db,a,{tab:v.tab})),controls=workspaceInventoryControls(db,a);
-  let d=inventoryDirectory(st,controls,v,true,pageSize).inventory;
+  const v={tab:r.tab,query:q.query,warehouse:q.selector,status:'All',page:q.page},controls=workspaceInventoryControls(db,a),optimized=!options.legacy&&!all&&r.tab==='balances'&&!Array.isArray(a.roleProfile?.branchCodes)?workspaceInventoryPagedSource(db,a,v,controls,pageSize):null;
+  let d=optimized?projectEntitledState(db,a,optimized).inventory:inventoryDirectory(sourceState(workspaceInventorySource(db,a,{tab:v.tab},{legacy:!!options.legacy})),controls,v,true,pageSize).inventory;
   if(r.tab!=='balances'){const rows=d.rows.filter(x=>x.date>=q.from&&x.date<=q.to),count=rows.length,pages=Math.max(1,Math.ceil(count/pageSize)),page=Math.min(q.page,pages);d={...d,rows:all?rows:rows.slice((page-1)*pageSize,page*pageSize),total:count,page,pages};}
-  else if(!all){d={...d,rows:d.rows.slice((d.page-1)*pageSize,d.page*pageSize)};}
+  else if(!all&&!optimized){d={...d,rows:d.rows.slice((d.page-1)*pageSize,d.page*pageSize)};}
   const m=csvGrid(inventoryCSV(d));set({title:r.title,...m,summary:r.tab==='balances'?[['الأصناف المخزنية',d.metrics.stockItems],['عدد المستودعات',d.metrics.warehouses],['القيمة الحالية SAR',money(d.metrics.totalValue)]]:[],notice:r.tab==='balances'?'الأرصدة الحالية من محرك المخزون؛ الملخص للمستودع المحدد قبل البحث ولا يمثل رصيدًا بتاريخ سابق.':'الحركات ومحاضر الجرد الفعلية ضمن الفترة؛ القيم بالهللة حيث يوضح عنوان العمود.'},d);nativeCSV=()=>inventoryCSV(d);source={view:'inventory',options:v};if(r.tab!=='balances')links(m.rows,x=>link('inventory',r.tab==='counts'?'count:'+x[0]:x[0]));
  } else if(r.mode==='stock-ledger'){
   const v={item:q.item,warehouse:q.selector,from:q.from,to:q.to,...(all?{}:{page:q.page})};
