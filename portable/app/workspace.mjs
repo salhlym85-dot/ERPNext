@@ -67,7 +67,7 @@ import {planReservation,assertReservedWithdrawal,planFullReservationConsumption}
 import {planPhysicalFulfillment,planFulfillmentBilling,planDeliveryReservationConsumption} from './fulfillment-engine.mjs';
 import {planStockCount,finishStockCount} from './stock-count-engine.mjs';
 import {calculateReferenceInvoice} from '../src/exact-invoice-calculation.mjs';
-import {applyCommercialPrintIdentity,renderReferencePrintPreview,renderReferenceDeliveryPreview,renderReferencePaymentVoucher,renderReferenceAllocationVoucher,renderReferenceAdvanceVoucher,renderReferencePaymentReversal,renderReferenceExpenseVoucher,renderReferencePayrollSlip,renderReferenceClaimVoucher,renderReferenceAssetVoucher,renderReferenceRentalRecord,renderReferenceRentalEventReceipt,renderReferenceManufacturingRecord,renderReferencePOSRecord,renderReferenceKitchenTicket,renderReferencePOSMoveTicket} from '../src/reference-print-preview.mjs';
+import {applyCommercialPrintIdentity,applyOperationalPrintIdentity,renderReferencePrintPreview,renderReferenceDeliveryPreview,renderReferencePaymentVoucher,renderReferenceAllocationVoucher,renderReferenceAdvanceVoucher,renderReferencePaymentReversal,renderReferenceExpenseVoucher,renderReferencePayrollSlip,renderReferenceClaimVoucher,renderReferenceAssetVoucher,renderReferenceRentalRecord,renderReferenceRentalEventReceipt,renderReferenceManufacturingRecord,renderReferencePOSRecord,renderReferenceKitchenTicket,renderReferencePOSMoveTicket} from '../src/reference-print-preview.mjs';
 const ok=(v,msg)=>{if(!v)throw Error(msg);};
 const code=v=>{ok(typeof v==='string'&&/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,95}$/.test(v),'Invalid code');return v;};
 const text=(v,max=120)=>{ok(typeof v==='string'&&v.trim().length>0&&v.trim().length<=max&&!/[\u0000-\u001f\u007f]/.test(v),'Invalid text');return v.trim();};
@@ -1518,20 +1518,21 @@ export function workspaceReservationCandidates(db,a,orders){
 }
 export function workspacePrint(db,a,id){
  actor(a);code(id);
- if(id.startsWith('POS-DV-')){if(!can(a,'sales')&&!can(a,'accounting'))return null;try{const record=POSMoveRecord(db,posAuthority(a),id);return record?renderReferencePOSMoveTicket({...record,tenant:a.tenant},{tenant:a.tenant,capabilities:['print:preview']}):null;}catch(e){if(e.message==='Permission denied')return null;throw e;}}
+ const operational=(html,legalName=null,thermal=false)=>{const co=db.rows('SELECT legal_name FROM w_company WHERE tenant=?',a.tenant)[0];if(!co)return html;const p=companyPrintProfile(db,a.tenant);return applyOperationalPrintIdentity(html,{legalName:legalName??co.legal_name,profile:p,thermal});};
+ if(id.startsWith('POS-DV-')){if(!can(a,'sales')&&!can(a,'accounting'))return null;try{const record=POSMoveRecord(db,posAuthority(a),id);return record?operational(renderReferencePOSMoveTicket({...record,tenant:a.tenant},{tenant:a.tenant,capabilities:['print:preview']}),null,true):null;}catch(e){if(e.message==='Permission denied')return null;throw e;}}
  if(id.startsWith('POS-K-')){
   if(!can(a,'sales')&&!can(a,'accounting'))return null;
-  try{const record=POSKitchenRecord(db,posAuthority(a),id);return record?renderReferenceKitchenTicket({...record,tenant:a.tenant},{tenant:a.tenant,capabilities:['print:preview']}):null;}
+  try{const record=POSKitchenRecord(db,posAuthority(a),id);return record?operational(renderReferenceKitchenTicket({...record,tenant:a.tenant},{tenant:a.tenant,capabilities:['print:preview']}),null,true):null;}
   catch(e){if(e.message==='Permission denied')return null;throw e;}
  }
  if(/^POS-[XRCMA]-/.test(id)){
   if(!can(a,'sales')&&!can(a,'accounting'))return null;
-  try{const record=POSRecord(db,posAuthority(a),id);return record?renderReferencePOSRecord({...record,tenant:a.tenant},{tenant:a.tenant,capabilities:['print:preview']}):null;}
+  try{const record=POSRecord(db,posAuthority(a),id);if(!record)return null;const rendered=renderReferencePOSRecord({...record,tenant:a.tenant},{tenant:a.tenant,capabilities:['print:preview']});if(record.kind==='Sale'||record.kind==='Refund'){const historical=meta(db,a,record.document);const seq=db.rows('SELECT MIN(seq) n FROM w_audit WHERE tenant=? AND entity=?',a.tenant,record.document)[0]?.n??null;return applyOperationalPrintIdentity(rendered,{legalName:record.company,profile:historical?.created||seq!==null?companyPrintProfile(db,a.tenant,historical?.created??null,seq):null,thermal:true});}return operational(rendered);}
   catch(e){if(e.message==='Permission denied')return null;throw e;}
  }
  if(id.startsWith('BOM-')||id.startsWith('WO-')){
   try{manufacturingScreenAuth(a);}catch{return null;}
-  const record=manufacturingRecord(db,{...a,capabilities:['manufacture:post']},id);return record?renderReferenceManufacturingRecord({...record,tenant:a.tenant},{tenant:a.tenant,capabilities:['print:preview']}):null;
+  const record=manufacturingRecord(db,{...a,capabilities:['manufacture:post']},id);return record?operational(renderReferenceManufacturingRecord({...record,tenant:a.tenant},{tenant:a.tenant,capabilities:['print:preview']})):null;
  }
  if(id.startsWith('RE-')){
   try{rentalScreenAuth(a);}catch{return null;}
@@ -1540,7 +1541,7 @@ export function workspacePrint(db,a,id){
  }
  if(id.startsWith('RCN-')){
   try{rentalScreenAuth(a);}catch{return null;}
-  const record=rentalRecord(db,{...a,capabilities:['rental:post']},id);return record?renderReferenceRentalRecord(record,{tenant:a.tenant,capabilities:['print:preview']}):null;
+  const record=rentalRecord(db,{...a,capabilities:['rental:post']},id);return record?operational(renderReferenceRentalRecord(record,{tenant:a.tenant,capabilities:['print:preview']})):null;
  }
  const assetEvent=db.rows('SELECT * FROM a_asset_event WHERE tenant=? AND id=?',a.tenant,id)[0],asset=db.rows('SELECT * FROM a_asset WHERE tenant=? AND id=?',a.tenant,assetEvent?.asset??id)[0];
  if(asset){
@@ -1553,7 +1554,7 @@ export function workspacePrint(db,a,id){
  if(claim){
   if(!claimOperation(a,'claim-read'))return null;
   const v=JSON.parse(claim.input),p=JSON.parse(claim.result),decision=db.rows('SELECT kind FROM h_claim_decision WHERE tenant=? AND claim=?',a.tenant,claim.id)[0],voided=db.rows('SELECT 1 FROM h_claim_void WHERE tenant=? AND claim=?',a.tenant,claim.id).length;
-  return renderReferenceClaimVoucher({tenant:a.tenant,id,claim:claim.id,employee:claim.employee,employeeName:p.employeeName,payee:v.payee,reference:v.reference,memo:v.memo,date:claimCorrection?JSON.parse(claimCorrection.input).date:claimPay?JSON.parse(claimPay.input).date:claimVoid?JSON.parse(claimVoid.input).date:v.date,kind:claimCorrection?'Reimbursement Reversal':claimPay?'Reimbursement':claimVoid?'Claim Void':'Claim',status:claimCorrection?'Reversed':claimPay?(db.rows('SELECT 1 FROM h_claim_payment_reversal WHERE tenant=? AND original=?',a.tenant,id).length?'Reversed':'Paid'):voided?'Voided':decision?.kind??'Submitted',currency:'SAR',claimMinor:p.amountMinor,amountMinor:claimCorrection?.amount??claimPay?.amount??p.amountMinor,...(claimCorrection?{original:claimCorrection.original,reason:JSON.parse(claimCorrection.input).reason}:{}),...(v.corrects?{corrects:v.corrects}:{})},{tenant:a.tenant,capabilities:['claim:print']});
+  return operational(renderReferenceClaimVoucher({tenant:a.tenant,id,claim:claim.id,employee:claim.employee,employeeName:p.employeeName,payee:v.payee,reference:v.reference,memo:v.memo,date:claimCorrection?JSON.parse(claimCorrection.input).date:claimPay?JSON.parse(claimPay.input).date:claimVoid?JSON.parse(claimVoid.input).date:v.date,kind:claimCorrection?'Reimbursement Reversal':claimPay?'Reimbursement':claimVoid?'Claim Void':'Claim',status:claimCorrection?'Reversed':claimPay?(db.rows('SELECT 1 FROM h_claim_payment_reversal WHERE tenant=? AND original=?',a.tenant,id).length?'Reversed':'Paid'):voided?'Voided':decision?.kind??'Submitted',currency:'SAR',claimMinor:p.amountMinor,amountMinor:claimCorrection?.amount??claimPay?.amount??p.amountMinor,...(claimCorrection?{original:claimCorrection.original,reason:JSON.parse(claimCorrection.input).reason}:{}),...(v.corrects?{corrects:v.corrects}:{})},{tenant:a.tenant,capabilities:['claim:print']}));
  }
  if(id.startsWith('SLIP:')){
   if(!payrollReadOperation(a,'print'))return null;

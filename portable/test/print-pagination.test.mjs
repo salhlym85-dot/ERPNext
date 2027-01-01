@@ -17,3 +17,9 @@ test('commercial letterhead keeps escaped literal replacement markers and source
  const out=applyCommercialPrintIdentity(doc,{profile,seller:{legalName:'شركة',vat:'',city:''},buyer:{name:'طرف',vat:'',city:'',profile:{}}});
  assert.match(out,/شركة \$&amp; \$1/);assert.match(out,/تذييل \$&amp; \$&#39;/);assert.equal((out.match(/<body>/g)||[]).length,1);assert.ok(out.includes('<div>97,750.00</div>'));
 });
+test('operational identity is tenant-supplied, retains exact legal name, escapes text and keeps existing document rows',async()=>{
+ const {applyOperationalPrintIdentity}=await import('../src/reference-print-preview.mjs');
+ const doc='<html><head></head><body><header><h1>NEXT ERP</h1><h2>Production</h2></header><table><tr><td>1.25</td></tr></table></body></html>';
+ const out=applyOperationalPrintIdentity(doc,{legalName:'Legal Company',profile:{nameAr:'شركة <اختبار> $&',nameEn:'Brand',accent:'#825133'},thermal:true});
+ assert.match(out,/شركة &lt;اختبار&gt; \$&amp;/);assert.match(out,/Legal Company/);assert.match(out,/Brand/);assert.ok(out.includes('<table><tr><td>1.25</td></tr></table>'));assert.equal((out.match(/data-next-operational-identity/g)||[]).length,1);assert.equal(applyOperationalPrintIdentity(doc,{legalName:''}),doc);
+});
