@@ -751,3 +751,5 @@ body:not(.launcher) .content{padding-block:14px}
 .project-view .project-metrics>.home-metric{width:auto;max-width:none;min-width:0;justify-self:stretch;box-sizing:border-box}
 .project-view .project-metrics>.home-metric strong{width:100%;direction:ltr;unicode-bidi:isolate;text-align:right;overflow-wrap:normal;word-break:normal;font-variant-numeric:tabular-nums}
 @media(max-width:600px){.project-view .project-metrics{grid-auto-flow:row;gap:6px;padding:8px}.project-view .project-metrics>.home-metric{background:#fbf5ec;border:0;border-radius:9px;padding:8px;min-height:56px}.project-view .project-metrics>.home-metric strong{font-size:clamp(12px,3.4vw,16px);line-height:1.5;overflow-wrap:break-word}}
+.milestone-task-chips{display:flex;flex-wrap:wrap;gap:6px;grid-column:1/-1;min-width:0}.milestone-task-chips .pill{display:inline-flex;align-items:center;gap:6px;max-width:100%;overflow-wrap:anywhere}.milestone-task-chips .btn{min-height:30px;padding:3px 8px;font-size:11px}
+.project-evidence-grid .project-detail{margin-top:0}.project-evidence-preview .document-preview-area iframe{min-height:440px}.project-evidence-grid .inventory-detail-center{min-width:0}
