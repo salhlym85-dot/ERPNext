@@ -6,7 +6,7 @@ with sync_playwright() as p:
  ctx=browser.new_context(viewport={'width':1440,'height':950})
  page=ctx.new_page();errors=[];page.on('pageerror',lambda e:errors.append(str(e)))
  page.goto(url+'/login');page.locator('#login').fill('purchaseowner');page.locator('#key').fill(os.environ['NEXT_PURCHASE_KEY']);page.locator('#auth-submit').click();page.wait_for_url('**/desk')
- page.locator('.modulegrid [data-view=purchaseOrders]').click();expect(page.get_by_role('heading',name='أوامر الشراء',exact=True)).to_be_visible()
+ page.locator('.modulegrid [data-view=purchases]').click();page.locator('[data-stage=purchaseOrders]').click();expect(page.get_by_role('heading',name='أوامر الشراء',exact=True)).to_be_visible()
  order=os.environ['NEXT_PURCHASE_MIXED']
  page.get_by_role('button',name=order,exact=True).click();expect(page.get_by_role('heading',name='المستخلصات وفوترة الخدمات المرحلية',exact=True)).to_be_visible()
  f=page.locator('form').filter(has=page.get_by_role('button',name='ترحيل فاتورة المستخلص',exact=True));f.locator('input[name=date]').fill('2026-12-31');f.locator('input[name=reference]').fill('Browser service milestone');f.locator('input[name=amount1]').fill('40.00')
@@ -21,7 +21,9 @@ with sync_playwright() as p:
  page.get_by_text('فتح نموذج الإشعار',exact=True).click();f=page.locator('form').filter(has=page.get_by_role('button',name='ترحيل الإشعار',exact=True))
  f.locator('input[name=date]').fill('2026-12-31');f.locator('input[name=reason]').fill('Browser supplier rebate');f.locator('input[name=amount0]').fill('10.00')
  page.once('dialog',lambda d:d.accept());f.get_by_role('button',name='ترحيل الإشعار',exact=True).click()
- expect(page.get_by_role('heading',name='سجل المستندات التجارية',exact=True)).to_be_visible()
+ expect(page.locator('.document-workbench')).to_have_attribute('data-document-id',id)
+ expect(page.locator('.document-related')).to_contain_text('إشعار دائن من المورد')
+ page.get_by_role('button',name='رجوع',exact=True).click()
  # Search references include the original invoice ID and new credit note.
  page.get_by_role('searchbox',name='بحث برقم المستند، المورد أو مرجع الفاتورة').fill(id)
  row=page.locator('#screen tbody tr').filter(has_text='إشعار دائن من المورد');expect(row).to_have_count(1);row.get_by_role('button',name='فتح',exact=True).click()

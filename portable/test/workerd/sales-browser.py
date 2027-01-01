@@ -27,10 +27,10 @@ with sync_playwright() as p:
  note.locator('input[name=amount0]').fill('1.00')
  page.once('dialog',lambda d:d.accept())
  note.get_by_role('button',name='ترحيل الإشعار').click()
- expect(page.get_by_role('heading',name='سجل المستندات التجارية')).to_be_visible()
+ expect(page.locator('.document-workbench')).to_have_attribute('data-document-id',os.environ['NEXT_SALES_ID'])
  proof=page.evaluate("""async()=>{const r=await fetch('/api/sales-list',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({kind:'Sales Credit Note',status:'All',query:'',from:'',to:'',page:1})});return (await r.json()).salesPage.rows}""")
  assert any(x['totalMinor']==-115 for x in proof),proof
- page.get_by_role('button',name='مسح التصفية').click()
+ page.get_by_role('button',name='رجوع',exact=True).click();page.get_by_role('button',name='مسح التصفية').click()
  page.get_by_role('button',name='أوامر البيع',exact=True).last.click();expect(page.get_by_role('heading',name='أوامر البيع',exact=True)).to_be_visible()
  page.locator('#screen tbody tr').filter(has_text=os.environ['NEXT_SALES_ORDER']).get_by_role('button',name='فتح').click();expect(page.get_by_role('heading',name='المستخلصات وفوترة الخدمات المرحلية')).to_be_visible();expect(page.get_by_text('Second progress',exact=True)).to_be_visible()
  page.locator('.rail [data-view=sales]').click();expect(page.get_by_role('heading',name='المبيعات التجارية')).to_be_visible()

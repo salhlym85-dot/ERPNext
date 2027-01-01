@@ -6,7 +6,7 @@ with sync_playwright() as p:
  ctx=browser.new_context(viewport={'width':1440,'height':950})
  page=ctx.new_page();errors=[];page.on('pageerror',lambda e:errors.append(str(e)))
  page.goto(url+'/login');page.locator('#login').fill('mixedowner');page.locator('#key').fill(os.environ['NEXT_MIXED_KEY']);page.locator('#auth-submit').click();page.wait_for_url('**/desk')
- page.locator('.modulegrid [data-view=salesOrders]').click();expect(page.get_by_role('heading',name='أوامر البيع',exact=True)).to_be_visible()
+ page.locator('.modulegrid [data-view=sales]').click();page.locator('[data-stage=salesOrders]').click();expect(page.get_by_role('heading',name='أوامر البيع',exact=True)).to_be_visible()
  page.locator('#screen tbody tr').filter(has_text=os.environ['NEXT_MIXED_ORDER']).get_by_role('button',name='فتح').click()
  milestone=page.locator('.workspace-panel').filter(has=page.get_by_role('heading',name='المستخلصات وفوترة الخدمات المرحلية'))
  expect(milestone).to_be_visible();expect(milestone.locator('input[name=amount0]')).to_have_count(0)

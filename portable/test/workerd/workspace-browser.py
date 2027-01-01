@@ -27,7 +27,7 @@ with sync_playwright() as pw:
  page.locator('#screen form button[type=submit]').first.click()
  expect(page.get_by_role('heading',name='مساحة العمل',exact=True)).to_be_visible();expect(page.get_by_text('تاريخ اليوم خارج الفترة المالية المفتوحة',exact=False)).to_be_visible()
  expect(page.locator('.rail')).to_be_hidden()
- expect(page.locator('.modulegrid .orb')).to_have_count(21);expect(page.locator('.modulegrid [data-view=payroll]')).to_be_visible();expect(page.locator('.modulegrid [data-view=assets]')).to_be_visible()
+ expect(page.locator('.modulegrid .orb')).to_have_count(18);expect(page.locator('.modulegrid [data-view=payroll]')).to_be_visible();expect(page.locator('.modulegrid [data-view=assets]')).to_be_visible()
  for width in [320,360,390,768,1024,1440]:
   page.set_viewport_size({'width':width,'height':850})
   assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'),f'launcher overflow at {width}'
@@ -47,11 +47,13 @@ with sync_playwright() as pw:
  staffctx.close();page.locator('#refresh').click();expect(page.locator('#notice-count')).to_have_text('1');page.locator('#notice-button').click();expect(page.locator('#notice-panel .notice-row')).to_have_count(1);page.locator('#notice-panel').get_by_role('button',name='تحديد كمقروء').click();expect(page.locator('#notice-count')).to_be_hidden();page.locator('#notice-panel').get_by_role('button',name='إغلاق').click();expect(page.locator('#notice-panel')).to_be_hidden()
  nav=page.locator('.rail')
  def go(v):
+  parent={'quotes':'sales','salesOrders':'sales','purchaseOrders':'purchases'}.get(v,v)
   if page.locator('body.launcher').count():
-   page.locator('.modulegrid [data-view="'+v+'"]').click()
+   page.locator('.modulegrid [data-view="'+parent+'"]').click()
   else:
    if page.locator('#menu').is_visible():page.locator('#menu').click()
-   nav.locator('button[data-view="'+v+'"]').first.click()
+   nav.locator('button[data-view="'+parent+'"]').first.click()
+  if v!=parent:page.locator('[data-stage="'+v+'"]').click()
   expect(page.get_by_role('heading',name={'sales':'المبيعات التجارية','purchases':'المشتريات','contacts':'العملاء والموردون','inventory':'المخزون والجرد','payments':'المدفوعات','accounting':'المحاسبة','settings':'الإعدادات','quotes':'عروض الأسعار','salesOrders':'أوامر البيع','purchaseOrders':'أوامر الشراء'}[v],exact=True)).to_be_visible()
   if v=='contacts':expect(page.locator('.contact-metrics')).to_be_visible()
   elif v in ('sales','purchases','inventory'):expect(page.locator('.sales-metrics')).to_be_visible()
@@ -129,12 +131,21 @@ with sync_playwright() as pw:
  page.get_by_role('button',name='فتح',exact=True).click()
  page.once('dialog',lambda d:d.accept())
  page.get_by_role('button',name='تحويل إلى أمر بيع').click()
+ expect(page.get_by_role('heading',name='عروض الأسعار',exact=True)).to_be_visible()
+ linked=page.locator('.document-related tbody tr').filter(has_text='أمر بيع');expect(linked).to_have_count(1)
+ quote_id=page.locator('.document-workbench').get_attribute('data-document-id')
+ linked.locator('[data-preview-record]').click()
+ expect(page.locator('.document-preview-name')).to_have_text(linked.locator('[data-preview-record]').inner_text())
+ expect(page.locator('.document-workbench')).to_have_attribute('data-document-id',quote_id)
+ expect(page.locator('.document-preview-area iframe')).to_be_visible()
+ linked.get_by_role('button',name='فتح',exact=True).click()
  expect(page.get_by_role('heading',name='أوامر البيع',exact=True)).to_be_visible()
- expect(page.locator('.insights strong').first).to_have_text('1')
- page.get_by_role('button',name='فتح',exact=True).click()
+ expect(page.locator('.document-related tbody tr').filter(has_text='عرض سعر')).to_have_count(1)
  page.once('dialog',lambda d:d.accept())
  page.get_by_role('button',name='ترحيل فاتورة كاملة').click()
- expect(page.locator('.sales-metrics .home-metric span').first).to_have_text('الفواتير (2)')
+ expect(page.locator('.document-related tbody tr').filter(has_text='فاتورة مبيعات')).to_have_count(1)
+ expect(page.locator('.document-history')).to_contain_text('تحويل إلى فاتورة')
+ go('sales');expect(page.locator('.sales-metrics .home-metric span').first).to_have_text('الفواتير (2)')
  go('quotes');expect(page.locator('.insights strong').nth(2)).to_have_text('1')
  go('purchaseOrders');expect(page.locator('.insights strong').first).to_have_text('0')
  page.get_by_role('button',name='أمر شراء جديد').click()
@@ -148,7 +159,7 @@ with sync_playwright() as pw:
  assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'),'mobile home overflow'
  go('sales');expect(page.get_by_text(invoice_id,exact=True)).to_be_visible()
  page.locator('#menu').click();expect(page.locator('.rail')).to_be_visible()
- page.locator('.rail [data-view=quotes]').click();expect(page.locator('.rail')).to_be_hidden()
+ page.locator('.rail [data-view=sales]').click();expect(page.locator('.rail')).to_be_hidden();page.locator('[data-stage=quotes]').click()
  expect(page.locator('.insights strong').nth(2)).to_have_text('1')
  assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'),'mobile table overflow'
 

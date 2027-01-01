@@ -1,3 +1,4 @@
+import {validatePrintProfile} from './commercial-print-data.mjs';
 // Operational preferences, separate from the existing fiscal company
 // profile. Revisions are append-only with optimistic concurrency. Company
 // owner controls defaults and notification rules; each user owns overrides.
@@ -27,8 +28,8 @@ function timezone(v){
 }
 function validate(scope,value){
  if(scope==='company'){
-  ok(exact(value,['language','density','pageSize','displayTimezone','alerts'])&&LANG.includes(value.language)&&DENSITY.includes(value.density)&&PAGES.includes(value.pageSize),'Invalid company preferences');
-  timezone(value.displayTimezone);const a=value.alerts;
+  ok((exact(value,['language','density','pageSize','displayTimezone','alerts'])||exact(value,['language','density','pageSize','displayTimezone','alerts','printing']))&&LANG.includes(value.language)&&DENSITY.includes(value.density)&&PAGES.includes(value.pageSize),'Invalid company preferences');
+  timezone(value.displayTimezone);if(Object.hasOwn(value,'printing'))validatePrintProfile(value.printing);const a=value.alerts;
   ok(exact(a,['stockLow','stockThreshold','drawerVariance','staleDraft','staleDraftHours'])&&typeof a.stockLow==='boolean'&&Number.isSafeInteger(a.stockThreshold)&&a.stockThreshold>=0&&a.stockThreshold<=1000000&&typeof a.drawerVariance==='boolean'&&typeof a.staleDraft==='boolean'&&Number.isSafeInteger(a.staleDraftHours)&&a.staleDraftHours>=1&&a.staleDraftHours<=168,'Invalid notification policy');
  }else{
   ok(exact(value,['language','density','pageSize','mutedCategories'])&&(value.language===null||LANG.includes(value.language))&&(value.density===null||DENSITY.includes(value.density))&&(value.pageSize===null||PAGES.includes(value.pageSize))&&Array.isArray(value.mutedCategories)&&value.mutedCategories.every(x=>CATEGORIES.includes(x))&&new Set(value.mutedCategories).size===value.mutedCategories.length,'Invalid user preferences');
@@ -49,7 +50,7 @@ export function saveSettings(db,a,v,created=new Date().toISOString()){
  return db.transaction(()=>{
   const prior=db.rows('SELECT * FROM z_setting WHERE tenant=? AND request=?',a.tenant,v.requestId)[0];
   if(prior){ok(prior.subject===subject&&prior.scope===v.scope&&prior.actor===a.login&&prior.input===canonical(v),'Settings request conflict');return {...prior,replayed:true};}
-  const current=latest(db,a,v.scope,subject);ok(current.revision===v.expectedRevision,'Settings revision conflict');
+  const current=latest(db,a,v.scope,subject);ok(current.revision===v.expectedRevision,'Settings revision conflict');if(v.scope==='company'&&Object.hasOwn(current.value,'printing'))ok(Object.hasOwn(v.value,'printing'),'Company print settings must be preserved');
   const n=db.rows('SELECT COUNT(*) n FROM z_setting WHERE tenant=?',a.tenant)[0].n+1;ok(n<=10000,'Settings revision capacity reached');
   const id='SET-'+String(n).padStart(8,'0');db.run('INSERT INTO z_setting VALUES(?,?,?,?,?,?,?,?,?)',a.tenant,id,v.scope,subject,current.revision+1,v.requestId,canonical(v),a.login,created);
   return {...db.rows('SELECT * FROM z_setting WHERE tenant=? AND id=?',a.tenant,id)[0],replayed:false};

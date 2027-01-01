@@ -1,0 +1,57 @@
+// Document workspace uses server-authorized workflow records and exact print
+// rendering in a sandboxed same-origin frame. No client-calculated totals.
+import {commercialRecordRoute} from './workspace-navigation.mjs';
+const eventLabels={'trade.create':'إنشاء المستند التجاري','trade.invoice':'تحويل إلى فاتورة','invoice.post':'ترحيل الفاتورة','fulfillment.post':'تنفيذ حركة المستودع','fulfillment.bill':'فوترة التنفيذ','fulfillment.credit':'إلغاء فوترة','fulfillment.return':'مرتجع التنفيذ','progress.post':'ترحيل مستخلص','price-note.post':'ترحيل إشعار مالي','return.post':'ترحيل مرتجع','receipt.post':'ترحيل سند قبض','supplier.payment':'ترحيل سند صرف','payment.allocate':'ترحيل دفعة موزعة','credit.allocate':'تسوية رصيد دائن','credit.refund':'استرداد رصيد','payment.reverse':'تصحيح سند'};
+export function mountDocumentWorkbench({root,d,panel,E,add,btn,section,table,money,kind,allow,operation,go,previewId,onPreview,back}){
+ const graph=d.workflow??{records:[],history:[],limited:false},current=graph.records.find(r=>r.id===d.id)??{id:d.id,kind:d.kind,date:d.date,party:d.party?.name,totalMinor:d.calculation?.totalMinor};
+ const records=graph.records.length?graph.records:[current],selected=records.find(r=>r.id===previewId)??current;
+ const wrap=E('div',null,'document-workbench');wrap.dataset.documentId=d.id;
+ const header=E('div',null,'document-context');header.append(add(E('div'),E('span','مساحة المستند','document-eyebrow'),E('strong',d.id,'document-context-id')),E('span',kind[d.kind]??d.kind,'pill'));if(back)header.append(btn('المستند السابق',back));
+ panel.before(wrap);wrap.append(header);
+ const grid=E('div',null,'document-split'),body=E('div',null,'document-center');body.append(panel);grid.append(body);
+ const terms=d.printDetails??d.command?.printDetails;
+ if(terms&&Object.values(terms).some(Boolean)){
+  const labels={validUntil:'صالح حتى',attention:'عناية',reference:'المرجع',intro:'المقدمة',paymentTerms:'شروط السداد',deliveryTerms:'شروط التسليم',conditions:'الشروط والأحكام'};
+  const details=E('details',null,'document-term-summary card');details.append(E('summary','البيانات التجارية والشروط'));const list=E('div',null,'document-term-list');for(const [k,l] of Object.entries(labels))if(terms[k])list.append(add(E('div'),E('small',l),E('p',terms[k])));details.append(list);body.append(details);
+ }
+ const side=E('aside',null,'document-preview-card card');side.setAttribute('aria-label','معاينة المستند');
+ const previewHead=E('div',null,'document-preview-head'),previewTitle=E('strong','معاينة المستند'),previewName=E('span',null,'document-preview-name'),frameArea=E('div',null,'document-preview-area'),toolbar=E('div',null,'document-preview-toolbar');
+ previewHead.append(previewTitle,previewName);side.append(previewHead,toolbar,frameArea);grid.append(side);wrap.append(grid);
+ let shown=selected;
+ function selectRecord(r,focus=true){
+  shown=r;onPreview(r.id);previewName.textContent=r.id;toolbar.replaceChildren();frameArea.replaceChildren();
+  if(operation('print')){
+   const iframe=E('iframe');iframe.title='معاينة '+r.id;iframe.setAttribute('sandbox','');iframe.src='/api/commercial-preview/'+encodeURIComponent(r.id);iframe.loading='lazy';frameArea.append(iframe);
+   toolbar.append(btn('فتح والطباعة',()=>window.open('/api/print/'+encodeURIComponent(r.id),'_blank','noopener')));
+  }else frameArea.append(E('p','المعاينة الطباعية غير متاحة وفق صلاحيات الحساب.'));
+  const target=commercialRecordRoute(r.kind);
+  if(r.id!==d.id&&target&&allow(target))toolbar.append(btn('فتح بيانات المستند',()=>void go(target,r.id,{relatedFrom:{view:commercialRecordRoute(d.kind),id:d.id}}),true));
+  if(r.id!==d.id)toolbar.append(btn('معاينة المستند الحالي',()=>selectRecord(current)));
+  if(focus){const bounds=side.getBoundingClientRect();if(bounds.top<75||bounds.top>innerHeight-180)side.scrollIntoView({block:'start',behavior:'smooth'});}
+  for(const b of wrap.querySelectorAll('[data-preview-record]')){const active=b.dataset.previewRecord===shown.id;b.setAttribute('aria-pressed',String(active));b.classList.toggle('active',active);}
+ }
+ // The linked workflow is below the document, not a navigation away. Each
+ // row opens that record's preview in this same document workspace.
+ const related=section('المستندات المرتبطة',E('p','اختر أي مستند لمعاينته هنا دون مغادرة المستند الحالي.','field-note'));
+ related.classList.add('document-related');
+ const filter=E('input',null,'workspace-input document-related-filter');filter.type='search';filter.placeholder='بحث في المستندات المرتبطة';filter.setAttribute('aria-label',filter.placeholder);
+ const listArea=E('div'),paging=E('div',null,'pagination document-related-pagination');let page=1;
+ function renderRows(){
+  const q=filter.value.trim().toLowerCase(),matching=records.filter(r=>[r.id,kind[r.kind]??r.kind,r.party].join(' ').toLowerCase().includes(q)),pages=Math.max(1,Math.ceil(matching.length/8));page=Math.min(page,pages);
+  const rows=table(['المستند','النوع','التاريخ','الإجمالي',''],matching.slice((page-1)*8,page*8).map(r=>{const action=btn(r.id,()=>selectRecord(r));action.dataset.previewRecord=r.id;action.className='document-reference';action.setAttribute('aria-pressed',String(shown.id===r.id));action.classList.toggle('active',shown.id===r.id);
+   const controls=E('div',null,'actions document-linked-actions');controls.append(btn('معاينة',()=>selectRecord(r)));const target=commercialRecordRoute(r.kind);if(r.id!==d.id&&target&&allow(target))controls.append(btn('فتح',()=>void go(target,r.id,{relatedFrom:{view:commercialRecordRoute(d.kind),id:d.id}})));
+   return [action,kind[r.kind]??r.kind,r.date,money(r.totalMinor),controls];}));
+  listArea.replaceChildren(rows);paging.replaceChildren(btn('السابق · المرتبطات',()=>{page--;renderRows();}),E('small',matching.length+' مستند · '+page+' / '+pages),btn('التالي · المرتبطات',()=>{page++;renderRows();}));paging.firstChild.disabled=page===1;paging.lastChild.disabled=page===pages;paging.hidden=pages===1;
+ }
+ filter.oninput=()=>{page=1;renderRows();};related.append(filter,listArea,paging);renderRows();if(graph.limited)related.append(E('p','تم عرض أول 500 سجل؛ استخدم مركز المستندات لعرض السجلات الإضافية.','field-note'));
+ const history=section('سجل المستند',E('p','سجل العمليات الفعلية للمستندات المرتبطة بحسب وقت التسجيل.','field-note'));
+ history.classList.add('document-history');
+ if(graph.history.length){const list=E('ol',null,'document-timeline');for(const e of graph.history){const li=E('li');li.append(E('span',eventLabels[e.action]??'عملية مسجلة','document-event-name'),E('bdi',e.entity),E('small',e.created.replace('T',' ').slice(0,16)+' · '+e.actor));list.append(li);}history.append(list);}else history.append(E('p','لا توجد أحداث إضافية في سجل المستند.'));
+ const bottom=E('div',null,'document-bottom');bottom.append(related,history);wrap.append(bottom);
+ // Preserve actual existing forms, controls and ledger sections unchanged.
+ // Move them inside this document's workflow rather than changing their
+ // posting logic or hiding controls from an authorized operator.
+ const tail=[...root.children].filter(n=>n!==wrap&&n.classList.contains('workspace-panel'));
+ if(tail.length){const actions=E('div',null,'document-operations');actions.append(E('h2','العمليات والتفاصيل المحاسبية'),...tail);body.append(actions);}
+ selectRecord(selected,false);
+}

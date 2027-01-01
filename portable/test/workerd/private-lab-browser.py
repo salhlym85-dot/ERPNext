@@ -6,7 +6,7 @@ with sync_playwright() as pw:
  errors=[];page.on('pageerror',lambda e:errors.append(str(e)))
  page.goto(sys.argv[1].rstrip('/')+'/')
  page.locator('#login').fill('platform-developer');page.locator('#key').fill(os.environ['NEXT_LAB_TEST_KEY']);page.locator('#auth-submit').click()
- expect(page.locator('.modulegrid .app-icon')).to_have_count(22,timeout=60000)
+ expect(page.locator('.modulegrid .app-icon')).to_have_count(19,timeout=60000)
  expect(page.locator('#platform-management-entry')).to_be_visible()
  expect(page.get_by_text('مساحة اختبار خاصة بالمطور · بيانات اصطناعية لا تخص أي عميل.')).to_be_visible()
  if os.getenv('NEXT_LAB_SCREENSHOT'):page.screenshot(path=os.environ['NEXT_LAB_SCREENSHOT'])
@@ -36,7 +36,7 @@ with sync_playwright() as pw:
  page.evaluate("window.__slowPath='';window.__failPath=''")
  print('PASS: latest navigation, slow refresh, failed read recovery; real Worker APIs')
 
- page.locator('.wordmark').click();expect(page.locator('.modulegrid .app-icon')).to_have_count(22);expect(page.locator('.modulegrid .app-icon[data-view]')).to_have_count(21);expect(page.locator('#platform-management-entry')).to_be_visible()
+ page.locator('.wordmark').click();expect(page.locator('.modulegrid .app-icon')).to_have_count(19);expect(page.locator('.modulegrid .app-icon[data-view]')).to_have_count(18);expect(page.locator('#platform-management-entry')).to_be_visible()
  page.locator('.modulegrid [data-view=sales]').click()
  expect(page.get_by_role('heading',name='المبيعات التجارية',exact=True)).to_be_visible()
  expect(page.get_by_text('عميل تجريبي – مؤسسة المقاولات',exact=True).first).to_be_visible()
@@ -70,7 +70,7 @@ with sync_playwright() as pw:
  print('PASS: stale supplier balance -> real 409, atomic rejection, refreshed exact balance, lost response replay once')
  page.locator('#logout').click();page.wait_for_url('**/login')
  page.locator('#login').fill('platform-developer');page.locator('#key').fill(os.environ['NEXT_LAB_TEST_KEY']);page.locator('#auth-submit').click()
- expect(page.locator('.modulegrid .app-icon')).to_have_count(22,timeout=60000)
+ expect(page.locator('.modulegrid .app-icon')).to_have_count(19,timeout=60000)
  expect(page.locator('#platform-management-entry')).to_be_visible()
  assert not errors,errors
  b.close()
