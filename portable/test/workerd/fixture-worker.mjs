@@ -1,13 +1,22 @@
 // Isolated Miniflare entry only. The deployed bundle never imports this file.
 // Seed through the test runner's DO binding, not through a public HTTP route.
 import {WorkspaceDirectory as Directory,OperationalWorkspace as Workspace} from '../../app/worker.mjs';
-import {registerWorkspace,resetPreviewAccountsOnce} from '../../app/directory.mjs';
+import {registerWorkspace,initializeDirectoryProtection,provisionOwner,signInWorkspace} from '../../app/directory.mjs';
+import {savePlatformPlan,savePlatformSubscription} from '../../app/entitlement-engine.mjs';
+import {initializeWorkspace,saveCompany,saveParty,saveItem,issueInvoice,issueSupplierPayment} from '../../app/workspace.mjs';
 import {durableStore} from '../../src/do-store.mjs';
 export {default,DemoGate,DemoSession} from '../../app/worker.mjs';
 export class WorkspaceDirectory extends Directory {
  async fetch(r){
+  if(r.url==='https://fixture/legacy-approved'){
+   const db=durableStore(this.ctx.storage),owner=await provisionOwner(db,await r.json()),actor={role:'developer',login:'platform-developer'},cfg={developer:true},today=new Date(Date.now()+10800000).toISOString().slice(0,10);
+   savePlatformPlan(db,actor,cfg,{requestId:'preupgrade-plan',code:'LEGACY',expectedRevision:0,nameAr:'عميل سابق',nameEn:'Existing customer',modules:['sales','accounting','purchasing','inventory'],annualPriceMinor:0,maxUsers:3,maxBranches:1,enabled:true});
+   savePlatformSubscription(db,actor,cfg,{requestId:'preupgrade-subscription',tenant:owner.tenant,expectedRevision:0,plan:'LEGACY',planRevision:1,starts:today,ends:today,status:'Active',reason:'Pre-upgrade fixture'});
+   const signed=await signInWorkspace(db,{login:owner.login,key:owner.key},Date.now(),true);
+   return Response.json({...owner},{headers:{'Set-Cookie':'__Host-next-workspace='+signed.session+'; Secure; HttpOnly; Path=/'}});
+  }
   if(!['https://fixture/seed','https://fixture/legacy-seed'].includes(r.url))return super.fetch(r);
-  const db=durableStore(this.ctx.storage);if(r.url==='https://fixture/seed')resetPreviewAccountsOnce(db);const {session,...account}=await registerWorkspace(db,await r.json());
+  const db=durableStore(this.ctx.storage);if(r.url==='https://fixture/seed')initializeDirectoryProtection(db);const {session,...account}=await registerWorkspace(db,await r.json());
   return Response.json({ok:true,...account},{headers:{'Set-Cookie':'__Host-next-workspace='+session+'; Secure; HttpOnly; Path=/'}});
  }
 }
@@ -15,5 +24,15 @@ export class WorkspaceDirectory extends Directory {
 // Set up a historical scheduler configuration only via the isolated DO binding.
 import {createBackupChallenge,configureMonthlyBackup,scheduleWorkspaceAlarm} from '../../app/monthly-backup-engine.mjs';
 export class OperationalWorkspace extends Workspace{
- async fetch(r){if(!['https://fixture/backup-clock','https://fixture/backup-challenge'].includes(r.url))return super.fetch(r);const {actor,input,configuredAt}=await r.json(),db=durableStore(this.ctx.storage);if(r.url==='https://fixture/backup-challenge')return Response.json(await createBackupChallenge(db,actor,input,configuredAt));await configureMonthlyBackup(db,actor,input,configuredAt);return Response.json({alarm:await scheduleWorkspaceAlarm(db,this.ctx.storage,actor.tenant)});}
+ async fetch(r){
+  if(r.url==='https://fixture/preupgrade-ledger'){
+   const {tenant,login}=await r.json(),a={tenant,login,role:'owner'},db=durableStore(this.ctx.storage);
+   initializeWorkspace(db);saveCompany(db,a,{name:'Existing company',legalName:'Existing company',vat:'',city:'',openFrom:'2027-01-01',openTo:'2027-12-31',taxRateBps:1500});
+   saveParty(db,a,{code:'S',kind:'Supplier',name:'Existing supplier',vat:'',city:''});
+   saveItem(db,a,{code:'SERVICE',name:'Existing service',stock:false,wholeUnit:false,warehouse:''});
+   const invoice=issueInvoice(db,a,{requestId:'prior-invoice',kind:'Purchase Invoice',date:'2027-01-01',party:'S',discount:'0',included:false,lines:[{item:'SERVICE',quantity:'1',unitPrice:'100'}]});
+   const payment=issueSupplierPayment(db,a,{requestId:'prior-payment',invoice:invoice.id,date:'2027-01-01',amountMinor:5000});
+   return Response.json({invoice:invoice.id,payment:payment.id});
+  }
+  if(!['https://fixture/backup-clock' ,'https://fixture/backup-challenge'].includes(r.url))return super.fetch(r);const {actor,input,configuredAt}=await r.json(),db=durableStore(this.ctx.storage);if(r.url==='https://fixture/backup-challenge')return Response.json(await createBackupChallenge(db,actor,input,configuredAt));await configureMonthlyBackup(db,actor,input,configuredAt);return Response.json({alarm:await scheduleWorkspaceAlarm(db,this.ctx.storage,actor.tenant)});}
 }

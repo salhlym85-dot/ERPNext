@@ -204,23 +204,25 @@ export function listMessageRecipients(db,a){
  return db.rows('SELECT login,role FROM directory_user WHERE tenant=? AND active=1 AND login<>? ORDER BY login',a.tenant,a.login);
 }
 
-// One-time, explicitly authorized removal of preview accounts, not business
-// ledgers. The marker survives deployment/restarts. Old versions cannot insert
-// a new owner without a prior admission row in the same transaction.
-export function resetPreviewAccountsOnce(db,now=Date.now()){
- init(db);return db.transaction(()=>{
+// Safe additive upgrade. The previous explicitly authorized preview cleanup
+// must NEVER be replayed against a newly bound or restored directory. Preserve
+// accounts, sessions, role history and admissions. Unknown historical public
+// accounts remain recoverable by the platform owner, but cannot bypass plans.
+export function initializeDirectoryProtection(db,now=Date.now()){
+ init(db);initializeEntitlements(db);return db.transaction(()=>{
   db.run('CREATE TABLE IF NOT EXISTS directory_admission(tenant TEXT PRIMARY KEY, requires_subscription INTEGER NOT NULL CHECK(requires_subscription IN(0,1))) STRICT');
   db.run('CREATE TABLE IF NOT EXISTS directory_security_migration(id TEXT PRIMARY KEY, accounts INTEGER NOT NULL,sessions INTEGER NOT NULL,created INTEGER NOT NULL) STRICT');
-  if(db.rows("SELECT 1 FROM directory_security_migration WHERE id='private-platform-20270101'").length)return db.rows("SELECT accounts,sessions,created FROM directory_security_migration WHERE id='private-platform-20270101'")[0];
-  const accounts=db.rows('SELECT COUNT(*) n FROM directory_user')[0].n,sessions=db.rows('SELECT COUNT(*) n FROM directory_session')[0].n;
-  db.run('DELETE FROM directory_session');
-  if(db.rows("SELECT 1 FROM sqlite_master WHERE type='table' AND name='directory_role_assignment'").length){
-   db.run('DROP TRIGGER IF EXISTS directory_role_assignment_delete');db.run('DELETE FROM directory_role_assignment');
-   db.run("CREATE TRIGGER directory_role_assignment_delete BEFORE DELETE ON directory_role_assignment BEGIN SELECT RAISE(ABORT,'Immutable role policy history'); END");
-  }
-  db.run('DELETE FROM directory_user');db.run('DELETE FROM directory_admission');
+  const historical=db.rows("SELECT accounts,sessions,created FROM directory_security_migration WHERE id='private-platform-20270101'")[0];
   db.run("CREATE TRIGGER IF NOT EXISTS directory_owner_admitted BEFORE INSERT ON directory_user WHEN NEW.role='owner' AND NOT EXISTS(SELECT 1 FROM directory_admission WHERE tenant=NEW.tenant) BEGIN SELECT RAISE(ABORT,'Owner provisioning required'); END");
-  db.run("INSERT INTO directory_security_migration VALUES('private-platform-20270101',?,?,?)",accounts,sessions,now);
-  return {accounts,sessions,created:now};
+  if(historical)return {accountProtection:true,previousCleanupRecorded:historical.accounts>0||historical.sessions>0};
+  // Do not grant an unrestricted subscription exemption to a legacy owner
+  // whose admission predates the controlled provisioning process. Valid
+  // subscribed customers and the private developer lab retain their access.
+  db.run("INSERT OR IGNORE INTO directory_admission SELECT tenant,1 FROM directory_user WHERE role='owner' AND NOT EXISTS(SELECT 1 FROM directory_private_lab lab WHERE lab.tenant=directory_user.tenant)");
+  db.run("UPDATE directory_admission SET requires_subscription=1 WHERE requires_subscription=0 AND NOT EXISTS(SELECT 1 FROM directory_private_lab lab WHERE lab.tenant=directory_admission.tenant)");
+  // The original marker also prevents an older rolled-back application from
+  // rerunning the historical DELETE migration. No accounts or sessions removed.
+  db.run("INSERT INTO directory_security_migration VALUES('private-platform-20270101',0,0,?)",now);
+  return {accountProtection:true,previousCleanupRecorded:false};
  });
 }

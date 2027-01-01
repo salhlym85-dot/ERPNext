@@ -70,6 +70,7 @@ export function workspaceEntitlement(db,t,now=new Date().toISOString()){
  const sub=latestSubscription(db,t);
  // Existing development tenants were created before plans and must remain
  // usable. This is an explicit legacy policy, not a billable subscription.
+ if(!sub&&db.rows("SELECT 1 FROM sqlite_master WHERE type='table' AND name='directory_admission'").length&&db.rows('SELECT requires_subscription FROM directory_admission WHERE tenant=?',t)[0]?.requires_subscription===1)return {managed:true,status:'AwaitingActivation',modules:[],maxUsers:0,maxBranches:0,canWrite:false,revision:0};
  if(!sub)return {managed:false,status:'LegacyPreview',modules:[...MODULES],maxUsers:HARD_MEMBER_LIMIT,maxBranches:HARD_BRANCH_LIMIT,canWrite:true,revision:0};
  const plan=db.rows('SELECT * FROM platform_plan WHERE code=? AND revision=?',sub.plan,sub.plan_revision)[0];ok(plan,'Missing subscribed plan');
  const v=JSON.parse(sub.input),p=JSON.parse(plan.input),day=new Date(Date.parse(now)+3*3600000).toISOString().slice(0,10);
