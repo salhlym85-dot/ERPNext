@@ -7,7 +7,7 @@ export function renderReportsScreen(ctx){
  const status=t=>{const n=root.querySelector('#status');if(n)n.textContent=t;},err=e=>status(ctx.errors[e.message]??'تعذر تحميل التقرير. أعد المحاولة.');
  const guard=fn=>async()=>{if(ui.busy)return;ui.busy=true;try{await fn();}catch(e){err(e);}finally{ui.busy=false;}};
  async function load(patch={}){const old={...ui};Object.assign(ui,patch);try{const p=await api('reports-preview',reportQueryFor(ui,state.company));ui.preview=p;ui.error='';Object.assign(ui,p.query);draw();}catch(e){Object.assign(ui,old);throw e;}}
- const open=(id,group=ui.group)=>load({id,group,page:1,query:'',selector:'',item:'',status:'All',month:'',mode:'detail',showPrint:false});
+ const open=(id,group=ui.group)=>{const today=new Date(Date.now()+10800000).toISOString().slice(0,10),dates=id==='financial-audit'?{from:today.slice(0,7)+'-01',to:today}:ui.id==='financial-audit'?{from:state.company.open_from,to:state.company.open_to}:{};return load({id,group,page:1,query:'',selector:'',item:'',status:'All',month:'',mode:'detail',showPrint:false,...dates});};
  const groups=Object.entries(dir.groups).filter(([k])=>dir.items.some(i=>i.group===k)),available=dir.items.filter(i=>ui.group==='All'||i.group===ui.group),p=ui.preview,selected=dir.items.find(x=>x.id===ui.id);
  const tools=E('div',null,'actions');
  if(ui.mode!=='catalog'&&p&&selected?.canPrint){const a=E('a','طباعة التقرير','btn secondary');a.href='/api/reports-document?'+new URLSearchParams(reportQueryFor(ui,state.company));a.target='_blank';a.rel='noopener';tools.append(a,btn(ui.showPrint?'إخفاء المعاينة':'معاينة الطباعة',()=>{ui.showPrint=!ui.showPrint;draw();}));}
@@ -30,7 +30,7 @@ export function renderReportsScreen(ctx){
  const selection=section('التقرير الحالي',chooser,E('p',dir.items.length+' تقريرًا متاحًا · '+groups.length+' مجموعات · '+(p?.count??0)+' سجل مطابق','field-note report-count'));selection.classList.add('report-selection-panel');root.append(selection);
  if(!p||!selected){root.append(section(selected?.title??'اختر تقريرًا',E('p',ui.error?(ctx.errors[ui.error]??'تعذر فتح التقرير.'):'اختر تقريرًا لعرض البيانات الفعلية.'),btn('إعادة المحاولة',guard(()=>load()))));return;}
  const filters=p.filters,fields=[];
- if(filters.range)fields.push(field('from','من',ui.from,'date'),field('to','إلى',ui.to,'date'));
+ if(filters.range)fields.push(field('from',ui.id==='financial-audit'?'من تاريخ التسجيل':'من',ui.from,'date'),field('to',ui.id==='financial-audit'?'إلى تاريخ التسجيل':'إلى',ui.to,'date'));
  else if(filters.asOf)fields.push(field('to','كما في',ui.to,'date'));
  if(filters.month)fields.push(filters.optionalMonth?optional(field('month','الشهر (اختياري)',ui.month,'month')):field('month','الشهر',ui.month,'month'));
  if(filters.search){const x=optional(field('query','البحث',ui.query));x.querySelector('input').maxLength=120;fields.push(x);}

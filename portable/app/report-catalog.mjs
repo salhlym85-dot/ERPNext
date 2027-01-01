@@ -11,6 +11,7 @@ export const REPORT_CATALOG=Object.freeze([
  report('cash','financial','accounting','حركة النقدية والبنوك','التدفقات والأرصدة والتصنيف الفعلي','finance',{report:'cash'}),
  report('vat','financial','accounting','كشف ضريبة القيمة المضافة','ضريبة المدخلات والمخرجات ومراجعة القيود','finance',{report:'vat'}),
  report('journals','financial','accounting','سجل القيود اليومية','مصادر القيود والإجماليات والبيانات المرتبطة','finance',{tab:'journals'}),
+ report('financial-audit','financial','audit','سجل التدقيق المالي','تتبّع الأحداث الفعلية والمستخدم والتوقيت والمستندات المرتبطة','financial-audit'),
  report('ledger','financial','accounting','دفتر الأستاذ','حركات الحساب ورصيده المتسلسل','account-picker',{tab:'ledger'}),
  report('sales','commercial','sales','سجل فواتير المبيعات','الفواتير والإشعارات والمرتجعات والمستحقات','commercial',{family:'sales'}),
  report('purchases','commercial','purchasing','سجل فواتير المشتريات','الفواتير والإشعارات والمرتجعات والتزامات الموردين','commercial',{family:'purchasing'}),

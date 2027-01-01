@@ -16,7 +16,10 @@ with sync_playwright() as p:
  row=page.locator('tr').filter(has_text='Browser expense');row.get_by_role('button',name='فتح القيد').click();expect(page.get_by_role('heading',name='القيد · JV-',exact=False)).to_be_visible()
  with ctx.expect_page() as popup:page.get_by_role('button',name='طباعة القيد').click()
  print_page=popup.value;print_page.wait_for_url('**/api/accounting-journal-print?*');print_page.pdf(path='/tmp/next-accounting-journal.pdf',prefer_css_page_size=True);print_page.close()
- page.get_by_role('button',name='إغلاق المعاينة').click()
+ page.get_by_role('button',name='معاينة القيد',exact=True).click();frame=page.frame_locator('.accounting-preview-card iframe');expect(frame.locator('.next-report-letterhead')).to_be_visible();expect(page.get_by_role('heading',name='السجل والتتبع')).to_be_visible()
+ page.get_by_role('button',name='توسيع',exact=True).click();expect(page.locator('.accounting-preview-card.preview-expanded')).to_be_visible();page.get_by_role('button',name='إغلاق التوسيع',exact=True).press('Escape')
+ page.get_by_role('button',name='إغلاق المعاينة').click();page.get_by_role('button',name='رجوع',exact=True).click()
+
  page.get_by_role('button',name='دفتر الأستاذ',exact=True).click();page.locator('select[name=account]').select_option('1105');page.get_by_role('button',name='عرض',exact=True).click();expect(page.get_by_role('heading',name='1105 - البنك')).to_be_visible();expect(page.locator('.workspace-panel').filter(has=page.get_by_role('heading',name='1105 - البنك')).get_by_text('SAR 590.00',exact=True)).to_have_count(2)
  page.get_by_role('button',name='التقارير المالية',exact=True).click();page.locator('select[name=report]').select_option('income');page.get_by_role('button',name='عرض',exact=True).click();expect(page.get_by_role('heading',name='قائمة الدخل')).to_be_visible();expect(page.get_by_role('row').filter(has_text='صافي الربح / الخسارة').get_by_text('SAR 75.00',exact=True)).to_be_visible()
  with ctx.expect_page() as popup:page.get_by_role('button',name='معاينة وطباعة').click()

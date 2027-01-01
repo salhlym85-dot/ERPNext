@@ -1,6 +1,6 @@
 // Unified read-only report projection. Domain models remain the only source
 // of calculations, dates, permissions and accounting totals.
-import {workspaceReportDirectory,workspaceAccountingView,workspaceBankView,workspaceSalesSource,workspaceSalesTradeSource,workspacePaymentView,workspaceInventorySource,workspaceInventoryControls,workspaceProjectView,workspaceAssetView,workspaceRentalView,workspaceManufacturingView,workspaceDocumentsView,workspaceExpenseView,workspaceHRView,workspaceHRAttendanceView,workspacePayrollView,workspaceStockLedger,workspacePOSShiftReport,readWorkspaceSettings} from './workspace.mjs';
+import {workspaceReportDirectory,workspaceFinancialAudit,workspaceAccountingView,workspaceBankView,workspaceSalesSource,workspaceSalesTradeSource,workspacePaymentView,workspaceInventorySource,workspaceInventoryControls,workspaceProjectView,workspaceAssetView,workspaceRentalView,workspaceManufacturingView,workspaceDocumentsView,workspaceExpenseView,workspaceHRView,workspaceHRAttendanceView,workspacePayrollView,workspaceStockLedger,workspacePOSShiftReport,readWorkspaceSettings} from './workspace.mjs';
 import {projectEntitledState} from './entitlement-policy.mjs';
 import {projectBranchState} from './branch-scope.mjs';
 import {commercialSalesPage,commercialTradePage} from './sales-query.mjs';
@@ -20,7 +20,7 @@ const money=n=>n==null?'—':Number.isSafeInteger(n)?(n<0?'-':'')+String(Math.fl
 const status=v=>({Open:'مستحق',Paid:'مدفوع',Settled:'مسدد',Credit:'رصيد دائن',Posted:'مرحل',PartiallyPaid:'مدفوع جزئيًا',Reversed:'معكوس',Voided:'ملغى',Completed:'مكتمل',Pending:'معلق',Physical:'حركة مادية',Active:'نشط',Inactive:'غير نشط',Draft:'مسودة'})[v]??v;
 const labels={'Sales Invoice':'فاتورة بيع','Purchase Invoice':'فاتورة شراء','Sales Return':'مرتجع بيع','Purchase Return':'مرتجع شراء','Sales Credit Note':'إشعار دائن للمبيعات','Sales Debit Note':'إشعار مدين للمبيعات','Purchase Credit Note':'إشعار دائن للمشتريات','Purchase Debit Note':'إشعار مدين للمشتريات','Delivery Note':'إذن تسليم','Delivery Return':'مرتجع تسليم','Purchase Receipt':'إذن استلام','Purchase Receipt Return':'مرتجع استلام'};
 const filters={
- finance:{range:true,search:false},'account-picker':{range:true,search:true,selector:'accounts'},'bank-picker':{range:true,search:true,selector:'banks',statuses:['All','Reconciled','Partial','Unreconciled']},
+ 'financial-audit':{range:true,search:true},finance:{range:true,search:false},'account-picker':{range:true,search:true,selector:'accounts'},'bank-picker':{range:true,search:true,selector:'banks',statuses:['All','Reconciled','Partial','Unreconciled']},
  'commercial-summary':{range:true,search:true},commercial:{range:true,search:true,statuses:['All','Open','Settled','Credit','Physical']},trade:{range:true,search:true},payment:{range:true,search:true,statuses:['All','Receive','Pay','Allocation']},inventory:{search:true,selector:'warehouses'},
  project:{range:true,search:true,statuses:['All','Open','Closed']},asset:{search:true,statuses:['All','Active','Due','Complete','Disposed']},
  rental:{range:true,search:true,statuses:['All','Booked','Dispatched','Returned','Cancelled','Billed','Unbilled','Overdue']},manufacturing:{range:true,search:true,statuses:['All','Open','In Progress','Completed','Cancelled']},pos:{range:true,search:true},'pos-shifts':{range:true,search:true,selector:'terminals'},'pos-methods':{range:true,search:true,selector:'terminals'},'stock-ledger':{range:true,selector:'warehouses',stockItem:true},
@@ -75,6 +75,10 @@ export function unifiedReport(db,a,input,mode='preview'){
   nativeCSV=()=>accountingCSV(d);nativePrint=()=>accountingPrint(company,d);
   model.notice='تقرير دفاتر محاسبي داخلي بالريال السعودي. لا يمثل قوائم إفصاح معتمدة أو إقرارًا ضريبيًا.';source={view:'accounting',options:v};
   const entries=r.tab==='journals'||r.tab==='ledger'?d.data.rows:r.report==='vat'?d.data.details.rows:r.report==='cash'?d.data.movements.rows:[];links(entries,x=>['P','G'].includes(x.source)&&x.id?link('accounting',x.source+':'+x.id):null);
+ } else if(r.mode==='financial-audit'){
+  const d=workspaceFinancialAudit(db,a,{from:q.from,to:q.to,query:q.query,page:q.page},all);
+  set({title:r.title,headers:['تسلسل','وقت التسجيل (السعودية)','المستخدم','العملية','المرجع','تاريخ المستند'],rows:d.rows.map(x=>[String(x.seq),x.localTime,x.actor,x.actionLabel,x.entity,x.document_date??'—']),summary:[['الأحداث المالية المطابقة',d.count]],notice:'الفترة تخص توقيت تسجيل الحدث بالسعودية لا تاريخ القيد. هذا سجل الأحداث الثابتة؛ لا يدّعي عرض قيم قبل/بعد غير مسجلة.'},d);
+  source={view:'accounting',options:{tab:'journals'}};links(d.rows,x=>x.source?link('accounting',x.source+':'+x.entity):null);
  } else if(r.mode==='bank-picker'){
   const v={account:q.selector,from:q.from,to:q.to,status:q.status,query:q.query,page:q.page,legPage:q.page};let d=workspaceBankView(db,a,v,all);const pages=Math.max(d.statements.pages,d.legs.pages),page=Math.min(q.page,pages);
   if(!all&&page!==q.page){v.page=v.legPage=page;d=workspaceBankView(db,a,v,false);}

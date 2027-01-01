@@ -3,7 +3,7 @@
 import {WorkspaceDirectory as Directory,OperationalWorkspace as Workspace} from '../../app/worker.mjs';
 import {registerWorkspace,initializeDirectoryProtection,provisionOwner,signInWorkspace} from '../../app/directory.mjs';
 import {savePlatformPlan,savePlatformSubscription} from '../../app/entitlement-engine.mjs';
-import {initializeWorkspace,saveCompany,saveParty,saveItem,issueInvoice,issueSupplierPayment,workspaceSalesSource,workspaceInventorySource,workspaceInventoryControls,workspacePOSViewSource} from '../../app/workspace.mjs';
+import {initializeWorkspace,saveCompany,saveParty,saveItem,issueInvoice,issueSupplierPayment,workspaceSalesSource,workspaceInventorySource,workspaceInventoryControls,workspacePOSViewSource,workspaceAccountingView,workspaceAccountingDetail} from '../../app/workspace.mjs';
 import {durableStore} from '../../src/do-store.mjs';
 import {commercialSalesPage} from '../../app/sales-query.mjs';
 import {inventoryDirectory,inventoryView} from '../../app/inventory-view.mjs';
@@ -27,10 +27,13 @@ export class WorkspaceDirectory extends Directory {
 import {createBackupChallenge,configureMonthlyBackup,scheduleWorkspaceAlarm} from '../../app/monthly-backup-engine.mjs';
 export class OperationalWorkspace extends Workspace{
  async fetch(r){
-  if(['https://fixture/read-budget','https://fixture/inventory-budget','https://fixture/pos-budget'].includes(r.url)){
+  if(['https://fixture/read-budget','https://fixture/inventory-budget','https://fixture/pos-budget','https://fixture/accounting-budget'].includes(r.url)){
    const {tenant,login,filter,id}=await r.json(),a={tenant,login,role:'owner'},storage=this.ctx.storage;
    const measured=op=>{let rowsRead=0,rowsWritten=0,statements=0;const execute=(sql,...args)=>{const cursor=storage.sql.exec(sql,...args),result=cursor.toArray();rowsRead+=cursor.rowsRead;rowsWritten+=cursor.rowsWritten;statements++;return result;};
     const value=op({run:execute,rows:execute,transaction:fn=>storage.transactionSync(fn)});return {value,rowsRead,rowsWritten,statements};};
+   if(r.url==='https://fixture/accounting-budget'){
+    const v={source:'P',id},broad=measured(db=>{const company=workspaceAccountingView(db,a,{},true).company.legal_name;return {company,detail:workspaceAccountingDetail(db,a,v)};}),narrow=measured(db=>{const detail=workspaceAccountingDetail(db,a,v),company=db.rows('SELECT legal_name FROM w_company WHERE tenant=?',a.tenant)[0].legal_name;return {company,detail};});return Response.json({broad,narrow});
+   }
    if(r.url==='https://fixture/pos-budget'){
     const full=measured(db=>workspacePOSViewSource(db,a,{page:1})),till=measured(db=>workspacePOSViewSource(db,a,{page:1,mode:'till'})),history=measured(db=>workspacePOSViewSource(db,a,{page:1,mode:'history'}));
     return Response.json({full,till,history});

@@ -39,6 +39,7 @@ import {initializeNotifications,notificationInbox,markNotification,emitNotificat
 import {initializeCollaboration,sendInternalMessage,markInternalMessage,internalMessages,createNote,reviseNote,notesInbox} from './collaboration-engine.mjs';
 import {initializeSettings,settingsState,saveSettings,settingsHistory} from './settings-engine.mjs';
 import {initializePOSCarts,createPOSTable,createPOSCart,revisePOSCart,checkoutPOSCart,cancelPOSCart,dispatchPOSKitchen,POSCartState,POSKitchenRecord,POSMoveRecord} from './pos-cart-engine.mjs';
+import {financialAuditPage} from './financial-audit-view.mjs';
 import {POSScreenPage,POSHomeTotals,POSHistoryCSV} from './pos-view.mjs';
 import {initializePOSCatalog,POSCatalog,savePOSCatalog,catalogBarcodeEverUsed} from './pos-catalog.mjs';
 import {initializePOS,createPOSTerminal,setPOSPrice,openPOSShift,postPOSSale,postPOSRefund,closePOSShift,postPOSDrawer,postPOSSettlement,POSState,POSRecord,POSRefundQuote,POSOperationalSummary} from './pos-engine.mjs';
@@ -89,6 +90,7 @@ const s=[
  'CREATE INDEX IF NOT EXISTS next_workspace_request_doc ON w_request(tenant,doc)',
  'CREATE TABLE IF NOT EXISTS w_meta(tenant TEXT NOT NULL,id TEXT NOT NULL,party_code TEXT NOT NULL,party_kind TEXT NOT NULL,party_json TEXT NOT NULL,company_json TEXT NOT NULL,lines_json TEXT NOT NULL,actor TEXT NOT NULL,created TEXT NOT NULL,PRIMARY KEY(tenant,id),FOREIGN KEY(tenant,id) REFERENCES p_doc(tenant,id)) STRICT',
  'CREATE TABLE IF NOT EXISTS w_audit(tenant TEXT NOT NULL,seq INTEGER NOT NULL,actor TEXT NOT NULL,action TEXT NOT NULL,entity TEXT NOT NULL,created TEXT NOT NULL,PRIMARY KEY(tenant,seq)) STRICT',
+ 'CREATE INDEX IF NOT EXISTS next_audit_time ON w_audit(tenant,created,seq)',
  'CREATE TABLE IF NOT EXISTS w_trade(tenant TEXT NOT NULL,id TEXT NOT NULL,kind TEXT NOT NULL CHECK(kind IN(\'Quotation\',\'Sales Order\',\'Purchase Order\')),date TEXT NOT NULL,request_id TEXT NOT NULL,request_json TEXT NOT NULL,party_json TEXT NOT NULL,company_json TEXT NOT NULL,lines_json TEXT NOT NULL,calculation_json TEXT NOT NULL,original TEXT,actor TEXT NOT NULL,created TEXT NOT NULL,PRIMARY KEY(tenant,id),UNIQUE(tenant,request_id),UNIQUE(tenant,original),FOREIGN KEY(tenant,original) REFERENCES w_trade(tenant,id)) STRICT',
  'CREATE TABLE IF NOT EXISTS w_service_progress(tenant TEXT NOT NULL,invoice TEXT NOT NULL,order_id TEXT NOT NULL,date TEXT NOT NULL,request TEXT NOT NULL,reference TEXT NOT NULL,result TEXT NOT NULL,PRIMARY KEY(tenant,invoice),UNIQUE(tenant,request),FOREIGN KEY(tenant,invoice) REFERENCES p_doc(tenant,id),FOREIGN KEY(tenant,order_id) REFERENCES w_trade(tenant,id)) STRICT',
  'CREATE INDEX IF NOT EXISTS w_service_progress_order ON w_service_progress(tenant,order_id)',
@@ -879,6 +881,7 @@ export function workspaceAccountGroup(db,a,v){need(a,'chartAdmin');return db.tra
 export function workspaceAccountAssignment(db,a,v){need(a,'chartAdmin');return db.transaction(()=>{const r=assignAccountGroup(nested(db),{...a,capabilities:['chart:admin']},v);if(!r.replayed)audit(db,a,'account.assign',r.id);return r;});}
 export function workspaceBankBalance(db,a,v){accountingViewAuth(a);need(a,'accounting');ok(hasModule(a,'bank'),'Permission denied');return db.transaction(()=>{const r=saveBankBalance(nested(db),{...a,capabilities:['bank:write']},v);if(!r.replayed)audit(db,a,'bank.balance',r.id);return r;});}
 export function workspaceReportingEvent(db,a,v){accountingViewAuth(a);need(a,'chartAdmin');return db.transaction(()=>{const r=saveReportingEvent(nested(db),{...a,capabilities:['chart:admin']},v);if(!r.replayed)audit(db,a,'account.reporting',r.id);return r;});}
+export function workspaceFinancialAudit(db,a,v,all=false){accountingViewAuth(a);ok(['owner','accountant'].includes(a.role),'Permission denied');company(db,a);return financialAuditPage(db,a,v,all);}
 export function workspaceAccountingDetail(db,a,v){accountingViewAuth(a);company(db,a);return accountingDetail(db,a,v);}
 function expenseViewAllowed(a){actor(a);ok(financial(a)&&hasModule(a,'expenses')&&!scopedBranch(a),'Permission denied');}
 const expenseOperation=(a,op)=>['owner','accountant'].includes(a.role)&&can(a,'journal')&&hasModule(a,'expenses')&&!scopedBranch(a)&&(!a.entitlement?.managed||a.entitlement.canWrite!==false)&&(!a.roleProfile||a.roleProfile.operations.includes(op));
@@ -1095,7 +1098,7 @@ export function workspaceDocumentsView(db,a,v,all=false){
 export function workspaceReportDirectory(db,a){
  actor(a);const op=p=>!a.roleProfile||a.roleProfile.operations.includes(p),f=financial(a),unscoped=!scopedBranch(a),costs=a.roleProfile?.costs!==false;
  const sales=(f||a.role==='sales')&&hasModule(a,'sales'),purchasing=(f||a.role==='purchasing')&&hasModule(a,'purchasing'),accounting=f&&unscoped&&hasModule(a,'accounting')&&costs&&a.roleProfile?.profits!==false;
- const caps={sales,purchasing,accounting,bank:f&&unscoped&&hasModule(a,'bank')&&costs&&op('bank-state'),payments:f&&(sales||purchasing),receivables:f&&sales,payables:f&&purchasing,inventory:hasModule(a,'inventory'),projects:projectScreenVisible(a),assets:assetScreenVisible(a),rental:rentalScreenVisible(a),manufacturing:manufacturingScreenVisible(a),pos:hasModule(a,'pos')&&(can(a,'sales')||can(a,'accounting'))&&op('pos-read'),expenses:f&&unscoped&&hasModule(a,'expenses'),claims:claimOperation(a,'claim-read'),hr:hrReadOperation(a,'hr-read'),attendance:hrReadOperation(a,'hr-read')&&hrReadOperation(a,'attendance-read'),payroll:payrollReadOperation(a)};
+ const caps={sales,purchasing,accounting,audit:accounting&&['owner','accountant'].includes(a.role),bank:f&&unscoped&&hasModule(a,'bank')&&costs&&op('bank-state'),payments:f&&(sales||purchasing),receivables:f&&sales,payables:f&&purchasing,inventory:hasModule(a,'inventory'),projects:projectScreenVisible(a),assets:assetScreenVisible(a),rental:rentalScreenVisible(a),manufacturing:manufacturingScreenVisible(a),pos:hasModule(a,'pos')&&(can(a,'sales')||can(a,'accounting'))&&op('pos-read'),expenses:f&&unscoped&&hasModule(a,'expenses'),claims:claimOperation(a,'claim-read'),hr:hrReadOperation(a,'hr-read'),attendance:hrReadOperation(a,'hr-read')&&hrReadOperation(a,'attendance-read'),payroll:payrollReadOperation(a)};
  const base=salesBase(db,a),items=reportsFor(caps).map(r=>({...r,canPrint:op('print'),canExport:op('export')&&(['owner','accountant'].includes(a.role)||['hr','attendance','payroll'].includes(r.module))}));
  ok(items.length,'Permission denied');
  if(!base.company)return base;

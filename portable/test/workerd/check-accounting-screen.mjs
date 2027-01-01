@@ -11,6 +11,8 @@ const report=(await data('accounting-view',{tab:'reports',report:'trial',from,to
 const statement=(await data('bank-import-batch',{requestId:'seed-statement',account:'1105',rows:[{date:from,direction:'Deposit',reference:pay.id,description:'Customer bank payment',amountMinor:11500}]})).result;
 assert.equal((await data('bank-detail',{id:statement.ids[0]})).candidates.rows[0].reference,pay.id);
 assert.equal((await req('accounting-view',{tab:'overview'},'')).status,401);assert.equal((await req('accounting-detail',{source:'G',id:opening.id},foreign)).status,409);
+const journalPreview='accounting-journal-preview?'+new URLSearchParams({source:'G',id:opening.id}),pv=await req(journalPreview);assert.equal(pv.status,200);assert.equal(pv.headers.get('x-frame-options'),'SAMEORIGIN');assert.match(await pv.text(),/next-report-letterhead/);assert.equal((await req(journalPreview,undefined,'')).status,401);assert.equal((await req(journalPreview,undefined,foreign)).status,409);
+
 const salesKey=await data('member/create',{login:'ledgersales',role:'sales'}),staff=cookie(await req('login',{login:salesKey.login,key:salesKey.key},''));assert.equal((await req('accounting-view',{tab:'overview'},staff)).status,403);assert.equal((await req('bank-view',{},staff)).status,403);
 const csv=await req('accounting-export',{tab:'reports',report:'trial',from,to});assert.equal(csv.status,200);assert.match(await csv.text(),/615\.00/);
 if(process.env.NEXT_BROWSER_PROOF==='1'){const r=await promisify(execFile)('python3',[join(here,'accounting-screen-browser.py'),String(await mf.ready).replace('0.0.0.0','127.0.0.1')],{env:{...process.env,NEXT_ACCOUNTING_KEY:key,NEXT_BANK_ID:statement.ids[0]},timeout:150000});console.log(r.stdout);}
