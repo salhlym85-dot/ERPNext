@@ -2,7 +2,7 @@
 // current analytical attributions are shown, never timesheet estimates as
 // earned revenue. Business records are paginated before crossing the API.
 import {projectMasterRows,projectReport} from './project-engine.mjs';
-import {projectTasks,projectTimes} from './project-time-engine.mjs';
+import {projectTasks,projectTimes,projectDependencies} from './project-time-engine.mjs';
 import {employeeDirectory} from './hr-engine.mjs';
 import {permittedDocument,hasModule} from './entitlement-policy.mjs';
 const ok=(v,m)=>{if(!v)throw Error(m);};
@@ -48,7 +48,7 @@ function history(db,a,id,cap){
  for(const [table,kind,where] of [['x_project','create','id'],['x_project_status','status','project'],['x_project_revision','revision','project']]){
   for(const r of db.rows('SELECT id,actor,created,input FROM '+table+' WHERE tenant=? AND '+where+'=?',a.tenant,id))events.push({...r,kind,details:JSON.parse(r.input)});
  }
- if(cap.tasks){for(const [table,kind] of [['x_task','task-create'],['x_task_status','task-status'],['x_task_revision','task-revision']]){
+ if(cap.tasks){for(const [table,kind] of [['x_task','task-create'],['x_task_status','task-status'],['x_task_revision','task-revision'],['x_task_dependency','task-dependency']]){
   const sql=table==='x_task'?'SELECT id,actor,created,input FROM x_task WHERE tenant=? AND project=?':'SELECT s.id,s.actor,s.created,s.input FROM '+table+' s JOIN x_task t ON t.tenant=s.tenant AND t.id=s.task WHERE s.tenant=? AND t.project=?';
   for(const r of db.rows(sql,a.tenant,id))events.push({...r,kind,details:JSON.parse(r.input)});
  }}
@@ -62,7 +62,7 @@ function history(db,a,id,cap){
  }}
  // Audit sequence, not wall-clock ties or incomparable document prefixes,
  // is the authoritative order of business events.
- const seq=new Map(db.rows("SELECT entity,seq FROM w_audit WHERE tenant=? AND action IN('project.create','project.revise','project.status','project.assign','project.release','task.create','task.revise','task.status','time.record','time.void')",a.tenant).map(r=>[r.entity,r.seq]));
+ const seq=new Map(db.rows("SELECT entity,seq FROM w_audit WHERE tenant=? AND action IN('project.create','project.revise','project.status','project.assign','project.release','task.create','task.revise','task.status','task.dependency','time.record','time.void')",a.tenant).map(r=>[r.entity,r.seq]));
  return events.map(r=>{const sequence=seq.get(r.id);ok(Number.isSafeInteger(sequence),'Missing project audit event');return {...r,sequence};}).sort((x,y)=>y.sequence-x.sequence).map(({input,...r})=>{if(!cap.costs){const {budgetMinor,...details}=r.details;if(r.kind==='revision')delete details.reason;return {...r,details};}return r;});
 }
 function financialDetail(db,a,p,report,v){
@@ -71,8 +71,9 @@ function financialDetail(db,a,p,report,v){
  const allocatedHistory=db.rows("SELECT x.id,x.input,x.result,x.created,x.actor,r.id released,r.input releaseInput FROM x_project_alloc x LEFT JOIN x_project_release r ON r.tenant=x.tenant AND r.original=x.id WHERE x.tenant=? AND x.project=? ORDER BY x.id DESC",a.tenant,p.id).map(r=>({id:r.id,details:JSON.parse(r.input),result:JSON.parse(r.result),created:r.created,actor:r.actor,released:r.released,release:r.releaseInput?JSON.parse(r.releaseInput):null})).filter(r=>r.result.date>=v.from&&r.result.date<=v.to);
  return {ledger,allocatedHistory};
 }
+function dependencyModel(db,a,project,tasks){const byId=new Map(tasks.map(t=>[t.id,t])),rows=new Map();for(const e of projectDependencies(db,auth(a),project)){const prior=byId.get(e.predecessor);if(!prior)throw Error('Invalid project dependency evidence');if(!rows.has(e.task))rows.set(e.task,[]);rows.get(e.task).push({id:prior.id,name:prior.details.name,status:prior.status});}return id=>{const dependencies=rows.get(id)??[];return {dependencies,blocked:dependencies.some(d=>d.status!=='Complete')};};}
 // Independent task columns; never load financial GL simply to page a task board.
-export function projectTaskBoard(db,a,v,cap){const stages=['Open','In Progress','Complete'];ok(cap.tasks&&exact(v,['project','from','to','query','pages'])&&key(v.project)&&dateRange(v)&&query(v.query)&&exact(v.pages,stages)&&stages.every(k=>pg(v.pages[k])),'Invalid project task board');const tasks=projectTasks(db,auth(a),v.project),time=cap.time?projectTimes(db,{...a,capabilities:['project:time']},{project:v.project,from:v.from,to:v.to}):null,byTask=new Map();if(time)for(const r of time.rows.filter(r=>!r.void_id))byTask.set(r.task,(byTask.get(r.task)??0)+r.calculation.minutes);const rows=tasks.filter(t=>match([t.id,t.details.name,t.status,t.details.dueDate],v.query)).map(t=>({id:t.id,name:t.details.name,dueDate:t.details.dueDate,estimateMinutes:t.details.estimateMinutes,revision:t.revision,status:t.status,actualMinutes:time?byTask.get(t.id)??0:null}));return {project:v.project,query:v.query,columns:Object.fromEntries(stages.map(k=>[k,paginated(rows.filter(r=>r.status===k),v.pages[k],false,10)]))};}
+export function projectTaskBoard(db,a,v,cap){const stages=['Open','In Progress','Complete'];ok(cap.tasks&&exact(v,['project','from','to','query','pages'])&&key(v.project)&&dateRange(v)&&query(v.query)&&exact(v.pages,stages)&&stages.every(k=>pg(v.pages[k])),'Invalid project task board');const tasks=projectTasks(db,auth(a),v.project),time=cap.time?projectTimes(db,{...a,capabilities:['project:time']},{project:v.project,from:v.from,to:v.to}):null,byTask=new Map(),dependency=dependencyModel(db,a,v.project,tasks);if(time)for(const r of time.rows.filter(r=>!r.void_id))byTask.set(r.task,(byTask.get(r.task)??0)+r.calculation.minutes);const rows=tasks.filter(t=>match([t.id,t.details.name,t.status,t.details.dueDate],v.query)).map(t=>({id:t.id,name:t.details.name,dueDate:t.details.dueDate,estimateMinutes:t.details.estimateMinutes,revision:t.revision,status:t.status,actualMinutes:time?byTask.get(t.id)??0:null,...dependency(t.id)}));return {project:v.project,query:v.query,columns:Object.fromEntries(stages.map(k=>[k,paginated(rows.filter(r=>r.status===k),v.pages[k],false,10)]))};}
 export function projectDetailView(db,a,v,cap,all=false){
  projectDetailInput(v);const {report,projects}=directory(db,a,v,cap),p=projects.find(x=>x.id===v.project);ok(p,'Unknown project');
  const customer=p.details.customer?db.rows("SELECT name FROM w_party WHERE tenant=? AND code=? AND kind='Customer'",a.tenant,p.details.customer)[0]?.name??p.details.customer:'';
@@ -82,15 +83,15 @@ export function projectDetailView(db,a,v,cap,all=false){
  result.taskTotals=taskTotals;result.timeTotals=time?.totals??null;
  if(v.tab==='overview'){if(report)result.recent=financialDetail(db,a,p,report,v).ledger.slice(0,8);else result.recent=[];return result;}
  if(v.tab==='financial'){ok(cap.finance,'Permission denied');const f=financialDetail(db,a,p,report,v),released=f.allocatedHistory.filter(x=>x.released).map(x=>({...readyLeg({...x.result,unallocatedMinor:null}),assignedMinor:x.result.signedAssignedMinor,allocation:x.id,derived:false,released:x.released,status:'Released',releaseReason:x.release?.reason,link:sourceLink(db,a,x.result)})),rows=[...f.ledger,...released].filter(r=>match([r.leg,r.doc,r.account,r.date,r.allocation,r.released,r.releaseReason],v.query)).sort(order);result.rows=paginated(rows,v.page,all);return result;}
- if(v.tab==='tasks'){ok(cap.tasks,'Permission denied');const timeByTask=new Map();if(time)for(const r of time.rows.filter(r=>!r.void_id))timeByTask.set(r.task,(timeByTask.get(r.task)??0)+r.calculation.minutes);
-  result.rows=paginated(tasks.filter(t=>match([t.id,t.details.name,t.status,t.details.dueDate],v.query)).map(t=>({id:t.id,name:t.details.name,dueDate:t.details.dueDate,estimateMinutes:t.details.estimateMinutes,revision:t.revision,status:t.status,actualMinutes:time?.rows?timeByTask.get(t.id)??0:null})),v.page,all);return result;}
+ if(v.tab==='tasks'){ok(cap.tasks,'Permission denied');const timeByTask=new Map(),dependency=dependencyModel(db,a,p.id,tasks);if(time)for(const r of time.rows.filter(r=>!r.void_id))timeByTask.set(r.task,(timeByTask.get(r.task)??0)+r.calculation.minutes);
+  result.rows=paginated(tasks.filter(t=>match([t.id,t.details.name,t.status,t.details.dueDate],v.query)).map(t=>({id:t.id,name:t.details.name,dueDate:t.details.dueDate,estimateMinutes:t.details.estimateMinutes,revision:t.revision,status:t.status,actualMinutes:time?.rows?timeByTask.get(t.id)??0:null,...dependency(t.id)})),v.page,all);return result;}
  if(v.tab==='time'){ok(cap.time,'Permission denied');const names=new Map(employeeDirectory(db,{...a,capabilities:['hr:read']},v.to).map(e=>[e.id,e.name])),taskNames=new Map(tasks.map(t=>[t.id,t.details.name]));result.rows=paginated(time.rows.filter(r=>match([r.id,r.employee,names.get(r.employee),r.task,taskNames.get(r.task),r.date,r.details.memo],v.query)).map(r=>({id:r.id,task:r.task,taskName:taskNames.get(r.task)??r.task,employee:r.employee,employeeName:names.get(r.employee)??r.employee,date:r.date,startMinute:r.start_min,endMinute:r.end_min,...r.calculation,billingHourlyMinor:r.details.billingHourlyMinor,memo:r.details.memo,voided:r.void_id,actor:r.actor})),v.page,all);return result;}
  result.rows=paginated(history(db,a,p.id,cap).filter(r=>match([r.id,r.kind,r.actor,r.details.name,r.details.reason,r.details.memo],v.query)),v.page,all);return result;
 }
 export function projectLookups(db,a,v,cap){
- ok((exact(v,['kind','query','page','date'])&&['customers','employees'].includes(v.kind)||exact(v,['kind','query','page','date','project'])&&v.kind==='tasks'&&key(v.project))&&query(v.query)&&pg(v.page)&&iso(v.date),'Invalid project lookup');
+ ok((exact(v,['kind','query','page','date'])&&['customers','employees'].includes(v.kind)||exact(v,['kind','query','page','date','project'])&&['tasks','dependencies'].includes(v.kind)&&key(v.project))&&query(v.query)&&pg(v.page)&&iso(v.date),'Invalid project lookup');
  let rows;if(v.kind==='customers'){ok(cap.create,'Permission denied');rows=db.rows("SELECT code id,name FROM w_party WHERE tenant=? AND kind='Customer' ORDER BY code",a.tenant);}
- else if(v.kind==='tasks'){ok(cap.timeRecord,'Permission denied');rows=projectTasks(db,auth(a),v.project).filter(t=>t.status!=='Complete').map(t=>({id:t.id,name:t.details.name}));}
+ else if(['tasks','dependencies'].includes(v.kind)){ok(v.kind==='tasks'?cap.timeRecord:cap.taskRevise,'Permission denied');rows=projectTasks(db,auth(a),v.project).filter(t=>v.kind==='dependencies'||t.status!=='Complete').map(t=>({id:t.id,name:t.details.name}));}
  else{ok(cap.timeRecord,'Permission denied');rows=employeeDirectory(db,{...a,capabilities:['hr:read']},v.date).filter(r=>r.status==='Active').map(r=>({id:r.id,name:r.number+' · '+r.name}));}
  return paginated(rows.filter(r=>match([r.id,r.name],v.query)),v.page,false,50);
 }

@@ -1,5 +1,5 @@
-import {STREAM_FORMAT,STREAM_MONTHLY_FORMAT,STREAM_CHUNK_BYTES} from './archive-stream-crypto.mjs?v=68';
-import {workspaceArchiveFrames,encodeArchiveFrames,decodeArchiveFrames,readFileBytes,restoreArchiveFile,STREAM_REPLAY_LIMIT} from './archive-stream-file.mjs?v=68';
+import {STREAM_FORMAT,STREAM_MONTHLY_FORMAT,STREAM_CHUNK_BYTES} from './archive-stream-crypto.mjs?v=69';
+import {workspaceArchiveFrames,encodeArchiveFrames,decodeArchiveFrames,readFileBytes,restoreArchiveFile,STREAM_REPLAY_LIMIT} from './archive-stream-file.mjs?v=69';
 export const STREAM_FILE_MAX=Math.ceil((STREAM_REPLAY_LIMIT+65536)*4/3)+1024*1024;
 const ok=(v,m)=>{if(!v)throw Error(m);};
 const base64=b=>{let s='';for(let i=0;i<b.length;i+=8192)s+=String.fromCharCode(...b.subarray(i,i+8192));return btoa(s);};

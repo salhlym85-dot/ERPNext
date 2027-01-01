@@ -13,11 +13,17 @@ const schema=[
  "CREATE TABLE IF NOT EXISTS x_task(tenant TEXT NOT NULL,id TEXT NOT NULL,project TEXT NOT NULL,request TEXT NOT NULL,input TEXT NOT NULL,actor TEXT NOT NULL,created TEXT NOT NULL,PRIMARY KEY(tenant,id),UNIQUE(tenant,request),FOREIGN KEY(tenant,project) REFERENCES x_project(tenant,id)) STRICT",
  "CREATE TABLE IF NOT EXISTS x_task_status(tenant TEXT NOT NULL,id TEXT NOT NULL,task TEXT NOT NULL,request TEXT NOT NULL,input TEXT NOT NULL,actor TEXT NOT NULL,created TEXT NOT NULL,PRIMARY KEY(tenant,id),UNIQUE(tenant,request),FOREIGN KEY(tenant,task) REFERENCES x_task(tenant,id)) STRICT",
  "CREATE TABLE IF NOT EXISTS x_task_revision(tenant TEXT NOT NULL,id TEXT NOT NULL,task TEXT NOT NULL,revision INTEGER NOT NULL CHECK(revision>=2),request TEXT NOT NULL,input TEXT NOT NULL,actor TEXT NOT NULL,created TEXT NOT NULL,PRIMARY KEY(tenant,id),UNIQUE(tenant,task,revision),UNIQUE(tenant,request),FOREIGN KEY(tenant,task) REFERENCES x_task(tenant,id)) STRICT",
+ "CREATE TABLE IF NOT EXISTS x_task_dependency(tenant TEXT NOT NULL,id TEXT NOT NULL,task TEXT NOT NULL,predecessor TEXT NOT NULL,request TEXT NOT NULL,input TEXT NOT NULL CHECK(json_valid(input)),actor TEXT NOT NULL,created TEXT NOT NULL,PRIMARY KEY(tenant,id),UNIQUE(tenant,request),CHECK(task<>predecessor),FOREIGN KEY(tenant,task) REFERENCES x_task(tenant,id),FOREIGN KEY(tenant,predecessor) REFERENCES x_task(tenant,id)) STRICT",
+ "CREATE INDEX IF NOT EXISTS x_task_dependency_pair ON x_task_dependency(tenant,task,predecessor,id)",
+ "CREATE INDEX IF NOT EXISTS x_task_dependency_reverse ON x_task_dependency(tenant,predecessor,task,id)",
+ "CREATE INDEX IF NOT EXISTS x_task_status_task ON x_task_status(tenant,task,id)",
+ "CREATE INDEX IF NOT EXISTS x_task_by_project ON x_task(tenant,project,id)",
+ "CREATE TRIGGER IF NOT EXISTS x_task_dependency_project BEFORE INSERT ON x_task_dependency WHEN (SELECT project FROM x_task WHERE tenant=NEW.tenant AND id=NEW.task)<>(SELECT project FROM x_task WHERE tenant=NEW.tenant AND id=NEW.predecessor) BEGIN SELECT RAISE(ABORT,'Dependency belongs to another project'); END",
  "CREATE TRIGGER IF NOT EXISTS x_task_revision_seq BEFORE INSERT ON x_task_revision WHEN NEW.revision<>COALESCE((SELECT MAX(revision) FROM x_task_revision WHERE tenant=NEW.tenant AND task=NEW.task),1)+1 BEGIN SELECT RAISE(ABORT,'Task revision conflict'); END",
  "CREATE TABLE IF NOT EXISTS x_time(tenant TEXT NOT NULL,id TEXT NOT NULL,project TEXT NOT NULL,task TEXT NOT NULL,employee TEXT NOT NULL,date TEXT NOT NULL,start_min INTEGER NOT NULL CHECK(start_min BETWEEN 0 AND 1439),end_min INTEGER NOT NULL CHECK(end_min BETWEEN 1 AND 1440 AND end_min>start_min),request TEXT NOT NULL,input TEXT NOT NULL,result TEXT NOT NULL,actor TEXT NOT NULL,created TEXT NOT NULL,PRIMARY KEY(tenant,id),UNIQUE(tenant,request),FOREIGN KEY(tenant,project) REFERENCES x_project(tenant,id),FOREIGN KEY(tenant,task) REFERENCES x_task(tenant,id),FOREIGN KEY(tenant,employee) REFERENCES h_employee(tenant,id)) STRICT",
  "CREATE INDEX IF NOT EXISTS x_time_overlap ON x_time(tenant,employee,date,start_min,end_min)",
  "CREATE TABLE IF NOT EXISTS x_time_void(tenant TEXT NOT NULL,id TEXT NOT NULL,original TEXT NOT NULL,request TEXT NOT NULL,input TEXT NOT NULL,actor TEXT NOT NULL,created TEXT NOT NULL,PRIMARY KEY(tenant,id),UNIQUE(tenant,original),UNIQUE(tenant,request),FOREIGN KEY(tenant,original) REFERENCES x_time(tenant,id)) STRICT",
- ...['x_task','x_task_status','x_time','x_time_void','x_task_revision'].flatMap(t=>["CREATE TRIGGER IF NOT EXISTS "+t+"_update BEFORE UPDATE ON "+t+" BEGIN SELECT RAISE(ABORT,'Immutable project time evidence'); END","CREATE TRIGGER IF NOT EXISTS "+t+"_delete BEFORE DELETE ON "+t+" BEGIN SELECT RAISE(ABORT,'Immutable project time evidence'); END"]),
+ ...['x_task','x_task_status','x_time','x_time_void','x_task_revision','x_task_dependency'].flatMap(t=>["CREATE TRIGGER IF NOT EXISTS "+t+"_update BEFORE UPDATE ON "+t+" BEGIN SELECT RAISE(ABORT,'Immutable project time evidence'); END","CREATE TRIGGER IF NOT EXISTS "+t+"_delete BEFORE DELETE ON "+t+" BEGIN SELECT RAISE(ABORT,'Immutable project time evidence'); END"]),
  "CREATE TRIGGER IF NOT EXISTS x_time_no_overlap BEFORE INSERT ON x_time WHEN EXISTS(SELECT 1 FROM x_time t WHERE t.tenant=NEW.tenant AND t.employee=NEW.employee AND t.date=NEW.date AND t.start_min<NEW.end_min AND t.end_min>NEW.start_min AND NOT EXISTS(SELECT 1 FROM x_time_void v WHERE v.tenant=t.tenant AND v.original=t.id)) BEGIN SELECT RAISE(ABORT,'Employee time overlaps'); END"
 ];
 export function initializeProjectTime(db){db.transaction(()=>{for(const q of schema)db.run(q);});}
@@ -35,9 +41,31 @@ export function reviseProjectTask(db,a,v,created=new Date().toISOString()){
  auth(a,'project:post');ok(exact(v,['requestId','task','expectedRevision','name','dueDate','estimateMinutes','reason'])&&key(v.requestId)&&key(v.task)&&Number.isSafeInteger(v.expectedRevision)&&v.expectedRevision>=1&&txt(v.name)&&date(v.dueDate)&&Number.isSafeInteger(v.estimateMinutes)&&v.estimateMinutes>=0&&v.estimateMinutes<=1e7&&txt(v.reason,256),'Invalid task revision');
  return db.transaction(()=>{const old=replay(db,a,'x_task_revision',v);if(old)return old;const t=tState(db,a,v.task),p=t&&pState(db,a,t.project);ok(t&&p?.status==='Open'&&t.status!=='Complete'&&t.revision===v.expectedRevision,'Task revision conflict or completed');ok(v.dueDate>=p.details.start,'Invalid task project or date');const id=next(db,a,'x_task_revision','PTR-',99999999);db.run('INSERT INTO x_task_revision VALUES(?,?,?,?,?,?,?,?)',a.tenant,id,v.task,t.revision+1,v.requestId,canonical(v),a.login,created);return {...read(db,a,'x_task_revision','id',id),replayed:false};});
 }
+// Each dependency change is immutable; current edges are the last explicit
+// add/remove event per pair. The graph is confined to one project and all
+// state and time transitions are checked inside the same transaction.
+function dependencyEdges(db,a,where,args,states=false){
+ const status=k=>"COALESCE((SELECT json_extract(s.input,'$.status') FROM x_task_status s WHERE s.tenant=d.tenant AND s.task=d."+k+" ORDER BY s.id DESC LIMIT 1),'Open')";
+ return db.rows("SELECT d.task,d.predecessor,d.id"+(states?','+status('task')+' taskStatus,'+status('predecessor')+' predecessorStatus':'')+" FROM x_task_dependency d WHERE d.tenant=? AND "+where+" AND json_extract(d.input,'$.action')='Add' AND NOT EXISTS(SELECT 1 FROM x_task_dependency x WHERE x.tenant=d.tenant AND x.task=d.task AND x.predecessor=d.predecessor AND x.id>d.id) ORDER BY d.id",a.tenant,...args);
+}
+const predecessorEdges=(db,a,id)=>dependencyEdges(db,a,'d.task=?',[id],true);
+const successorEdges=(db,a,id)=>dependencyEdges(db,a,'d.predecessor=?',[id],true);
+function requireReady(db,a,task){ok(predecessorEdges(db,a,task).every(r=>r.predecessorStatus==='Complete'),'Complete predecessor tasks first');}
+export function changeTaskDependency(db,a,v,created=new Date().toISOString()){
+ auth(a,'project:post');ok(exact(v,['requestId','task','predecessor','action','reason'])&&key(v.requestId)&&key(v.task)&&key(v.predecessor)&&v.task!==v.predecessor&&['Add','Remove'].includes(v.action)&&txt(v.reason,256),'Invalid task dependency');
+ return db.transaction(()=>{const old=replay(db,a,'x_task_dependency',v);if(old)return old;const t=tState(db,a,v.task),p=tState(db,a,v.predecessor);ok(t&&p&&t.project===p.project&&pState(db,a,t.project)?.status==='Open','Invalid task dependency project');
+  const edges=predecessorEdges(db,a,t.id),exists=edges.some(r=>r.predecessor===p.id);ok(exists===(v.action==='Remove'),'Task dependency already in requested state');
+  if(v.action==='Add'){
+   ok(edges.length<20,'Task predecessor limit');ok(t.status==='Open'||p.status==='Complete','Complete predecessor tasks first');
+   const graph=new Map();for(const e of dependencyEdges(db,a,'d.task IN(SELECT id FROM x_task WHERE tenant=d.tenant AND project=?)',[t.project])){if(!graph.has(e.task))graph.set(e.task,[]);graph.get(e.task).push(e.predecessor);}const stack=[p.id],seen=new Set();while(stack.length){const x=stack.pop();ok(x!==t.id,'Circular task dependency');if(seen.has(x))continue;seen.add(x);for(const pred of graph.get(x)??[])stack.push(pred);}
+  }
+  const id=next(db,a,'x_task_dependency','PD-',99999999);db.run('INSERT INTO x_task_dependency VALUES(?,?,?,?,?,?,?,?)',a.tenant,id,t.id,p.id,v.requestId,canonical(v),a.login,created);return {...read(db,a,'x_task_dependency','id',id),replayed:false};
+ });
+}
+export function projectDependencies(db,a,project){auth(a,'project:read');ok(key(project)&&pState(db,a,project),'Unknown project');return dependencyEdges(db,a,'d.task IN(SELECT id FROM x_task WHERE tenant=d.tenant AND project=?)',[project]);}
 export function setTaskStatus(db,a,v,created=new Date().toISOString()){
  auth(a,'project:post');ok(exact(v,['requestId','task','status','reason'])&&key(v.requestId)&&key(v.task)&&['Open','In Progress','Complete'].includes(v.status)&&txt(v.reason,256),'Invalid task status');
- return db.transaction(()=>{const old=replay(db,a,'x_task_status',v);if(old)return old;const t=tState(db,a,v.task);ok(t&&pState(db,a,t.project)?.status==='Open'&&t.status!==v.status,'Invalid task state');const id=next(db,a,'x_task_status','TS-',5000);db.run('INSERT INTO x_task_status VALUES(?,?,?,?,?,?,?)',a.tenant,id,v.task,v.requestId,canonical(v),a.login,created);return {...read(db,a,'x_task_status','id',id),replayed:false};});
+ return db.transaction(()=>{const old=replay(db,a,'x_task_status',v);if(old)return old;const t=tState(db,a,v.task);ok(t&&pState(db,a,t.project)?.status==='Open'&&t.status!==v.status,'Invalid task state');if(v.status!=='Open')requireReady(db,a,t.id);if(t.status==='Complete'&&v.status!=='Complete')ok(successorEdges(db,a,t.id).every(r=>r.taskStatus==='Open'),'Return dependent tasks to Open before reopening predecessor');const id=next(db,a,'x_task_status','TS-',5000);db.run('INSERT INTO x_task_status VALUES(?,?,?,?,?,?,?)',a.tenant,id,v.task,v.requestId,canonical(v),a.login,created);return {...read(db,a,'x_task_status','id',id),replayed:false};});
 }
 const minute=v=>Number.isSafeInteger(v)&&v>=0&&v<=1440;
 export function recordProjectTime(db,a,v,created=new Date().toISOString(),historicalActive=null){
@@ -45,7 +73,7 @@ export function recordProjectTime(db,a,v,created=new Date().toISOString(),histor
  return db.transaction(()=>{
   const old=replay(db,a,'x_time',v);if(old)return old;
   const p=pState(db,a,v.project),t=tState(db,a,v.task),hr={...a,capabilities:[...a.capabilities,'hr:read']};
-  ok(p?.status==='Open'&&v.date>=p.details.start&&t?.project===v.project&&t.status!=='Complete','Project/task unavailable for time');
+  ok(p?.status==='Open'&&v.date>=p.details.start&&t?.project===v.project&&t.status!=='Complete','Project/task unavailable for time');requireReady(db,a,t.id);
   ok(historicalActive===true||historicalActive===null&&employeeAt(db,hr,v.employee,v.date)?.status==='Active','Employee not active on time date');
   // Mirror the database trigger for a clear business error while retaining
   // the trigger as a second line of concurrency protection.
