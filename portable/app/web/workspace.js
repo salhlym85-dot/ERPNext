@@ -10,7 +10,7 @@ import {newRentalUI,resetRentalUI,rentalQueryFor,rentalDetailQuery,renderRentalS
 import {newAssetUI,resetAssetUI,assetQueryFor,assetDetailQuery,renderAssetScreen} from './asset-screen.mjs?v=1';
 import {newProjectUI,resetProjectUI,projectQueryFor,projectDetailQuery,renderProjectScreen} from './project-screen.mjs?v=2';
 import {preferencesPanel,settingsNavigation,branchesPanel,rolesPanel,monthlyBackupPanel,membersPanel} from './settings-screen.mjs?v=3';
-import {newPayrollUI,payrollQueryFor,renderPayrollScreen,resetPayrollUI} from './payroll-screen.mjs?v=4';
+import {newPayrollUI,payrollQueryFor,renderPayrollScreen,resetPayrollUI} from './payroll-screen.mjs?v=5';
 import {newHRUI,hrQueryFor,renderHRScreen,resetHRUI} from './hr-screen.mjs?v=6';
 import {newExpenseUI,expenseQueryFor,renderExpenseScreen,resetExpenseUI} from './expense-screen.mjs?v=3';
 import {newPaymentUI,paymentQueryFor,renderPaymentScreen,clearPaymentDraft} from './payment-screen.mjs?v=4';
