@@ -40,7 +40,7 @@ export function notificationInbox(db,a,v){
  authorize(a,'notice:read');validateNotificationQuery(v);
  const muted=settingsState(db,{...a,capabilities:[...a.capabilities,'settings:read']}).effective.mutedCategories;
  const query="SELECT n.*,COALESCE((SELECT s.state FROM z_notice_state s WHERE s.tenant=n.tenant AND s.notice=n.id ORDER BY s.id DESC LIMIT 1),'Unread') status,EXISTS(SELECT 1 FROM z_alert a WHERE a.tenant=n.tenant AND a.notice=n.id AND a.kind='Resolve') resolved,(SELECT a.input FROM z_alert a WHERE a.tenant=n.tenant AND a.notice=n.id AND a.kind='Open') business_fact FROM z_notice n WHERE n.tenant=? AND n.recipient=?";
- let conditions=" WHERE category IN(SELECT value FROM json_each(?)) AND (? OR priority IN('Warning','Urgent') OR category NOT IN(SELECT value FROM json_each(?))) AND (? OR status<>'Dismissed') AND (? OR NOT resolved)";
+ let conditions=" WHERE category IN(SELECT value FROM json_each(?)) AND (? OR json_extract(input,'$.priority') IN('Warning','Urgent') OR category NOT IN(SELECT value FROM json_each(?))) AND (? OR status<>'Dismissed') AND (? OR NOT resolved)";
  const args=[a.tenant,a.login,JSON.stringify(a.allowedNoticeCategories??['inventory','pos','messages','notes','system']),Number(v.includeMuted),JSON.stringify(muted),Number(v.includeDismissed),Number(v.includeResolved??false)];
  if(Array.isArray(a.roleProfile?.branchCodes)){
   const branch=JSON.stringify(a.roleProfile.branchCodes);

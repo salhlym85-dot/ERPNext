@@ -13,6 +13,7 @@ test('business alerts use real stock and elapsed draft age, resolve and reopen, 
  const p=readWorkspaceSettings(db,a).company;saveWorkspaceSettings(db,a,{requestId:'rules',scope:'company',expectedRevision:0,value:{...p.value,alerts:{stockLow:true,stockThreshold:4,drawerVariance:false,staleDraft:true,staleDraftHours:1}}});
  const first=readWorkspaceNotifications(db,a,q);assert.equal(first.entries.length,1);assert.equal(first.entries[0].business.fact.quantity,4);
  assert.deepEqual(readWorkspaceNotifications(db,a,q),first);assert.equal(readWorkspaceNotifications(db,b,q).entries.length,0);
+ const personal=readWorkspaceSettings(db,a).user;saveWorkspaceSettings(db,a,{requestId:'mute-routine',scope:'user',expectedRevision:0,value:{...personal.value,mutedCategories:['inventory','pos']}});assert.equal(first.entries[0].priority,'Warning');assert.deepEqual(readWorkspaceNotifications(db,a,q),first);
  markWorkspaceNotification(db,a,{requestId:'dismiss',notice:first.entries[0].id,state:'Dismissed'});
  move('replenish',2);assert.equal(readWorkspaceNotifications(db,a,q).entries.length,0);
  const old=readWorkspaceNotifications(db,a,{...q,includeDismissed:true,includeResolved:true});assert.equal(old.entries[0].resolved,true);
