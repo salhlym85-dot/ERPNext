@@ -819,8 +819,8 @@ export function issuePhysicalReturn(db,a,v){
   savePhysicalReturn(db,a,alloc.id,order,v,result);return result;
  });
 }
-function stockAuthority(db,a,c,differenceAccount){
- const auth=authority(db,a,c);if(differenceAccount===null)return {...auth,capabilities:[...auth.capabilities,'stock:post']};
+function stockAuthority(db,a,c,differenceAccount,selected=null){
+ const auth=authority(db,a,c,selected);if(differenceAccount===null)return {...auth,capabilities:[...auth.capabilities,'stock:post']};
  const id=code(differenceAccount),ac=db.rows('SELECT * FROM g_account WHERE tenant=? AND code=?',a.tenant,id)[0];
  ok(ac&&ac.active===1&&ac.root==='Expense'&&ac.control==='ordinary','Invalid stock difference account');
  return {...auth,capabilities:[...auth.capabilities,'stock:post'],accounts:{...auth.accounts,stockDifference:ac.code+' - '+ac.name}};
@@ -829,17 +829,16 @@ function stockInput(v){
  ok(allKeys(v,['requestId','date','purpose','differenceAccount','lines','memo'])&&['Material Receipt','Material Issue','Material Transfer'].includes(v.purpose)&&Array.isArray(v.lines)&&v.lines.length>0&&v.lines.length<=100,'Invalid stock entry input');
  code(v.requestId);iso(v.date);if(v.purpose==='Material Transfer')ok(v.differenceAccount===null,'Invalid transfer difference account');else code(v.differenceAccount);text(v.memo,256);
 }
-function stockDisplay(db,a,v){
- const items=itemRows(db,a);
+function stockDisplay(db,a,v,items=selectedItemRows(db,a,v.lines)){
  return v.lines.map(l=>{const item=items.find(x=>x.code===l.item);ok(item&&item.stock,'Unknown stock item');return {...l,name:item.name,uom:'Nos'};});
 }
 function internalStockParty(a){return {tenant:a.tenant,code:'INTERNAL',kind:'Internal',name:'حركة مخزون داخلية',vat:'',city:''};}
-export function issueStockEntry(db,a,v,internalCount=false){
+export function issueStockEntry(db,a,v,internalCount=false,{legacy=false}={}){
  need(a,'stockPost');stockInput(v);
  if(v.requestId.startsWith('MFG-')&&!internalCount)ok(!!db.rows('SELECT 1 FROM w_request WHERE tenant=? AND request=?',a.tenant,v.requestId).length,'Invalid reserved manufacturing request');
  if(v.requestId.startsWith('COUNT-')&&!internalCount)ok(!!db.rows('SELECT 1 FROM w_request WHERE tenant=? AND request=?',a.tenant,v.requestId).length,'Invalid reserved stock count request');
  return db.transaction(()=>{
-  const c=company(db,a),auth=stockAuthority(db,a,c,v.differenceAccount),display=stockDisplay(db,a,v);
+  const c=company(db,a),items=legacy?null:selectedItemRows(db,a,v.lines),auth=stockAuthority(db,a,c,v.differenceAccount,items),display=stockDisplay(db,a,v,legacy?itemRows(db,a):items);
   const alloc=allocate(db,a,v.requestId,v,'SE',v.date);
   if(!alloc.prior)guardStockWithdrawal(db,a,v);
   const result=postReferenceStockEntry(nested(db),auth,{id:alloc.id,date:v.date,purpose:v.purpose,lines:v.lines});
@@ -862,16 +861,16 @@ function nextCountId(db,a,date){
  ok(n<=999999,'Workspace count document limit reached');
  return 'SC-'+year+'-'+String(n).padStart(6,'0');
 }
-export function issueStockCount(db,a,v){
+export function issueStockCount(db,a,v,{legacy=false}={}){
  need(a,'stockPost');stockCountInput(v);
  return db.transaction(()=>{
   const input=canonical(v),prior=db.rows('SELECT * FROM w_count WHERE tenant=? AND request_id=?',a.tenant,v.requestId)[0];
   if(prior){ok(prior.input===input,'Document ID conflict');return {id:prior.id,...JSON.parse(prior.result),replayed:true};}
-  const c=company(db,a);ok(v.date>=c.open_from&&v.date<=c.open_to,'Posting period closed');stockAuthority(db,a,c,v.differenceAccount);
+  const c=company(db,a);ok(v.date>=c.open_from&&v.date<=c.open_to,'Posting period closed');stockAuthority(db,a,c,v.differenceAccount,legacy?null:[]);
   const id=nextCountId(db,a,v.date);
   const plan=planStockCount(v.date,v.lines,(item,warehouse)=>{checkCountScope(db,a,item,warehouse);return countBalance(db.rows('SELECT seq,balance_qty,balance_value,date FROM p_stock WHERE tenant=? AND item=? AND warehouse=? ORDER BY seq DESC LIMIT 1',a.tenant,item,warehouse)[0]);});
-  const receipt=plan.receiptLines.length?issueStockEntry(nested(db),a,countDocInput(v,id,'Material Receipt',plan.receiptLines),true):null;
-  const issue=plan.issueLines.length?issueStockEntry(nested(db),a,countDocInput(v,id,'Material Issue',plan.issueLines),true):null;
+  const receipt=plan.receiptLines.length?issueStockEntry(nested(db),a,countDocInput(v,id,'Material Receipt',plan.receiptLines),true,{legacy}):null;
+  const issue=plan.issueLines.length?issueStockEntry(nested(db),a,countDocInput(v,id,'Material Issue',plan.issueLines),true,{legacy}):null;
   const result=finishStockCount(plan,receipt,issue);
   db.run('INSERT INTO w_count VALUES(?,?,?,?,?,?,?,?,?,?)',a.tenant,id,v.requestId,v.date,input,canonical(result),result.receiptDoc,result.issueDoc,a.login,isoNow());
   audit(db,a,'stock.count',id);return {id,...result};
@@ -1204,7 +1203,7 @@ export function workspaceManufacturingReadiness(db,a,v,all=false){const cap=manu
 export function workspaceManufacturingDetail(db,a,v,all=false){const cap=manufacturingScreenCapabilities(a);company(db,a);return manufacturingDetailView(db,a,v,cap,all);}
 export function workspaceManufacturingLookups(db,a,v){const cap=manufacturingScreenCapabilities(a);company(db,a);return manufacturingLookups(db,a,v,cap);}
 export function workspaceManufacturingSourceRecord(db,a,id){const cap=manufacturingScreenCapabilities(a);company(db,a);return manufacturingSourceRecord(db,a,id,cap);}
-export function workspaceManufacturingPreview(db,a,v){const cap=manufacturingScreenCapabilities(a),c=company(db,a);ok(cap.complete&&allKeys(v,['order','date','quantity','differenceAccount']),'Permission denied');ok(iso(v.date)>=c.open_from&&v.date<=c.open_to,'Posting period closed');stockAuthority(db,a,c,v.differenceAccount);
+export function workspaceManufacturingPreview(db,a,v){const cap=manufacturingScreenCapabilities(a),c=company(db,a);ok(cap.complete&&allKeys(v,['order','date','quantity','differenceAccount']),'Permission denied');ok(iso(v.date)>=c.open_from&&v.date<=c.open_to,'Posting period closed');stockAuthority(db,a,c,v.differenceAccount,[]);
  const command=manufacturingCommands(db,manufacturingAuthority(a),{requestId:'preview-manufacturing',...v}),materials=command.plan.lines.map(l=>{const b=reservationBalance(db,a,l.item,l.warehouse),name=db.rows('SELECT name FROM w_item WHERE tenant=? AND code=?',a.tenant,l.item)[0]?.name??l.item;return {...l,name,physical:b.physical,reserved:b.totalReserved,available:b.physical-b.totalReserved,sufficient:Number(l.quantity)<=b.physical-b.totalReserved};});return {output:command.plan.output,quantity:command.plan.quantity,progress:command.progress,materials,sufficient:materials.every(l=>l.sufficient)};}
 
 function manufacturingMutation(db,a,v,op,action){const auth=manufacturingAuthority(a);company(db,a);return db.transaction(()=>{const r=op(nested(db),auth,v);if(!r.replayed)audit(db,a,action,r.id);return r;});}
@@ -2060,7 +2059,7 @@ export function restoreWorkspace(db,a,archive){
     for(let i=0;i<display.length;i++){text(display[i].name);ok(same({...expected[i],name:display[i].name},display[i]),'Invalid stock entry line snapshot');}
     const customEvent=customEvents.find(x=>x.entity===v.differenceAccount);ok(!customEvent||customEvent.seq<e.seq,'Invalid archived stock account chronology');
     alloc=restoreAllocate(db,a,req.request,v,'SE',iso(v.date));
-    result=postReferenceStockEntry(nested(db),stockAuthority(db,a,periodC,v.differenceAccount),{id:alloc.id,date:v.date,purpose:v.purpose,lines:v.lines});
+    result=postReferenceStockEntry(nested(db),stockAuthority(db,a,periodC,v.differenceAccount,selectedItemRows(db,a,v.lines)),{id:alloc.id,date:v.date,purpose:v.purpose,lines:v.lines});
    }else if(e.action==='fulfillment.return'){
     physicalReturnInput(v);const row=physicalReturnMap.get(d.id),origin=db.rows("SELECT * FROM w_fulfillment WHERE tenant=? AND doc=? AND event IN('Deliver','Receive')",a.tenant,v.original)[0],prior=meta(db,a,v.original);
     ok(row&&origin&&prior&&row.original===v.original&&row.order_id===origin.order_id&&row.date===v.date&&v.date>=origin.date,'Invalid archived physical return reference');
@@ -2185,7 +2184,7 @@ export function restoreWorkspace(db,a,archive){
   const claimed=new Set();
   for(const e of countEvents){
    const row=countMap.get(e.entity);ok(row&&row.actor===e.actor&&validTime(row.created),'Invalid archived count row');
-   const v=JSON.parse(row.input),periodC=periodCompany(v.date,e.seq);stockCountInput(v);ok(v.requestId===row.request_id&&v.date===row.date&&row.input===canonical(v)&&v.date>=periodC.open_from&&v.date<=periodC.open_to,'Invalid archived count input');stockAuthority(db,a,periodC,v.differenceAccount);
+   const v=JSON.parse(row.input),periodC=periodCompany(v.date,e.seq);stockCountInput(v);ok(v.requestId===row.request_id&&v.date===row.date&&row.input===canonical(v)&&v.date>=periodC.open_from&&v.date<=periodC.open_to,'Invalid archived count input');stockAuthority(db,a,periodC,v.differenceAccount,[]);
    const customEvent=customEvents.find(x=>x.entity===v.differenceAccount);ok(!customEvent||customEvent.seq<e.seq,'Invalid archived count account chronology');
    const id=nextCountId(db,a,v.date);ok(id===row.id,'Invalid archived count number');
    const links=[row.receipt_doc,row.issue_doc].filter(x=>x!==null),linkedEvents=links.map(x=>sourceEvents.get(x));
