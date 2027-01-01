@@ -52,8 +52,7 @@ with sync_playwright() as pw:
   if page.locator('body.launcher').count():
    page.locator('.modulegrid [data-view="'+parent+'"]').click()
   else:
-   if page.locator('#menu').is_visible():page.locator('#menu').click()
-   nav.locator('button[data-view="'+parent+'"]').first.click()
+   open_rail_module(page,parent)
   if v!=parent:page.locator('[data-stage="'+v+'"]').click()
   expect(page.get_by_role('heading',name={'sales':'المبيعات التجارية','purchases':'المشتريات','contacts':'العملاء والموردون','inventory':'المخزون والجرد','payments':'المدفوعات','accounting':'المحاسبة','settings':'الإعدادات','quotes':'عروض الأسعار','salesOrders':'أوامر البيع','purchaseOrders':'أوامر الشراء'}[v],exact=True)).to_be_visible()
   if v=='contacts':expect(page.locator('.contact-metrics')).to_be_visible()
