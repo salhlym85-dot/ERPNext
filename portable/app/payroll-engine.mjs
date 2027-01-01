@@ -3,7 +3,7 @@
 // The caller supplies explicitly approved rates and deductions.
 import {calculatePayroll,payrollMonth} from './payroll-calculation.mjs';
 import {employeeAt,employeeDirectory} from './hr-engine.mjs';
-import {attendanceAt} from './attendance-engine.mjs';
+import {BUSINESS_BUDGET} from './archive-capacity.mjs';
 import {postGeneralJournal,readJournal} from './accounting-engine.mjs';
 const ok=(v,m)=>{if(!v)throw Error(m);};
 const key=v=>typeof v==='string'&&/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,95}$/.test(v);
@@ -12,8 +12,10 @@ const money=n=>Number.isSafeInteger(n)&&n>=0&&n<=1e12;
 const exact=(v,k)=>v&&typeof v==='object'&&!Array.isArray(v)&&Object.keys(v).length===k.length&&k.every(x=>Object.hasOwn(v,x));
 const canonical=v=>JSON.stringify(Array.isArray(v)?v.map(x=>JSON.parse(canonical(x))):v&&typeof v==='object'?Object.fromEntries(Object.keys(v).sort().map(k=>[k,JSON.parse(canonical(v[k]))])):v);
 const add=(a,b)=>{ok(money(a+b),'Payroll amount limit');return a+b;};
+export const PAYROLL_REQUEST_MAX=512*1024;
 const schema=[
  "CREATE TABLE IF NOT EXISTS h_payroll_preview(tenant TEXT NOT NULL,token TEXT NOT NULL,request TEXT NOT NULL,input TEXT NOT NULL,result TEXT NOT NULL,created INTEGER NOT NULL,PRIMARY KEY(tenant,token)) STRICT",
+ "CREATE TABLE IF NOT EXISTS h_payroll_preview_slip(tenant TEXT NOT NULL,token TEXT NOT NULL,employee TEXT NOT NULL,result TEXT NOT NULL,PRIMARY KEY(tenant,token,employee),FOREIGN KEY(tenant,token) REFERENCES h_payroll_preview(tenant,token) ON DELETE CASCADE) STRICT",
  "CREATE TABLE IF NOT EXISTS h_payroll_control(tenant TEXT PRIMARY KEY,account TEXT NOT NULL,FOREIGN KEY(tenant,account) REFERENCES g_account(tenant,code)) STRICT",
  "CREATE TABLE IF NOT EXISTS h_payroll_intent(tenant TEXT NOT NULL,request TEXT NOT NULL,payload TEXT NOT NULL,PRIMARY KEY(tenant,request)) STRICT",
  "CREATE TABLE IF NOT EXISTS h_payroll_run(tenant TEXT NOT NULL,id TEXT NOT NULL,month TEXT NOT NULL,revision INTEGER NOT NULL CHECK(revision>0),request TEXT NOT NULL,input TEXT NOT NULL,result TEXT NOT NULL,actor TEXT NOT NULL,created TEXT NOT NULL,PRIMARY KEY(tenant,id),UNIQUE(tenant,month,revision),UNIQUE(tenant,request),FOREIGN KEY(tenant,id) REFERENCES g_journal(tenant,id)) STRICT",
@@ -44,19 +46,25 @@ function ensureControl(db,a,id,restoring=false){
  db.run('INSERT INTO h_payroll_control VALUES(?,?)',a.tenant,id);
 }
 function runPlan(db,a,v){
- ok(exact(v,['requestId','month','date','expenseAccount','payableAccount','employees','policy'])&&key(v.requestId)&&date(v.date)&&key(v.expenseAccount)&&key(v.payableAccount)&&v.expenseAccount!==v.payableAccount&&v.policy==='calendar-day-v1'&&Array.isArray(v.employees)&&v.employees.length>0&&v.employees.length<=100,'Invalid payroll run');
+ ok(exact(v,['requestId','month','date','expenseAccount','payableAccount','employees','policy'])&&key(v.requestId)&&date(v.date)&&key(v.expenseAccount)&&key(v.payableAccount)&&v.expenseAccount!==v.payableAccount&&v.policy==='calendar-day-v1'&&Array.isArray(v.employees)&&v.employees.length>0&&new TextEncoder().encode(canonical(v)).length<=PAYROLL_REQUEST_MAX,'Invalid payroll run');
  const period=payrollMonth(v.month);ok(v.date===period.to,'Payroll accrual must use period end');if(db.rows("SELECT 1 FROM sqlite_master WHERE type='table' AND name='h_leave_request'").length)ok(!db.rows("SELECT 1 FROM h_leave_request r WHERE r.tenant=? AND r.from_date<=? AND r.to_date>=? AND NOT EXISTS(SELECT 1 FROM h_leave_decision d WHERE d.tenant=r.tenant AND d.leave_id=r.id) LIMIT 1",a.tenant,period.to,period.from).length,'Pending leave requests must be resolved before payroll');
  accountType(db,a,v.expenseAccount,['Expense'],['ordinary']);ok(v.expenseAccount!=='5101','Select designated salary expense account');accountType(db,a,v.payableAccount,['Liability'],['ordinary']);
  const hr={...a,capabilities:[...a.capabilities,'hr:read']},required=employeeDirectory(db,hr,period.to).filter(e=>!e.endDate||e.endDate>period.from).map(e=>e.id).sort();
+ // Resolve identical historical employee/compensation logic per effective segment.
+ const changeRows=db.rows("SELECT employee,effective FROM h_profile WHERE tenant=? AND effective BETWEEN ? AND ? UNION SELECT employee,effective FROM h_compensation WHERE tenant=? AND effective BETWEEN ? AND ? ORDER BY employee,effective",a.tenant,period.from,period.to,a.tenant,period.from,period.to),changes=new Map();
+ for(const r of changeRows){if(!changes.has(r.employee))changes.set(r.employee,[]);changes.get(r.employee).push(r.effective);}
+ const attendance=new Map(db.rows("SELECT d.* FROM h_day d WHERE d.tenant=? AND d.date BETWEEN ? AND ? AND d.revision=(SELECT MAX(x.revision) FROM h_day x WHERE x.tenant=d.tenant AND x.employee=d.employee AND x.date=d.date)",a.tenant,period.from,period.to).map(r=>[r.employee+'|'+r.date,r])),employeeCache=new Map();
+ function currentEmployee(id,day){let effective=period.from;for(const d of changes.get(id)??[]){if(d>day)break;effective=d;}const k=id+'|'+effective;if(!employeeCache.has(k))employeeCache.set(k,employeeAt(db,hr,id,effective));return employeeCache.get(k);}
  const seen=new Set(),slips=v.employees.map(e=>{
   ok(exact(e,['employee','overtimeHourlyMinor','bonusMinor','deductions','employerContributions'])&&key(e.employee)&&!seen.has(e.employee),'Invalid or duplicate payroll employee');seen.add(e.employee);
   const {employee,...policy}=e;
-  const p=calculatePayroll(v.month,employee,policy,(i,d)=>employeeAt(db,hr,i,d),(i,d)=>attendanceAt(db,hr,i,d));
+  const p=calculatePayroll(v.month,employee,policy,currentEmployee,(i,d)=>attendance.get(i+'|'+d));
   for(const d of p.deductions){ok(d.account!==v.payableAccount&&d.account!==v.expenseAccount,'Invalid payroll deduction account');accountType(db,a,d.account,['Asset','Liability'],['ordinary']);}
   for(const d of p.employerContributions){ok(d.account!==v.payableAccount&&d.account!==v.expenseAccount,'Invalid employer contribution account');accountType(db,a,d.account,['Liability'],['ordinary']);}
   return p;
  }).sort((a,b)=>a.employee<b.employee?-1:a.employee>b.employee?1:0);
  ok(JSON.stringify(slips.map(p=>p.employee))===JSON.stringify(required),'Payroll must include every active employee in month');
+ ok(slips.reduce((n,p)=>n+new TextEncoder().encode(canonical(p)).length,0)<=BUSINESS_BUDGET,'Payroll exceeds recoverable archive capacity');
  const totals=slips.reduce((n,p)=>({grossMinor:add(n.grossMinor,p.grossMinor),deductionMinor:add(n.deductionMinor,p.deductionMinor),netMinor:add(n.netMinor,p.netMinor),employerMinor:add(n.employerMinor,p.employerMinor)}),{grossMinor:0,deductionMinor:0,netMinor:0,employerMinor:0});
  const credits=new Map();if(totals.netMinor)credits.set(v.payableAccount,totals.netMinor);
  for(const p of slips)for(const d of [...p.deductions,...p.employerContributions])credits.set(d.account,add(credits.get(d.account)??0,d.amountMinor));
@@ -75,9 +83,10 @@ export function previewPayroll(db,a,v){auth(a);return runPlan(db,a,v);}
 export function preparePayrollPreview(db,a,v){
  auth(a);return db.transaction(()=>{
   const plan=runPlan(db,a,v),token=crypto.randomUUID(),now=Date.now();
+  db.run('DELETE FROM h_payroll_preview_slip WHERE tenant=? AND token IN(SELECT token FROM h_payroll_preview WHERE tenant=? AND created<?)',a.tenant,a.tenant,now-30*60000);
   db.run('DELETE FROM h_payroll_preview WHERE tenant=? AND created<?',a.tenant,now-30*60000);
   ok(db.rows('SELECT COUNT(*) n FROM h_payroll_preview WHERE tenant=?',a.tenant)[0].n<20,'Too many open payroll previews');
-  db.run('INSERT INTO h_payroll_preview VALUES(?,?,?,?,?,?)',a.tenant,token,v.requestId,canonical(v),canonical(plan),now);
+  const {slips,...header}=plan;db.run('INSERT INTO h_payroll_preview VALUES(?,?,?,?,?,?)',a.tenant,token,v.requestId,canonical(v),canonical({...header,format:'split-v1'}),now);for(const slip of slips)db.run('INSERT INTO h_payroll_preview_slip VALUES(?,?,?,?)',a.tenant,token,slip.employee,canonical(slip));
   return {...plan,previewToken:token};
  });
 }
@@ -88,9 +97,9 @@ export function postPreparedPayroll(db,a,v){
   if(db.rows('SELECT 1 FROM h_payroll_run WHERE tenant=? AND request=?',a.tenant,input.requestId).length)return postPayrollRun(nested(db),a,input);
   const row=db.rows('SELECT * FROM h_payroll_preview WHERE tenant=? AND token=?',a.tenant,previewToken)[0];
   ok(row&&row.request===input.requestId&&row.created>=Date.now()-30*60000&&row.input===canonical(input),'Invalid or expired payroll preview');
-  ok(row.result===canonical(runPlan(db,a,input)),'Payroll preview changed; prepare again');
+  const current=runPlan(db,a,input),{slips,...header}=current;if(JSON.parse(row.result).format==='split-v1'){const witness=db.rows('SELECT employee,result FROM h_payroll_preview_slip WHERE tenant=? AND token=? ORDER BY employee',a.tenant,previewToken);ok(row.result===canonical({...header,format:'split-v1'})&&witness.length===slips.length&&witness.every((x,i)=>x.employee===slips[i].employee&&x.result===canonical(slips[i])),'Payroll preview changed; prepare again');}else ok(row.result===canonical(current),'Payroll preview changed; prepare again');
   const result=postPayrollRun(nested(db),a,input);
-  db.run('DELETE FROM h_payroll_preview WHERE tenant=? AND request=?',a.tenant,input.requestId);return result;
+  db.run('DELETE FROM h_payroll_preview_slip WHERE tenant=? AND token IN(SELECT token FROM h_payroll_preview WHERE tenant=? AND request=?)',a.tenant,a.tenant,input.requestId);db.run('DELETE FROM h_payroll_preview WHERE tenant=? AND request=?',a.tenant,input.requestId);return result;
  });
 }
 
