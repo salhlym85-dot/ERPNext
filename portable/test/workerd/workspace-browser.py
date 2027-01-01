@@ -101,7 +101,7 @@ with sync_playwright() as pw:
  row=page.locator('#screen tbody tr').first;expect(row).to_contain_text('صرف')
  with ctx.expect_page() as pop:row.get_by_role('button',name='معاينة وطباعة').click()
  printed=pop.value;printed.wait_for_load_state();expect(printed.get_by_text('سند صرف / Payment Voucher')).to_be_visible();printed.close()
- go('accounting');expect(page.get_by_role('heading',name='ميزان المراجعة',exact=True)).to_be_visible()
+ go('accounting');expect(page.get_by_role('heading',name='الملخص الدفتري',exact=True)).to_be_visible();page.get_by_role('button',name='التقارير المالية',exact=True).click();expect(page.get_by_role('heading',name='ميزان المراجعة',exact=True)).to_be_visible()
  page.screenshot(path='/tmp/next-operational-ledger.png',full_page=True)
  go('contacts');page.get_by_role('searchbox',name='بحث في الجهات').fill('C1');expect(page.locator('#screen tbody tr')).to_have_count(1);page.locator('#screen tbody tr').get_by_role('button',name='فتح').click();expect(page.get_by_text(invoice_id,exact=True)).to_be_visible();page.get_by_role('button',name='عرض كشف الحساب').click();expect(page.get_by_text('الرصيد الختامي',exact=True)).to_be_visible()
  with ctx.expect_page() as pop:page.get_by_role('button',name='طباعة كشف الحساب').click()
