@@ -21,9 +21,10 @@ $('auth-form').onsubmit=async e=>{
  $('login-status').textContent='جارٍ التحقق…';
  try{
   const r=await fetch('/api/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(input)});
-  if(r.ok&&(await r.json()).ok===true){
+  const result=r.ok?await r.json():null;
+  if(result?.ok===true){
    $('key').value='';
-   location.replace('/desk');
+   location.replace(result.destination==='/developer'?'/developer':'/desk');
    return;
   }
   $('login-status').textContent=r.status>=500?'الخدمة غير متاحة مؤقتًا. حاول لاحقًا.':'اسم المستخدم أو مفتاح الدخول غير صحيح، أو تجاوزت حد المحاولات.';

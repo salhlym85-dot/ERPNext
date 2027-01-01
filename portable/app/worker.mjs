@@ -50,6 +50,7 @@ const MODE='workspace-development-v1',COOKIE='__Host-next-workspace',DEV_COOKIE=
 const HEADERS={'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer','X-Robots-Tag':'noindex, nofollow','X-Frame-Options':'DENY','Permissions-Policy':'camera=(), microphone=(), geolocation=()'};
 const CSP="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'";
 const js=(o,status=200,h={})=>Response.json(o,{status,headers:{...HEADERS,...h}});
+function authResponse(o,cookies){const headers=new Headers(HEADERS);for(const c of cookies)headers.append('Set-Cookie',c);return Response.json(o,{status:200,headers});}
 const err=(error,status=400)=>js({ok:false,error},status);
 const notFound=()=>err('Not found',404);
 const fail=e=>{const m=String(e?.message??'Operation failed');return err(/^(Invalid|Unsupported|Permission|Unknown|Backdated|Fractional|Zero|Mixed|Missing|Inventory|Insufficient|Return|Repeated|Original|Duplicate|Existing|Document|Payment|Tax|Discount|Complete|Workspace|Fiscal|Close open POS shifts|Account|Member|Registration|Contact|Confirmation|Posting period|Stock|Order|Billing|Fulfillment|Credit|POS |Dispatch current|No kitchen|Cash difference|Branch |Warehouse |Role |Settings |Backup |Unknown member|Account name unavailable|Company profile changed|Project |Task |Finish project tasks|Employee time overlaps|Reopen project|Plan revision conflict|Plan request conflict|Plan unavailable|Plan history capacity|Subscription revision conflict|Subscription request conflict|Subscription history capacity|Active subscription cannot be replaced|Owner key revision conflict|Owner key request conflict|Owner key recovery limit)/.test(m)?m.slice(0,160):'Operation failed',m==='Permission denied'?403:409);};
@@ -541,12 +542,20 @@ export class OperationalWorkspace extends DurableObject{
  }
 }
 function internal(actor,url,body){return actor.fetch('https://internal'+url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});}
+async function prepareDeveloperWorkspace(directory,env,token){
+ const res=await internal(directory,'/developer/private-lab',{token,input:{}});
+ if(!res.ok)return {failure:res};
+ const lab=await res.json();
+ const seeded=await internal(env.WORKSPACE.getByName(lab.actor.tenant),'/private-lab-seed',{actor:lab.actor,input:{}});
+ if(!seeded.ok){await internal(directory,'/logout',{session:lab.session});return {failure:js({ok:false,error:'Unable to prepare private lab'},seeded.status)};}
+ return {session:lab.session};
+}
 async function asset(env,request,path,cache=false){const u=new URL(request.url);u.pathname=path;u.search='';const r=await env.ASSETS.fetch(new Request(u,{method:'GET'}));return new Response(r.body,{status:r.status,headers:{...Object.fromEntries(r.headers),...HEADERS,...(cache?{'Cache-Control':'public, max-age=300, must-revalidate'}:{}),'Content-Security-Policy':CSP}});}
 export default {async fetch(r,env){
  if(env.NEXT_APP_MODE!==MODE)return err('Workspace is not enabled',503);
  const path=new URL(r.url).pathname,method=r.method;
  if(path==='/api/version'&&method==='GET')return asset(env,r,'/version.json');
- if(method==='GET'&&(/^\/assets\/erpnext\/(?:css\/(?:next_login|next_login_transition|sumou_native_desk|next_internal_desk)\.css|js\/(?:next_login|next_login_transition)\.js|images\/next-theme\/[A-Za-z0-9_.-]+\.(?:svg|ttf))$/.test(path)||/^\/(?:developer\.js|inventory-screen\.mjs|pos-screen\.mjs|accounting-screen\.mjs|payment-screen\.mjs|expense-screen\.mjs|hr-screen\.mjs|payroll-screen\.mjs|settings-screen\.mjs|project-screen\.mjs|asset-screen\.mjs|rental-screen\.mjs|manufacturing-screen\.mjs|approvals-screen\.mjs|documents-screen\.mjs|reports-screen\.mjs|monthly-backup-crypto\.mjs|backup-folder\.mjs|bank-screen\.mjs|workspace\.css|workspace\.js|overview\.mjs|action-icons\.mjs|collaboration-panel\.mjs|access\.css|archive-crypto\.mjs|archive-stream-(?:client|crypto|file)\.mjs|restore-client\.mjs|submission-state\.mjs|login\.js|transition\.js|reference\.css|dunes\.svg|NotoSansArabic-(?:Regular|Bold)\.ttf|icon(?:[0-9]|10|11|12|13|14|15|16|17|18|19|20)\.svg)$/.test(path)))return asset(env,r,path,true);
+ if(method==='GET'&&(/^\/assets\/erpnext\/(?:css\/(?:next_login|next_login_transition|sumou_native_desk|next_internal_desk)\.css|js\/(?:next_login|next_login_transition)\.js|images\/next-theme\/[A-Za-z0-9_.-]+\.(?:svg|ttf))$/.test(path)||/^\/(?:developer\.js|inventory-screen\.mjs|pos-screen\.mjs|accounting-screen\.mjs|payment-screen\.mjs|expense-screen\.mjs|hr-screen\.mjs|payroll-screen\.mjs|settings-screen\.mjs|project-screen\.mjs|asset-screen\.mjs|rental-screen\.mjs|manufacturing-screen\.mjs|approvals-screen\.mjs|documents-screen\.mjs|reports-screen\.mjs|monthly-backup-crypto\.mjs|backup-folder\.mjs|bank-screen\.mjs|workspace\.css|workspace\.js|overview\.mjs|action-icons\.mjs|collaboration-panel\.mjs|access\.css|archive-crypto\.mjs|archive-stream-(?:client|crypto|file)\.mjs|restore-client\.mjs|submission-state\.mjs|login\.js|transition\.js|reference\.css|dunes\.svg|NotoSansArabic-(?:Regular|Bold)\.ttf|icon(?:[0-9]|10|11|12|13|14|15|16|17|18|19|20|21)\.svg)$/.test(path)))return asset(env,r,path,true);
  const directory=env.DIRECTORY.getByName('workspace-accounts-v1'),session=sid(r);
  try{
   if(method==='POST'&&!originOK(r))return err('Invalid origin',403);
@@ -554,16 +563,15 @@ export default {async fetch(r,env){
   // Non-destructive admission schema upgrade; no account reset is exposed.
   if(path==='/api/security-status'&&method==='GET')return internal(directory,'/security-status',{});
   const developerToken=sid(r,DEV_COOKIE);
-  if(path==='/api/developer/login'&&method==='POST'){const res=await internal(directory,'/developer/login',await body(r)),o=await res.json();return res.ok?js({ok:true},200,{'Set-Cookie':devCookie(o.token)}):js(o,res.status);}
-  if(path==='/api/developer/logout'&&method==='POST'){await internal(directory,'/developer/logout',{token:developerToken});return js({ok:true},200,{'Set-Cookie':devCookie(null)});}
-  if(path==='/developer'&&method==='GET'){const res=await internal(directory,'/developer/validate',{token:developerToken});return asset(env,r,res.ok?'/developer.html':'/developer-login.html');}
+  if(path==='/api/developer/login'&&method==='POST'){const res=await internal(directory,'/developer/login',await body(r)),o=await res.json();if(!res.ok)return js(o,res.status);const lab=await prepareDeveloperWorkspace(directory,env,o.token);if(lab.failure){await internal(directory,'/developer/logout',{token:o.token});return lab.failure;}if(session)await internal(directory,'/logout',{session});if(developerToken)await internal(directory,'/developer/logout',{token:developerToken});return authResponse({ok:true,destination:'/desk'},[devCookie(o.token),cookie(lab.session)]);}
+  if(path==='/api/developer/logout'&&method==='POST'){await internal(directory,'/developer/logout',{token:developerToken});if(session)await internal(directory,'/logout',{session});return authResponse({ok:true},[devCookie(null),cookie(null)]);}
+  if(path==='/developer'&&method==='GET'){const res=await internal(directory,'/developer/validate',{token:developerToken});return res.ok?asset(env,r,'/developer.html'):new Response(null,{status:302,headers:{...HEADERS,Location:'/login'}});}
   if(path==='/api/platform/private-lab'&&method==='POST'){
    if(!developerToken)return err(session?'Permission denied':'Authentication required',session?403:401);
    const request=await body(r);
-   const res=await internal(directory,'/developer/private-lab',{token:developerToken,input:request});
-   if(!res.ok)return res;const lab=await res.json();
-   const seeded=await internal(env.WORKSPACE.getByName(lab.actor.tenant),'/private-lab-seed',{actor:lab.actor,input:{}});
-   if(!seeded.ok)return js({ok:false,error:'Unable to prepare private lab'},seeded.status);
+   if(Object.keys(request).length!==0)return err('Invalid private lab input',400);
+   const lab=await prepareDeveloperWorkspace(directory,env,developerToken);
+   if(lab.failure)return lab.failure;
    // The secret-backed developer session is still required on every workspace request.
    return js({ok:true,privateLab:true},200,{'Set-Cookie':cookie(lab.session)});
   }
@@ -573,15 +581,35 @@ export default {async fetch(r,env){
    return internal(directory,path.replace('/api/platform/','/developer/'),{token:developerToken,input:await body(r)});
   }
   if(path==='/api/login'&&method==='POST'){
-   const result=await internal(directory,'/login',await body(r)),o=await result.json();
+   const input=await body(r);
+   // One public login page/URL. The reserved platform identity is
+   // authenticated only with the separately configured 256-bit secret.
+   // Existing subscriber keys are nxk_ prefixed and remain distinct even
+   // if a legacy customer happens to have the same login name.
+   if(input.login==='platform-developer'&&typeof input.key==='string'&&!input.key.startsWith('nxk_')){
+    if(Object.keys(input).length!==2)return err('Authentication required',401);
+    const result=await internal(directory,'/developer/login',{key:input.key}),o=await result.json();
+    if(!result.ok)return js(o,result.status);
+    const lab=await prepareDeveloperWorkspace(directory,env,o.token);
+    if(lab.failure){await internal(directory,'/developer/logout',{token:o.token});return lab.failure;}
+    if(session)await internal(directory,'/logout',{session});
+    if(developerToken)await internal(directory,'/developer/logout',{token:developerToken});
+    return authResponse({ok:true,destination:'/desk'},[devCookie(o.token),cookie(lab.session)]);
+   }
+   const result=await internal(directory,'/login',input),o=await result.json();
    if(!result.ok)return js(o,result.status);
-   const {session:newSession,expires,...visible}=o;return js({...visible,expires},200,{'Set-Cookie':cookie(newSession)});
+   if(developerToken)await internal(directory,'/developer/logout',{token:developerToken});
+   if(session)await internal(directory,'/logout',{session});
+   const {session:newSession,expires,...visible}=o;
+   // A successful subscriber login cannot retain an earlier platform session.
+   return authResponse({...visible,expires,destination:'/desk'},[cookie(newSession),devCookie(null)]);
   }
   if(path==='/api/logout'&&method==='POST'){if(session)await internal(directory,'/logout',{session});return js({ok:true},200,{'Set-Cookie':cookie(null)});}
   let actor=null;
   if(session){const v=await internal(directory,'/validate',{session,developerToken});if(v.ok)actor=(await v.json()).actor;}
   if(['/','/login','/desk'].includes(path)&&method==='GET'){
-   if(path==='/'||path==='/desk'&&!actor||path==='/login'&&actor)return new Response(null,{status:302,headers:{...HEADERS,Location:actor?'/desk':'/login'}});
+   const developerHome=!actor&&developerToken&&path!=='/desk'&&(await internal(directory,'/developer/validate',{token:developerToken})).ok;
+   if(path==='/'||path==='/desk'&&!actor||path==='/login'&&(actor||developerHome))return new Response(null,{status:302,headers:{...HEADERS,Location:actor?'/desk':developerHome?'/developer':'/login'}});
    return asset(env,r,path==='/login'?'/login.html':'/desk.html');
   }
   if(!path.startsWith('/api/'))return notFound();

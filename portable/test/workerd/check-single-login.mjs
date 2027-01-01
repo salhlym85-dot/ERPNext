@@ -1,0 +1,65 @@
+import assert from 'node:assert/strict';
+import {Miniflare,convertV4MiniflareOptions} from 'miniflare';
+import {build} from 'esbuild';
+import {mkdtempSync,rmSync,readFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join,dirname} from 'node:path';
+import {fileURLToPath} from 'node:url';
+import {execFileSync,execFile} from 'node:child_process';
+import {promisify} from 'node:util';
+const here=dirname(fileURLToPath(import.meta.url)),repo=join(here,'../../..'),root=mkdtempSync(join(tmpdir(),'next-single-login-')),script=join(root,'worker.mjs'),app=join(repo,'portable/app');let mf;
+const key='a'.repeat(64);
+try{
+ execFileSync(process.execPath,[join(app,'build.mjs')],{cwd:repo});
+ await build({entryPoints:[join(here,'fixture-worker.mjs')],bundle:true,format:'esm',platform:'browser',external:['cloudflare:workers'],outfile:script});
+ mf=new Miniflare({...convertV4MiniflareOptions({name:'next-single-login-test',modules:true,script:readFileSync(script,'utf8'),compatibilityDate:'2026-12-31',durableObjects:{DEMO:{className:'DemoSession',useSQLite:true},GATE:{className:'DemoGate',useSQLite:true},DIRECTORY:{className:'WorkspaceDirectory',useSQLite:true},WORKSPACE:{className:'OperationalWorkspace',useSQLite:true}},bindings:{NEXT_APP_MODE:'workspace-development-v1',NEXT_DEVELOPER_KEY:key},assets:{directory:join(app,'dist'),binding:'ASSETS',run_worker_first:true,routerConfig:{has_user_worker:true},assetConfig:{html_handling:'none'}},cf:false}),resourcePersistencePath:join(root,'db')});
+ const base='https://next-single.local';
+ const req=(path,body,cookie='',origin=base)=>mf.dispatchFetch(base+path,{method:body===undefined?'GET':'POST',redirect:'manual',headers:{...(cookie?{Cookie:cookie}:{}),...(body===undefined?{}:{Origin:origin,'Content-Type':'application/json'})},...(body===undefined?{}:{body:JSON.stringify(body)})});
+ const token=(r,name)=>r.headers.getSetCookie().find(c=>c.startsWith(name+'='))?.split(';')[0];
+ const devName='__Host-next-developer',wsName='__Host-next-workspace';
+ const get=async(path,body,cookie='')=>{const r=await req(path,body,cookie);assert.equal(r.status,200,await r.clone().text());return r;};
+ assert.equal((await req('/')).headers.get('location'),'/login');
+ assert.equal((await req('/api/login',{login:'platform-developer',key:'b'.repeat(64)})).status,401);
+ assert.equal((await req('/api/login',{login:'platform-developer',key},'','https://other.invalid')).status,403);
+ const dev=await get('/api/login',{login:'platform-developer',key});
+ assert.equal((await dev.clone().json()).destination,'/desk');
+ const dc=token(dev,devName),initialLab=token(dev,wsName);assert.ok(dc&&initialLab&&initialLab!==wsName+'=');
+ assert.equal((await req('/',undefined,dc+'; '+initialLab)).headers.get('location'),'/desk');
+ assert.equal((await req('/',undefined,dc)).headers.get('location'),'/developer');
+ assert.equal((await req('/api/state',undefined,dc)).status,401);
+ const lc=initialLab;
+ assert.equal((await req('/',undefined,dc+'; '+lc)).headers.get('location'),'/desk');
+ const labState=await (await get('/api/state',undefined,dc+'; '+lc)).json();
+ assert.equal(labState.entitlement.status,'PrivateLab');assert.ok(labState.company);
+ assert.equal((await req('/api/state',undefined,lc)).status,401);
+ const owner=await (await get('/api/platform/owner',{login:'singlecustomer'},dc)).json();
+ const coincident=await (await get('/api/platform/owner',{login:'platform-developer'},dc)).json();
+ const today=new Date(Date.now()+10800000).toISOString().slice(0,10);
+ await get('/api/platform/plan',{requestId:'one-link-plan',code:'BASIC',expectedRevision:0,nameAr:'أساسي',nameEn:'Basic',modules:['sales','accounting'],maxUsers:3,maxBranches:1,annualPriceMinor:0,enabled:true},dc);
+ await get('/api/platform/subscription',{requestId:'one-link-sub',tenant:owner.tenant,expectedRevision:0,plan:'BASIC',planRevision:1,starts:today,ends:today,status:'Active',reason:'Fixture'},dc);
+ await get('/api/platform/subscription',{requestId:'coincident-sub',tenant:coincident.tenant,expectedRevision:0,plan:'BASIC',planRevision:1,starts:today,ends:today,status:'Active',reason:'Fixture'},dc);
+ const coincidentLogin=await get('/api/login',{login:coincident.login,key:coincident.key});assert.equal((await coincidentLogin.clone().json()).destination,'/desk');
+ assert.equal((await req('/api/platform/catalog',{before:null,limit:10},token(coincidentLogin,wsName))).status,403);
+
+ const customer=await get('/api/login',{login:owner.login,key:owner.key},dc+'; '+lc);
+ assert.equal((await customer.clone().json()).destination,'/desk');
+ const cc=token(customer,wsName);assert.ok(cc);assert.equal(token(customer,devName),devName+'=');
+ assert.equal((await req('/api/platform/catalog',{before:null,limit:10},dc)).status,401);
+ assert.equal((await req('/api/state',undefined,dc+'; '+lc)).status,401);
+ const customerState=await (await get('/api/state',undefined,cc)).json();assert.equal(customerState.company,null);
+ assert.equal((await req('/api/platform/catalog',{before:null,limit:10},cc)).status,403);
+ const again=await get('/api/login',{login:'platform-developer',key},cc),dc2=token(again,devName);
+ assert.ok(token(again,wsName)!==wsName+'=');assert.equal((await req('/api/state',undefined,cc)).status,401);
+ const lc2=token(again,wsName);
+ const nextLab=await (await get('/api/state',undefined,dc2+'; '+lc2)).json();
+ assert.deepEqual(nextLab.ledger,labState.ledger);
+ const logout=await get('/api/developer/logout',{},dc2+'; '+lc2);
+ assert.equal(token(logout,devName),devName+'=');assert.equal(token(logout,wsName),wsName+'=');
+ assert.equal((await req('/api/state',undefined,dc2+'; '+lc2)).status,401);
+ assert.equal((await req('/api/platform/catalog',{before:null,limit:10},dc2)).status,401);
+ assert.equal((await req('/api/register',{login:'notallowed'})).status,404);assert.equal((await req('/developer')).headers.get('location'),'/login');
+ if(process.env.NEXT_BROWSER_PROOF==='1'){
+  const r=await promisify(execFile)('python3',[join(here,'single-login-browser.py'),String(await mf.ready).replace('0.0.0.0','127.0.0.1')],{env:{...process.env,NEXT_FIXTURE_DEVELOPER_KEY:key,NEXT_FIXTURE_CUSTOMER_LOGIN:owner.login,NEXT_FIXTURE_CUSTOMER_KEY:owner.key},timeout:70000});console.log(r.stdout);
+ }
+ console.log('PASS single entry login, separate developer/customer sessions, safe switch, private lab persistence and logout');
+}finally{await mf?.dispose();rmSync(root,{recursive:true,force:true});}
