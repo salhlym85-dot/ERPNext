@@ -1,6 +1,7 @@
 // Private payroll read models. Never expose payroll data in the generic workspace state.
 import {payrollMonth} from './payroll-calculation.mjs';
 import {employeeDirectory} from './hr-engine.mjs';
+import {hrPayrollRosterProjection} from './hr-view.mjs';
 import {preparePayrollPreview,postPreparedPayroll,PAYROLL_REQUEST_MAX} from './payroll-engine.mjs';
 const ok=(v,m)=>{if(!v)throw Error(m);};
 const key=v=>typeof v==='string'&&/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,95}$/.test(v);
@@ -32,7 +33,7 @@ export function payrollDetail(db,a,v){
 export function payrollBalances(db,a,v){ok(exact(v,['run','page'])&&key(v.run),'Invalid payroll balances');const run=t(db,a,"SELECT r.id,EXISTS(SELECT 1 FROM h_payroll_void z WHERE z.tenant=r.tenant AND z.original=r.id) voided FROM h_payroll_run r WHERE r.tenant=? AND r.id=?",v.run)[0];ok(run&&!run.voided,'Unknown active payroll run');const count=t(db,a,'SELECT COUNT(*) n FROM h_payroll_slip WHERE tenant=? AND run=?',v.run)[0].n,p=rowPage(count,v.page,200);const rows=t(db,a,"SELECT s.employee,json_extract(s.result,'$.employeeName') name,s.net,"+paidSql+" paid FROM h_payroll_slip s WHERE s.tenant=? AND s.run=? ORDER BY s.employee LIMIT ? OFFSET ?",v.run,p.size,p.offset).map(r=>({employee:r.employee,name:r.name,remainingMinor:r.net-r.paid})).filter(r=>r.remainingMinor>0);return {count,pages:p.pages,page:p.page,rows};}
 export function payrollSlip(db,a,v){ok(exact(v,['run','employee'])&&key(v.run)&&key(v.employee),'Invalid payroll slip');const r=t(db,a,'SELECT result FROM h_payroll_slip WHERE tenant=? AND run=? AND employee=?',v.run,v.employee)[0];ok(r,'Unknown payroll slip');return JSON.parse(r.result);}
 function roster(db,a,month){const period=payrollMonth(month);return employeeDirectory(db,{...a,capabilities:['hr:read']},period.to).filter(e=>!e.endDate||e.endDate>period.from);}
-export function payrollRoster(db,a,v){ok(exact(v,['month','page'])||exact(v,['month','page','query']),'Invalid payroll roster');const q=cleanQuery(v.query??''),employees=roster(db,a,v.month).filter(e=>!q||[e.id,e.number,e.name,e.department,e.designation].join(' ').normalize('NFKC').toLowerCase().includes(q)),p=rowPage(employees.length,v.page);return {...p,query:q,rows:employees.slice(p.offset,p.offset+p.size).map(e=>({employee:e.id,number:e.number,name:e.name,department:e.department,designation:e.designation}))};}
+export function payrollRoster(db,a,v){ok(exact(v,['month','page'])||exact(v,['month','page','query']),'Invalid payroll roster');const q=cleanQuery(v.query??'');return hrPayrollRosterProjection(db,a,payrollMonth(v.month),q,page(v.page));}
 export function payrollAccounts(db,a){
  const rows=t(db,a,"SELECT code,name,root,control FROM g_account WHERE tenant=? AND active=1 ORDER BY code"),configured=t(db,a,'SELECT account FROM h_payroll_control WHERE tenant=?')[0]?.account??null;
  const available=t(db,a,"SELECT a.code FROM g_account a WHERE a.tenant=? AND a.root='Liability' AND a.control='ordinary' AND a.active=1 AND NOT EXISTS(SELECT 1 FROM g_line l WHERE l.tenant=a.tenant AND l.account=a.code) AND NOT EXISTS(SELECT 1 FROM h_claim_control c WHERE c.tenant=a.tenant AND c.account=a.code)").map(r=>r.code);
