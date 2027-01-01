@@ -1,5 +1,5 @@
 from ui_nav import open_rail_module
-import os,sys,io,subprocess
+import os,sys,io,subprocess,fitz
 from pathlib import Path
 from PIL import Image,ImageDraw
 from playwright.sync_api import sync_playwright,expect
@@ -69,6 +69,7 @@ with sync_playwright() as pw:
  with ctx.expect_page() as popup:page.get_by_role('button',name='معاينة وطباعة',exact=True).click()
  pdf=popup.value;pdf.wait_for_load_state();assert 'INTERNAL DOCUMENT' not in pdf.locator('body').inner_text();expect(pdf.get_by_text('مهندس العميل التجريبي',exact=True)).to_be_visible();expect(pdf.get_by_text('RFQ-TEST-01',exact=True)).to_be_visible();pdf.pdf(path=str(out/'quote-short.pdf'),prefer_css_page_size=True,print_background=True);pdf.close()
  info=subprocess.check_output(['pdfinfo',str(out/'quote-short.pdf')],text=True);assert 'Pages:           1' in info,info
+ shortpdf=fitz.open(out/'quote-short.pdf');assert qid in shortpdf[0].get_text() and '1 / 1' in shortpdf[0].get_text();shortpdf.close()
  page.once('dialog',lambda d:d.accept());page.get_by_role('button',name='تحويل إلى أمر بيع',exact=True).click()
  order=wb.locator('.document-related tbody tr').filter(has_text='أمر بيع');expect(order).to_have_count(1);oid=order.locator('[data-preview-record]').inner_text();order.locator('[data-preview-record]').click()
  expect(wb.locator('.document-preview-name')).to_have_text(oid);expect(wb).to_have_attribute('data-document-id',qid)
@@ -89,4 +90,8 @@ with sync_playwright() as pw:
  long=page.evaluate('''async date=>{const r=await fetch('/api/trade',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({kind:'Quotation',requestId:'long-quote',date,party:'C',discount:'0',included:false,original:null,lines:Array.from({length:50},()=>({item:'S1',quantity:'1',unitPrice:'100'}))})});if(!r.ok)throw Error(await r.text());return (await r.json()).result.id}''',date)
  longpage=ctx.new_page();longpage.goto(url+'/api/print/'+long);longpage.pdf(path=str(out/'quote-long.pdf'),prefer_css_page_size=True,print_background=True);longpage.close()
  info=subprocess.check_output(['pdfinfo',str(out/'quote-long.pdf')],text=True);pg=int(next(l.split(':')[1].strip() for l in info.splitlines() if l.startswith('Pages:')));assert pg>1,info
+ longpdf=fitz.open(out/'quote-long.pdf');assert len(longpdf)==pg
+ for i,pdfpage in enumerate(longpdf,1):
+  txt=pdfpage.get_text();assert long in txt and f'{pg} / {i}' in txt,(i,pg,txt[:100])
+ longpdf.close()
  assert not errors,errors;browser.close();print('CHROMIUM PASS: domain rail, row open, scoped CSV download, immutable original copy editing, list preview/zoom/expanded view; actual company form + logo + 45 payment days + five selectable units, 5 lines and 11 terms one A4 page, 50 lines paginate, linked order/invoice same workspace, mobile without overflow')

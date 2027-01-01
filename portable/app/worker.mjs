@@ -1,3 +1,4 @@
+import {paginateA4Document} from '../src/print-pagination.mjs';
 import {commercialWorkflow} from './commercial-workflow.mjs';
 import {workspaceStreamExport,workspaceArchiveSchema} from './workspace.mjs';
 import {streamSnapshotRange,removeStreamSnapshot} from './archive-stream-snapshot.mjs';
@@ -242,7 +243,7 @@ export class OperationalWorkspace extends DurableObject{
    if(path==='/confirmation-list')return js(workspaceListConfirmations(db,actor,input));
    if(path==='/confirmation-create')return js({ok:true,result:workspaceCreateConfirmation(db,actor,input)});
    if(path==='/confirmation-response')return js({ok:true,result:workspaceRecordConfirmation(db,actor,input)});
-   if(path==='/confirmation-print'){if(actor.roleProfile&&!actor.roleProfile.operations.includes('print'))return err('Permission denied',403);const r=workspaceReadConfirmation(db,actor,input?.id);return new Response(renderBalanceConfirmation(r),{headers:{...HEADERS,'Content-Type':'text/html; charset=utf-8','Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; font-src 'self'; frame-ancestors 'none'; base-uri 'none'"}});}
+   if(path==='/confirmation-print'){if(actor.roleProfile&&!actor.roleProfile.operations.includes('print'))return err('Permission denied',403);const r=workspaceReadConfirmation(db,actor,input?.id);return new Response(paginateA4Document(renderBalanceConfirmation(r),input?.id),{headers:{...HEADERS,'Content-Type':'text/html; charset=utf-8','Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; font-src 'self'; frame-ancestors 'none'; base-uri 'none'"}});}
    if(path==='/inventory'){const v=inventoryQuery(input),st=projectEntitledState(db,actor,projectBranchState(db,actor,workspaceInventorySource(db,actor,{tab:v.tab})));return js(inventoryDirectory(st,workspaceInventoryControls(db,actor),v,false,readWorkspaceSettings(db,actor).effective.pageSize));}
    if(path==='/inventory-form'){if(!input||Object.keys(input).length)return err('Invalid inventory form query',400);const st=projectEntitledState(db,actor,projectBranchState(db,actor,workspaceInventorySource(db,actor,{tab:'form'}))),controls=workspaceInventoryControls(db,actor),candidates=workspaceReservationCandidates(db,actor,st.commercial);return js({items:st.items,warehouses:st.warehouses,stocks:st.stocks,controls,candidates});}
    if(path==='/inventory-detail'){
@@ -270,7 +271,7 @@ export class OperationalWorkspace extends DurableObject{
      const doc=v.type==='entry'?record.id:record.receiptDoc??record.issueDoc;
      if(doc){const saved=db.rows('SELECT company_json FROM w_meta WHERE tenant=? AND id=?',actor.tenant,doc)[0];if(saved)company=JSON.parse(saved.company_json);}
     }
-    const preview=path==='/inventory-preview';return new Response(renderInventoryPrint(company,v,record,controls.costs,preview),{headers:{...HEADERS,...(preview?{'X-Frame-Options':'SAMEORIGIN'}:{}),'Content-Type':'text/html; charset=utf-8','Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; font-src 'self'; frame-ancestors "+(preview?"'self'":"'none'")+"; base-uri 'none'"}});
+    const preview=path==='/inventory-preview';return new Response(paginateA4Document(renderInventoryPrint(company,v,record,controls.costs,preview),v.id),{headers:{...HEADERS,...(preview?{'X-Frame-Options':'SAMEORIGIN'}:{}),'Content-Type':'text/html; charset=utf-8','Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; font-src 'self'; frame-ancestors "+(preview?"'self'":"'none'")+"; base-uri 'none'"}});
    }
    if(path==='/contacts'||path==='/contact-export'){
     const v=listInput(input),state=projectEntitledState(db,actor,projectBranchState(db,actor,workspaceContactSource(db,actor)));
@@ -282,7 +283,7 @@ export class OperationalWorkspace extends DurableObject{
     if(!party)return err('Permission denied',403);
     if(path==='/contact-detail')return js(contactDetail(state,v,workspaceContactHistory(db,actor,v),actor));
     const result=workspacePartyStatement(db,actor,v);
-    if(path==='/contact-statement-print'){if(actor.roleProfile&&!actor.roleProfile.operations.includes('print'))return err('Permission denied',403);return new Response(statementHTML(party,state.company,result),{headers:{...HEADERS,'Content-Type':'text/html; charset=utf-8','Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; font-src 'self'; frame-ancestors 'none'; base-uri 'none'"}});}
+    if(path==='/contact-statement-print'){if(actor.roleProfile&&!actor.roleProfile.operations.includes('print'))return err('Permission denied',403);return new Response(paginateA4Document(statementHTML(party,state.company,result)),{headers:{...HEADERS,'Content-Type':'text/html; charset=utf-8','Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; font-src 'self'; frame-ancestors 'none'; base-uri 'none'"}});}
     return js(result);
    }
    if(['/sales-export','/purchase-export','/sales-trade-export','/purchase-trade-export'].includes(path)){
@@ -460,7 +461,7 @@ export class OperationalWorkspace extends DurableObject{
     if(path==='/rental-export')return new Response(rentalCSV(data,kind),{headers:{...HEADERS,'Content-Type':'text/csv; charset=utf-8','Content-Disposition':'attachment; filename="NEXT-rentals.csv"'}});
     return new Response(reportDocument(db,actor,rentalPrint(c.legal_name,data,kind),false,{}),{headers:{...HEADERS,'Content-Type':'text/html; charset=utf-8','Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; font-src 'self'; img-src data:; frame-ancestors 'none'; base-uri 'none'"}});
    }
-   if(['/rental-invoice-print','/rental-invoice-preview'].includes(path)){const html=workspaceRentalInvoicePreview(db,actor,input?.id);if(!html)return err('Document not found',404);const inline=path.endsWith('-preview'),body=inline?html.replace('</head>',"<style>@media screen{html{background:#ece4d8}body{box-sizing:border-box;background:white;width:720px;max-width:100%;min-height:1018px;padding:21px;zoom:.48}}@media screen and (min-width:480px){body{zoom:.65}}@media screen and (min-width:660px){body{zoom:.89}}</style></head>"):html;return new Response(body,{headers:{...HEADERS,'Content-Type':'text/html; charset=utf-8',...(inline?{'X-Frame-Options':'SAMEORIGIN'}:{}),'Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; font-src 'self'; img-src data:; frame-ancestors "+(inline?"'self'":"'none'")+"; base-uri 'none'"}});}
+   if(['/rental-invoice-print','/rental-invoice-preview'].includes(path)){const html=paginateA4Document(workspaceRentalInvoicePreview(db,actor,input?.id),input?.id);if(!html)return err('Document not found',404);const inline=path.endsWith('-preview'),body=inline?html.replace('</head>',"<style>@media screen{html{background:#ece4d8}body{box-sizing:border-box;background:white;width:720px;max-width:100%;min-height:1018px;padding:21px;zoom:.48}}@media screen and (min-width:480px){body{zoom:.65}}@media screen and (min-width:660px){body{zoom:.89}}</style></head>"):html;return new Response(body,{headers:{...HEADERS,'Content-Type':'text/html; charset=utf-8',...(inline?{'X-Frame-Options':'SAMEORIGIN'}:{}),'Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; font-src 'self'; img-src data:; frame-ancestors "+(inline?"'self'":"'none'")+"; base-uri 'none'"}});}
    if(path==='/rental-invoice')return js({ok:true,result:invoiceWorkspaceRental(db,actor,input)});
    if(path==='/manufacturing-bom')return js({ok:true,result:createWorkspaceBOM(db,actor,input)});
    if(path==='/manufacturing-order')return js({ok:true,result:createWorkspaceWorkOrder(db,actor,input)});
@@ -487,7 +488,7 @@ export class OperationalWorkspace extends DurableObject{
    if(path==='/manufacturing-lookups')return js(workspaceManufacturingLookups(db,actor,input));
    if(path==='/manufacturing-preview')return js(workspaceManufacturingPreview(db,actor,input));
    if(path==='/manufacturing-source')return js(workspaceManufacturingSourceRecord(db,actor,input?.id));
-   if(['/manufacturing-source-print','/manufacturing-source-preview'].includes(path)){if(actor.roleProfile&&!actor.roleProfile.operations.includes('print'))return err('Permission denied',403);const d=workspaceManufacturingSourceRecord(db,actor,input?.id),inline=path.endsWith('-preview'),html=renderInventoryPrint(d.company,{type:'entry'},d.record,true),data=inline?html.replace('</head>',"<style>@media screen{html{background:#ece4d8}body{box-sizing:border-box;background:white;width:720px;max-width:100%;min-height:1018px;padding:21px;zoom:.48}}@media screen and (min-width:480px){body{zoom:.65}}</style></head>"):html;return new Response(data,{headers:{...HEADERS,'Content-Type':'text/html; charset=utf-8',...(inline?{'X-Frame-Options':'SAMEORIGIN'}:{}),'Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; font-src 'self'; frame-ancestors "+(inline?"'self'":"'none'")+"; base-uri 'none'"}});}
+   if(['/manufacturing-source-print','/manufacturing-source-preview'].includes(path)){if(actor.roleProfile&&!actor.roleProfile.operations.includes('print'))return err('Permission denied',403);const d=workspaceManufacturingSourceRecord(db,actor,input?.id),inline=path.endsWith('-preview'),html=paginateA4Document(renderInventoryPrint(d.company,{type:'entry'},d.record,true),input?.id),data=inline?html.replace('</head>',"<style>@media screen{html{background:#ece4d8}body{box-sizing:border-box;background:white;width:720px;max-width:100%;min-height:1018px;padding:21px;zoom:.48}}@media screen and (min-width:480px){body{zoom:.65}}</style></head>"):html;return new Response(data,{headers:{...HEADERS,'Content-Type':'text/html; charset=utf-8',...(inline?{'X-Frame-Options':'SAMEORIGIN'}:{}),'Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; font-src 'self'; frame-ancestors "+(inline?"'self'":"'none'")+"; base-uri 'none'"}});}
    if(['/manufacturing-export','/manufacturing-print'].includes(path)){const kind=input?.kind,v=input?.query;if(!['list','detail'].includes(kind)||!v)return err('Invalid manufacturing report',400);
     const permission=path==='/manufacturing-export'?'export':'print';if(actor.roleProfile&&!actor.roleProfile.operations.includes(permission)||permission==='export'&&!['owner','accountant'].includes(actor.role))return err('Permission denied',403);
     const view=kind==='list'?workspaceManufacturingView(db,actor,v,true):workspaceManufacturingDetail(db,actor,v,true),data=kind==='list'?view.manufacturing:view,cap=data?.capabilities;if(!cap||!(path==='/manufacturing-export'?cap.export:cap.print))return err('Permission denied',403);
@@ -546,11 +547,11 @@ export class OperationalWorkspace extends DurableObject{
    if(path==='/trade')return result(issueAttributedWorkspaceDocument(db,actor,'trade',input));
    if(path==='/trade-invoice')return result(issueAttributedWorkspaceDocument(db,actor,'trade-invoice',input));
    if(path==='/print'||path==='/commercial-preview'){
-    const html=workspacePrint(db,actor,input.id);
+    const html=paginateA4Document(workspacePrint(db,actor,input.id),input.id);
     const inline=path==='/commercial-preview';
-    const thermal=/^POS-[XR]-/.test(input.id),paper=html?.includes('size:58mm')?58:80;
+    const thermalSize=html&&/@page\s*\{[^}]*\bsize\s*:\s*(58|80)mm\b/i.exec(html),thermal=!!thermalSize,paper=thermalSize?Number(thermalSize[1]):80;
     const body=inline&&html&&thermal?html.replace('</head>',`<style>@media screen{html{background:#ece4d8}body{box-sizing:border-box;background:white;width:${paper}mm;max-width:100%;margin:8px auto;padding:4mm;min-height:120mm}}</style></head>`):inline&&html?html.replace('</head>',`<style>@media screen{html{background:#ece4d8}body{box-sizing:border-box;background:white;width:720px;max-width:100%;min-height:1018px;margin:0 auto;padding:21px;zoom:.48}}@media screen and (max-width:330px){body{zoom:.41}}@media screen and (min-width:480px){body{zoom:.65}}@media screen and (min-width:660px){body{zoom:.89}}</style></head>`):html;
-    return body?new Response(body,{headers:{...HEADERS,'Content-Type':'text/html; charset=utf-8',...(inline?{'X-Frame-Options':'SAMEORIGIN'}:{}),'Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; frame-ancestors "+(inline?"'self'":"'none'")}}):notFound();
+    return body?new Response(body,{headers:{...HEADERS,'Content-Type':'text/html; charset=utf-8',...(inline?{'X-Frame-Options':'SAMEORIGIN'}:{}),'Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; font-src 'self'; img-src data:; base-uri 'none'; frame-ancestors "+(inline?"'self'":"'none'")}}):notFound();
    }
    if(path.startsWith('/stream-export-')||path.startsWith('/stream-restore-')){
     if(actor.role!=='owner')return err('Permission denied',403);
