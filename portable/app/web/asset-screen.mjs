@@ -1,6 +1,6 @@
 // Fixed asset screen. Posted amounts and depreciation schedules come from
 // the asset journal projection; only unposted input is locally calculated.
-export const newAssetUI=()=>({query:'',status:'All',page:1,selected:null,tab:'overview',detailPage:1,detail:null,compose:null,dirty:false,busy:false,lookups:null});
+export const newAssetUI=()=>({query:'',status:'All',page:1,selected:null,tab:'overview',detailPage:1,detail:null,compose:null,dirty:false,busy:false,lookups:null,batch:null,preview:null});
 export function resetAssetUI(ui){Object.assign(ui,newAssetUI());}
 export const assetQueryFor=ui=>({query:ui.query,status:ui.status,page:ui.page});
 export const assetDetailQuery=ui=>({asset:ui.selected,tab:ui.tab,page:ui.detailPage});
@@ -11,10 +11,10 @@ function month(date){const t=date.slice(0,7);if(date.endsWith('-01'))return t;co
 export function renderAssetScreen(ctx){
  const {root,state,ui,E,add,btn,field,select,form,table,section,heading,money,api,save,draw,setState,pendingWrite}=ctx,w=state.assets;
  if(!w){root.append(heading('الأصول الثابتة','أكمل بيانات المنشأة أولًا'));return;}
- const cap=w.capabilities,q=assetQueryFor(ui),status=t=>{const n=root.querySelector('#status');if(n)n.textContent=t;},error=e=>status(ctx.errors[e.message]||'تعذرت العملية: '+e.message);
+ const cap=w.capabilities,q=assetQueryFor(ui),status=t=>{const n=document.getElementById('status');if(n)n.textContent=t;},error=e=>status(ctx.errors[e.message]||'تعذرت العملية: '+e.message);
  const abandon=()=>!ui.dirty||confirm('مغادرة التعديلات غير المحفوظة؟');
- const clear=()=>{ui.compose=null;ui.dirty=false;ui.lookups=null;};
- const guarded=fn=>async()=>{if(ui.busy||pendingWrite())return;ui.busy=true;try{await fn();}catch(e){error(e);}finally{ui.busy=false;}};
+ const clear=()=>{ui.compose=null;ui.dirty=false;ui.lookups=null;ui.batch=null;ui.preview=null;};
+ const guarded=fn=>async(...args)=>{if(ui.busy||pendingWrite())return;ui.busy=true;try{await fn(...args);}catch(e){error(e);}finally{ui.busy=false;}};
  const scroll=()=>queueMicrotask(()=>root.querySelector('.asset-detail,.asset-compose')?.scrollIntoView({block:'start',behavior:'smooth'}));
  const optional=el=>{el.querySelector('input,select').required=false;return el;};
  const metric=(t,n)=>add(E('div',null,'home-metric'),E('span',t),E('strong',n));
@@ -24,12 +24,12 @@ export function renderAssetScreen(ctx){
  async function open(id,tab='overview',page=1){if(!abandon())return;const old={...ui};Object.assign(ui,{selected:id,tab,detailPage:page});try{ui.detail=await api('asset-detail',assetDetailQuery(ui));clear();draw();scroll();}catch(e){Object.assign(ui,old);error(e);}}
  const report=()=>ui.selected?{kind:'detail',query:assetDetailQuery(ui)}:{kind:'list',query:q};
  const actions=E('div',null,'actions');actions.append(btn('سجل الأصول',guarded(()=>loadList()),!ui.selected));
- if(!ui.selected&&cap.depreciate&&w.rows.some(r=>r.status==='Due'&&r.next.date>=state.company.open_from&&r.next.date<=state.company.open_to))actions.append(btn('ترحيل الإهلاك الجماعي',guarded(()=>compose('batch')),true));
+ if(!ui.selected&&cap.depreciate)actions.append(btn('ترحيل الإهلاك الجماعي',guarded(()=>compose('batch')),true));
  if(!ui.selected&&cap.register){actions.append(btn('اقتناء أصل',guarded(()=>compose('paid')),true),btn('ربط رصيد افتتاحي',guarded(()=>compose('opening'))),btn('توزيع رصيد افتتاحي مجمع',guarded(()=>compose('allocation'))));}
  if(cap.print)actions.append(btn('معاينة وطباعة',()=>{const r=report();window.open('/api/asset-print?'+new URLSearchParams({kind:r.kind,...r.query}),'_blank','noopener');}));
  if(cap.export)actions.append(btn('تصدير Excel / CSV',guarded(async()=>{const r=await fetch('/api/asset-export',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(report())});if(!r.ok)throw Error('تعذر تصدير السجل');const u=URL.createObjectURL(await r.blob()),a=E('a');a.href=u;a.download='NEXT-assets.csv';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),2000);})));
  root.append(heading('الأصول الثابتة','سجل الاقتناء والإهلاك والاستبعاد وربط القيود المحاسبية',actions));
- async function compose(kind){if(!abandon())return;ui.lookups=['depreciate','batch'].includes(kind)?null:await api('asset-lookups',{query:'',page:1});ui.compose=kind;ui.dirty=false;draw();scroll();}
+ async function compose(kind){if(!abandon())return;ui.lookups=['depreciate','batch'].includes(kind)?null:await api('asset-lookups',{query:'',page:1});if(kind==='batch'){const cutoff=today()<state.company.open_to?today():state.company.open_to;if(cutoff<state.company.open_from){status('لا توجد فترة مالية مفتوحة حتى اليوم.');return;}const query=ui.query??'',result=await api('asset-depreciation-candidates',{cutoff,query,page:1});ui.batch={cutoff,query,result,selected:new Map()};}ui.compose=kind;ui.dirty=false;draw();scroll();}
  function commit(path,v,message){try{if(confirm(message))save(path,{requestId:crypto.randomUUID(),...v},clear);}catch(e){error(e);}}
  if(!ui.selected){
   const filters=form([optional(field('query','بحث بالرقم أو الاسم أو الحساب',ui.query)),select('status','الحالة',[['All','كل الحالات'],['Active','الأصول قيد الاستخدام'],['Due','إهلاك مستحق'],['Complete','اكتمل الإهلاك'],['Disposed','مستبعد']],ui.status)],v=>void guarded(()=>loadList({...v,page:1}))(),'عرض النتائج');
@@ -39,18 +39,21 @@ export function renderAssetScreen(ctx){
   const d=ui.detail;if(!d)return;const a=d.asset,c=d.capabilities,box=E('section',null,'card workspace-panel asset-detail'),act=E('div',null,'actions'),openDate=t=>t>=state.company.open_from&&t<=state.company.open_to;
   if(c.depreciate&&a.next&&openDate(a.next.date)&&a.next.date<=today())act.append(btn('ترحيل الإهلاك المستحق',guarded(()=>compose('depreciate')),true));
   if(c.dispose&&a.status!=='Disposed')act.append(btn('استبعاد الأصل',guarded(()=>compose('dispose'))));
-  if(c.print)act.append(btn('طباعة سند الاقتناء',()=>window.open('/api/print/'+encodeURIComponent(a.id),'_blank','noopener')));
+  const preview=id=>{if(!abandon())return;ui.compose=null;ui.dirty=false;ui.preview=id;draw();};
+  if(c.print)act.append(btn('معاينة سند الاقتناء',()=>preview(a.id)));
   box.append(heading(a.number+' · '+a.name,labels[a.status]+' · '+a.acquisitionDate,act),metrics([['التكلفة',money(a.costMinor)],['القيمة المتبقية',money(a.residualMinor)],['مجمع الإهلاك',money(a.accumulatedMinor)],['القيمة الدفترية الحالية',money(a.bookMinor)]]));
   if(a.next&&a.next.date<=today()&&!openDate(a.next.date))box.append(E('p','إهلاك مستحق داخل فترة مغلقة. راجع الفترة المالية قبل الترحيل.','workspace-status'));
   box.append(add(E('nav',null,'actions project-tabs'),...([['overview','نظرة عامة'],['schedule','جدول الإهلاك'],['history','سجل العمليات'],['journals','القيود المحاسبية']].map(([t,l])=>btn(l,guarded(()=>open(a.id,t)),ui.tab===t)))));
   if(ui.tab==='overview'){
    const pairs=[['المصدر',labels[a.source]],['القيد المرتبط',a.journal],...(a.input.sourceJournal?[['القيد الافتتاحي الأصلي',a.input.sourceJournal]]:[]),...(a.input.openingCostAccount?[['حساب التكلفة الافتتاحي المجمع',a.input.openingCostAccount],['حساب مجمع الإهلاك الافتتاحي',a.input.openingAccumulatedAccount]]:[]),['بداية الإهلاك',a.input.startMonth],['العمر المتبقي (شهر)',a.input.months],['حساب تكلفة الأصل',a.input.costAccount],['حساب مجمع الإهلاك',a.input.accumulatedAccount],['حساب مصروف الإهلاك',a.input.expenseAccount],['الإهلاك التالي',a.next?a.next.date+' · '+money(a.next.depreciationMinor):'—'],...(a.disposal?[['تاريخ الاستبعاد',a.disposal.input.date],['السبب',a.disposal.input.reason],['المتحصلات',money(a.disposal.result.proceedsMinor)],['ربح الاستبعاد',money(a.disposal.result.gainMinor)],['خسارة الاستبعاد',money(a.disposal.result.lossMinor)]]:[])];box.append(table(['البيان','القيمة'],pairs));
   }else{
-   const r=d.rows,printId=id=>c.print?btn(id,()=>window.open('/api/print/'+encodeURIComponent(id),'_blank','noopener')):id;
+   const r=d.rows,printId=id=>c.print?btn(id,()=>preview(id)):id;
    const fields=ui.tab==='schedule'?['الفترة','التاريخ','الإهلاك','المجمع','القيمة الدفترية المخططة','الحالة','المستند']:ui.tab==='history'?['المستند','الإجراء','التاريخ','القيد','المستخدم','المبلغ / السبب']:['القيد','التاريخ','المستند','الحساب','مدين','دائن'];
    const records=r.rows.map(x=>ui.tab==='schedule'?[x.period,x.date,money(x.depreciationMinor),money(x.accumulatedMinor),money(x.bookMinor),labels[x.status],x.event?printId(x.event):'—']:ui.tab==='history'?[printId(x.id),labels[x.kind],x.input.date,x.journal??'—',x.actor,x.kind==='Depreciation'?money(x.result.depreciationMinor):x.kind==='Dispose'?x.input.reason+' · '+money(x.result.proceedsMinor):labels[x.input.source]]:[x.journal,x.date,printId(x.event),x.account,money(x.debit),money(x.credit)]);
    box.append(add(E('div',null,'table-scroll'),table(fields,records)),pageNav(r,p=>open(a.id,ui.tab,p)));
-  }root.append(box);
+  }if(ui.preview&&c.print){const id=ui.preview,layout=E('div',null,'inventory-detail-grid inventory-has-preview asset-evidence-grid'),central=E('div',null,'inventory-detail-center'),side=E('aside',null,'card document-preview-card asset-evidence-preview'),area=E('div',null,'document-preview-area'),tools=E('div',null,'document-preview-toolbar'),frame=E('iframe');
+   frame.title='معاينة '+id;frame.setAttribute('sandbox','');frame.src='/api/commercial-preview/'+encodeURIComponent(id);area.append(frame);let scale=1;const level=E('small','100%'),zoom=n=>{scale=Math.max(.75,Math.min(1.5,n));frame.style.transform='scale('+scale+')';level.textContent=Math.round(scale*100)+'%';};tools.append(btn('−',()=>zoom(scale-.25)),level,btn('+',()=>zoom(scale+.25)),btn('ملاءمة',()=>zoom(1)),btn('توسيع',()=>side.classList.toggle('preview-expanded')),btn('طباعة المستند',()=>window.open('/api/print/'+encodeURIComponent(id),'_blank','noopener')));side.append(add(E('div',null,'document-preview-head'),E('strong',id),btn('إغلاق المعاينة',()=>{ui.preview=null;side.remove();layout.classList.remove('inventory-has-preview');})),area,tools);central.append(box);layout.append(central,side);root.append(layout);
+  }else root.append(box);
  }
  if(!ui.compose)return;
  const mode=ui.compose,a=ui.detail?.asset,box=E('section',null,'card workspace-panel asset-compose'),cancel=btn('إلغاء',()=>{if(abandon()){clear();draw();}});
@@ -73,11 +76,17 @@ export function renderAssetScreen(ctx){
   f=form([...common,...openingControls],v=>{try{const cmd={number:v.number.trim(),name:v.name.trim(),date:v.date,startMonth:v.startMonth,months:Number(v.months),costMinor:minor(v.cost),residualMinor:minor(v.residual),openingAccumulatedMinor:existing?minor(v.accumulated):0,costAccount:v.costAccount,accumulatedAccount:v.accumulatedAccount,expenseAccount:v.expenseAccount,source:allocated?'Allocated Opening':existing?'Existing Opening':'Paid Acquisition',...(existing?{sourceJournal:v.sourceJournal,...(allocated?{openingCostAccount:v.openingCostAccount,openingAccumulatedAccount:v.openingAccumulatedAccount}:{})}:{paymentAccount:v.paymentAccount,payee:v.payee.trim(),reference:v.reference.trim(),taxTreatment:'gross-no-input-vat'})};commit('asset-register',cmd,allocated?'اعتماد توزيع الرصيد الافتتاحي بقيد إعادة تصنيف متزن، دون زيادة إجمالي الأصول؟':existing?'ربط الرصيد الافتتاحي دون إنشاء قيد جديد؟':'تأكيد اقتناء الأصل وترحيل القيد؟');}catch(e){error(e);}},allocated?'ترحيل توزيع الأصل':existing?'ربط الأصل':'ترحيل الاقتناء');
   box.append(heading(allocated?'توزيع رصيد افتتاحي مجمع':existing?'ربط أصل افتتاحي':'اقتناء أصل مدفوع',allocated?'يوزع جزءًا من رصيد قيد افتتاحي مجمع إلى حسابات الأصول المدارة بقيد إعادة تصنيف، دون زيادة التكلفة أو مضاعفة الرصيد.':existing?'يرتبط بقيد افتتاحي موجود مطابق دون تكراره.':'تسجيل إجمالي التكلفة المدفوعة دون مطالبة بضريبة مدخلات. المشتريات الضريبية مسار مستقل.',cancel));
  }else if(mode==='batch'){
-  const cutoff=field('cutoff','الإهلاك المستحق حتى',today(),'date'),inp=cutoff.querySelector('input');inp.max=today()<state.company.open_to?today():state.company.open_to;inp.min=state.company.open_from;inp.value=inp.max;
-  const selected=w.rows.filter(r=>r.status==='Due'&&r.next.date>=state.company.open_from&&r.next.date<=state.company.open_to),preview=E('div',null,'table-scroll'),summary=E('p',''),chosen=()=>selected.filter(r=>r.next.date<=inp.value);
-  const update=()=>{const ch=chosen();summary.textContent=ch.length+' أصل · إجمالي الإهلاك '+money(ch.reduce((n,r)=>n+r.next.depreciationMinor,0));preview.replaceChildren(table(['الأصل','تاريخ الدفعة','الإهلاك'],ch.map(r=>[r.number+' · '+r.name,r.next.date,money(r.next.depreciationMinor)])));};inp.oninput=update;update();
-  box.append(heading('ترحيل الإهلاك الجماعي','دفعة الإهلاك التالية المستحقة لكل أصل من الصفحة الحالية (25 أصلًا كحد أقصى). تُحفظ الدفعة كاملة أو لا يحفظ أي قيد.',cancel),summary,preview);
-  f=form([cutoff],()=>{const ch=chosen();if(!ch.length){status('لا يوجد إهلاك مستحق في النطاق المحدد.');return;}commit('asset-depreciation-batch',{entries:ch.map(r=>({asset:r.id,period:r.next.period,date:r.next.date}))},'اعتماد ترحيل '+ch.length+' دفعات إهلاك؟');},'ترحيل الدفعة');
+  const batch=ui.batch;if(!batch)return;const cutoff=field('cutoff','الإهلاك المستحق حتى',batch.cutoff,'date'),inp=cutoff.querySelector('input'),search=optional(field('batchQuery','بحث في الأصول المستحقة',batch.query)),searchInput=search.querySelector('input');inp.max=today()<state.company.open_to?today():state.company.open_to;inp.min=state.company.open_from;
+  const result=batch.result,selected=batch.selected,summary=E('p',''),selection=E('p','', 'field-note'),preview=E('div',null,'table-scroll'),checks=new Map();
+  const update=()=>{selection.textContent='المحدد: '+selected.size+' أصل · إجمالي الإهلاك '+money([...selected.values()].reduce((n,r)=>n+r.next.depreciationMinor,0));for(const [id,check] of checks)check.checked=selected.has(id);};
+  for(const r of result.rows){const check=E('input');check.type='checkbox';check.setAttribute('aria-label','اختيار '+r.number);check.onchange=()=>{if(check.checked){if(selected.size>=25){check.checked=false;status('اختر 25 أصلًا كحد أقصى في كل دفعة.');return;}selected.set(r.id,r);}else selected.delete(r.id);ui.dirty=selected.size>0;update();};checks.set(r.id,check);}
+  preview.append(table(['اختيار','الأصل','تاريخ الدفعة','الإهلاك'],result.rows.map(r=>[checks.get(r.id),r.number+' · '+r.name,r.next.date,money(r.next.depreciationMinor)])));
+  summary.textContent=result.count+' أصل مستحق في الفترة المفتوحة · الإجمالي '+money(result.eligibleMinor)+(result.blocked?' · '+result.blocked+' أصل بإهلاك متأخر في فترة أخرى؛ راجع الفترات المالية.':'');
+  const reload=guarded(async(page=1,apply=false)=>{const nextCutoff=apply?inp.value:batch.cutoff,nextQuery=apply?searchInput.value.trim():batch.query,changed=nextCutoff!==batch.cutoff;if(changed&&selected.size&&!confirm('تغيير تاريخ المراجعة يمسح الاختيار الحالي. متابعة؟'))return;const data=await api('asset-depreciation-candidates',{cutoff:nextCutoff,query:nextQuery,page});if(changed)selected.clear();ui.batch={cutoff:nextCutoff,query:nextQuery,result:data,selected};ui.dirty=selected.size>0;draw();scroll();});
+  box.append(heading('ترحيل الإهلاك الجماعي','الاستحقاقات من جميع صفحات سجل الأصول. راجع واختر حتى 25 أصلًا لكل دفعة؛ الترحيل ذري.',cancel),summary,selection);
+  const toggles=add(E('div',null,'actions'),btn('اختيار الصفحة',()=>{const missing=result.rows.filter(r=>!selected.has(r.id));if(selected.size+missing.length>25){status('اختر 25 أصلًا كحد أقصى في كل دفعة.');return;}for(const r of missing)selected.set(r.id,r);ui.dirty=selected.size>0;update();}),btn('مسح الاختيار',()=>{selected.clear();ui.dirty=false;update();}));
+  update();const filterBtn=btn('عرض المستحق',()=>reload(1,true));
+  f=form([cutoff,search,filterBtn,toggles,preview,add(E('div',null,'pagination'),Object.assign(btn('السابق',()=>reload(result.page-1,false)),{disabled:result.page<=1}),E('span',result.page+' / '+result.pages+' · '+result.count+' أصل'),Object.assign(btn('التالي',()=>reload(result.page+1,false)),{disabled:result.page>=result.pages}))],()=>{if(inp.value!==batch.cutoff||searchInput.value.trim()!==batch.query){status('اعرض نتائج النطاق الجديد قبل الترحيل.');return;}const ch=[...selected.values()];if(!ch.length){status('اختر الأصول المستحقة المراد ترحيلها.');return;}commit('asset-depreciation-batch',{entries:ch.map(r=>({asset:r.id,period:r.next.period,date:r.next.date}))},'اعتماد ترحيل '+ch.length+' دفعات إهلاك بإجمالي '+money(ch.reduce((n,r)=>n+r.next.depreciationMinor,0))+'؟');},'ترحيل الدفعة');
  }else if(mode==='depreciate'){
   if(!a?.next)return;const p=a.next;box.append(heading('ترحيل الإهلاك','الفترة '+p.period+' · '+p.date,cancel),metrics([['قيمة الإهلاك',money(p.depreciationMinor)],['المجمع بعد الترحيل',money(a.input.openingAccumulatedMinor+p.accumulatedMinor)],['القيمة الدفترية بعد الترحيل',money(p.bookMinor)]]));
   f=form([],()=>commit('asset-depreciate',{asset:a.id,period:p.period,date:p.date},'اعتماد إهلاك هذه الفترة فقط؟'),'اعتماد وترحيل');

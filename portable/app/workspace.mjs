@@ -4,7 +4,7 @@ import {reportsFor,REPORT_GROUPS} from './report-catalog.mjs';
 import {documentRegister} from './document-register.mjs';
 import {manufacturingDirectoryView,manufacturingDetailView,manufacturingLookups,manufacturingSourceRecord} from './manufacturing-view.mjs';
 import {rentalDirectoryView,rentalDetailView,rentalLookups} from './rental-view.mjs';
-import {assetDirectoryView,assetDetailView,assetLookups} from './asset-view.mjs';
+import {assetDirectoryView,assetDetailView,assetLookups,assetDepreciationCandidates} from './asset-view.mjs';
 import {projectDirectoryView,projectDetailView,projectTaskBoard,projectCandidates,projectLookups} from './project-view.mjs';
 import {initializePayrollView,payrollList,payrollDetail,payrollBalances,payrollSlip,payrollRoster,payrollAccounts,preparePayrollView,previewResult,confirmPayrollView,payrollCommandStatus,payrollPreviewSlip,cancelPayrollPreview,payrollPaymentDetail,payrollRegister,stagePayrollCommand,executePayrollCommand,cancelPayrollCommand,payrollApprovalQueue} from './payroll-view.mjs';
 import {initializeLeavePolicy,saveLeaveCategory,saveLeaveQuota,leavePolicyState,configuredLeaveKinds} from './hr-leave-policy.mjs';
@@ -1035,6 +1035,7 @@ function assetScreenCapabilities(a){assetScreenAuth(a);const op=p=>!a.roleProfil
 export function readWorkspaceAssets(db,a){assetScreenAuth(a);return fixedAssets(db,{...a,capabilities:['asset:post']});}
 export function workspaceAssetView(db,a,v,all=false){const cap=assetScreenCapabilities(a),base=salesBase(db,a);if(!base.company)return base;return {...base,assets:assetDirectoryView(db,a,v,cap,all)};}
 export function workspaceAssetDetail(db,a,v,all=false){const cap=assetScreenCapabilities(a);company(db,a);return assetDetailView(db,a,v,cap,all);}
+export function workspaceAssetDepreciationCandidates(db,a,v){const cap=assetScreenCapabilities(a);return assetDepreciationCandidates(db,a,v,company(db,a),cap);}
 export function workspaceAssetLookups(db,a,v){const cap=assetScreenCapabilities(a);company(db,a);return assetLookups(db,a,v,cap);}
 
 function projectAuthority(a,write=false){actor(a);if(write)need(a,'accounting');else ok(financial(a),'Permission denied');return {...a,capabilities:write?['project:post','project:read']:['project:read']};}

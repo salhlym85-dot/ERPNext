@@ -47,3 +47,13 @@ test('multiple assets allocate one actual aggregate opening journal through bala
  const archive=workspaceExport(db,owner);assert.equal(restoreWorkspace(db,target,archive).restored,0);assert.deepEqual(workspaceState(db,target).ledger,workspaceState(db,owner).ledger);assert.deepEqual(workspaceAssetView(db,target,list).assets.summary,workspaceAssetView(db,owner,list).assets.summary);
  }finally{db.close();}
 });
+
+import {workspaceAssetDepreciationCandidates,activateWorkspaceFiscalPeriod} from '../app/workspace.mjs';
+test('global depreciation review pages every eligible asset, preserves cutoff and closed-period conflicts',()=>{
+ const db=nodeStore();try{setup(db);for(let i=0;i<27;i++)registerWorkspaceAsset(db,owner,{...acquisition('D-'+String(i).padStart(2,'0')),months:1,costMinor:10000});
+ const q={cutoff:'2026-01-31',query:'D-',page:1},first=workspaceAssetDepreciationCandidates(db,owner,q),last=workspaceAssetDepreciationCandidates(db,owner,{...q,page:99999});assert.equal(first.count,27);assert.equal(first.eligibleMinor,270000);assert.equal(first.rows.length,25);assert.equal(last.page,2);assert.equal(last.rows.length,2);assert.equal(first.blocked,0);
+ assert.throws(()=>workspaceAssetDepreciationCandidates(db,{...owner,role:'viewer'},q),/Permission denied/);assert.throws(()=>workspaceAssetDepreciationCandidates(db,owner,{...q,cutoff:'2025-12-31'}),/Invalid asset depreciation/);
+ const entries=[first.rows[0],last.rows[0]].map(r=>({asset:r.id,period:r.next.period,date:r.next.date})),batch={requestId:'cross-page',entries};assert.equal(depreciateWorkspaceAssetBatch(db,owner,batch).replayed,false);assert.equal(depreciateWorkspaceAssetBatch(db,owner,batch).replayed,true);assert.equal(workspaceAssetDepreciationCandidates(db,owner,q).count,25);
+ activateWorkspaceFiscalPeriod(db,owner,{requestId:'next-year',expectedRevision:0,from:'2027-01-01',to:'2027-12-31'});const blocked=workspaceAssetDepreciationCandidates(db,owner,{...q,cutoff:'2027-01-01'});assert.equal(blocked.count,0);assert.equal(blocked.blocked,25);assert.equal(blocked.eligibleMinor,0);assert.equal(blocked.rows.length,0);
+ }finally{db.close();}
+});

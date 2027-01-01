@@ -33,6 +33,16 @@ export function assetDirectoryView(db,a,v,cap,all=false){assetListInput(v);
  const rows=db.rows(registerSQL+' ORDER BY x.number',a.tenant,a.tenant).map(project).filter(r=>(v.status==='All'||r.status===v.status||v.status==='Active'&&r.status!=='Disposed')&&match([r.id,r.number,r.name,r.acquisitionDate,r.costAccount,r.source],v.query));
  const live=rows.filter(r=>r.status!=='Disposed'),summary={active:live.length,disposed:rows.length-live.length,due:live.filter(r=>r.status==='Due').length,complete:live.filter(r=>r.status==='Complete').length,costMinor:sum(live,'costMinor'),accumulatedMinor:sum(live,'accumulatedMinor'),bookMinor:sum(live,'bookMinor')};
  return {...paginated(rows,v.page,all),summary,capabilities:cap,asOf:today()};}
+// A review list spans the full authorized register, not the page currently
+// visible. Only the next legally postable period for each asset is selectable.
+export function assetDepreciationCandidates(db,a,v,company,cap){
+ const iso=x=>typeof x==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(x)&&Number.isFinite(Date.parse(x))&&new Date(x).toISOString().slice(0,10)===x;
+ ok(cap.depreciate,'Permission denied');ok(exact(v,['cutoff','query','page'])&&iso(v.cutoff)&&v.cutoff>=company.open_from&&v.cutoff<=company.open_to&&v.cutoff<=today()&&query(v.query)&&pg(v.page),'Invalid asset depreciation candidate query');
+ const search=v.query.trim().toLowerCase(),sql="WITH projected AS ("+registerSQL+"), due AS (SELECT *,json_extract(nextJSON,'$.date') next_date FROM projected WHERE disposed=0 AND nextJSON IS NOT NULL AND json_extract(nextJSON,'$.date')<=? AND instr(lower(number||' '||name||' '||id||' '||costAccount),?)>0), totals AS (SELECT COUNT(CASE WHEN next_date>=? THEN 1 END) eligible,COUNT(CASE WHEN next_date<? THEN 1 END) blocked,COALESCE(SUM(CASE WHEN next_date>=? THEN json_extract(nextJSON,'$.depreciationMinor') ELSE 0 END),0) eligibleMinor FROM due), picked AS (SELECT * FROM due WHERE next_date>=? ORDER BY number,id LIMIT ? OFFSET ?) SELECT totals.*,picked.* FROM totals LEFT JOIN picked ON 1=1";
+ const read=page=>db.rows(sql,a.tenant,a.tenant,v.cutoff,search,company.open_from,company.open_from,company.open_from,company.open_from,25,(page-1)*25);
+ let raw=read(v.page),count=raw[0].eligible,pages=Math.max(1,Math.ceil(count/25)),page=Math.min(v.page,pages);if(page!==v.page)raw=read(page);const {blocked,eligibleMinor}=raw[0];ok(Number.isSafeInteger(eligibleMinor),'Asset aggregate limit');
+ return {page,pages,count,blocked,eligibleMinor,cutoff:v.cutoff,query:v.query,rows:raw.filter(r=>r.id).map(r=>({id:r.id,number:r.number,name:r.name,next:JSON.parse(r.nextJSON)}))};
+}
 export function assetDetailInput(v){ok(exact(v,['asset','tab','page'])&&key(v.asset)&&pg(v.page)&&['overview','schedule','history','journals'].includes(v.tab),'Invalid asset detail query');return v;}
 export function assetDetailView(db,a,v,cap,all=false){assetDetailInput(v);
  const row=db.rows('SELECT * FROM a_asset WHERE tenant=? AND id=?',a.tenant,v.asset)[0];ok(row,'Unknown asset');
