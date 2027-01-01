@@ -1,7 +1,7 @@
 // Book asset register and fixed monthly straight-line depreciation.
-// Cash-funded gross acquisition or verified existing opening journal only;
-// recoverable VAT, supplier invoice capitalization and fiscal sale are
-// separate workflows. Asset GL uses the shared immutable accounting engine.
+// Cash-funded gross acquisition or verified opening journal adoption /
+// allocation; recoverable VAT, supplier invoice capitalization and fiscal
+// sale are separate workflows. Asset GL uses the shared immutable accounting engine.
 import {fixedAssetSchedule,assetDisposal} from './asset-calculation.mjs';
 import {postGeneralJournal,readJournal} from './accounting-engine.mjs';
 const ok=(v,m)=>{if(!v)throw Error(m);};
@@ -46,29 +46,52 @@ function journal(db,a,cmd,restore=null){
 function cmd(requestId,date,memo,lines){return {requestId,kind:'Manual Journal',date,memo,lines,original:null};}
 function next(db,a,table,prefix,max){const n=db.rows('SELECT COUNT(*) n FROM '+table+' WHERE tenant=?',a.tenant)[0].n+1;ok(n<=max,'Asset capacity reached');return prefix+String(n).padStart(8,'0');}
 function basePlan(db,a,v){
- const existing=v?.source==='Existing Opening',common=['requestId','number','name','date','startMonth','months','costMinor','residualMinor','openingAccumulatedMinor','costAccount','accumulatedAccount','expenseAccount','source'];
- ok(exact(v,existing?[...common,'sourceJournal']:[...common,'paymentAccount','payee','reference','taxTreatment'])&&key(v.requestId)&&key(v.number)&&txt(v.name)&&date(v.date)&&typeof v.startMonth==='string'&&/^[0-9]{4}-(0[1-9]|1[0-2])$/.test(v.startMonth)&&v.startMonth+'-01'>=v.date&&money(v.costMinor)&&v.costMinor>0&&money(v.residualMinor)&&money(v.openingAccumulatedMinor)&&v.openingAccumulatedMinor+v.residualMinor<=v.costMinor&&['Paid Acquisition','Existing Opening'].includes(v.source)&&Number.isSafeInteger(v.months)&&v.months>=0&&v.months<=600&&new Set([v.costAccount,v.accumulatedAccount,v.expenseAccount]).size===3,'Invalid asset acquisition policy');
+ const existing=v?.source==='Existing Opening',allocated=v?.source==='Allocated Opening',common=['requestId','number','name','date','startMonth','months','costMinor','residualMinor','openingAccumulatedMinor','costAccount','accumulatedAccount','expenseAccount','source'];
+ ok(exact(v,existing?[...common,'sourceJournal']:allocated?[...common,'sourceJournal','openingCostAccount','openingAccumulatedAccount']:[...common,'paymentAccount','payee','reference','taxTreatment'])&&key(v.requestId)&&key(v.number)&&txt(v.name)&&date(v.date)&&typeof v.startMonth==='string'&&/^[0-9]{4}-(0[1-9]|1[0-2])$/.test(v.startMonth)&&v.startMonth+'-01'>=v.date&&money(v.costMinor)&&v.costMinor>0&&money(v.residualMinor)&&money(v.openingAccumulatedMinor)&&v.openingAccumulatedMinor+v.residualMinor<=v.costMinor&&['Paid Acquisition','Existing Opening','Allocated Opening'].includes(v.source)&&Number.isSafeInteger(v.months)&&v.months>=0&&v.months<=600&&new Set([v.costAccount,v.accumulatedAccount,v.expenseAccount]).size===3,'Invalid asset acquisition policy');
  ac(db,a,v.costAccount,'Asset');ac(db,a,v.accumulatedAccount,'Asset');ac(db,a,v.expenseAccount,'Expense');ok(v.expenseAccount!=='5101','Select depreciation expense account');
  const book=v.costMinor-v.openingAccumulatedMinor;ok((book===v.residualMinor)===(v.months===0),'Invalid remaining depreciable life');
  const schedule=v.months?fixedAssetSchedule({costMinor:book,residualMinor:v.residualMinor,startMonth:v.startMonth,months:v.months}):[];
- if(existing){ok(key(v.sourceJournal),'Invalid asset opening source');return {schedule,book,receiptKey:null};}
+ if(existing||allocated){ok(key(v.sourceJournal),'Invalid asset opening source');if(allocated){ok(key(v.openingCostAccount)&&key(v.openingAccumulatedAccount)&&new Set([v.openingCostAccount,v.openingAccumulatedAccount,v.costAccount,v.accumulatedAccount]).size===4,'Opening clearing accounts must differ from managed asset accounts');ac(db,a,v.openingCostAccount,'Asset');ac(db,a,v.openingAccumulatedAccount,'Asset');}return {schedule,book,receiptKey:null};}
  ok(v.openingAccumulatedMinor===0&&v.taxTreatment==='gross-no-input-vat'&&txt(v.payee)&&txt(v.reference),'Invalid paid asset acquisition');
  ac(db,a,v.paymentAccount,'Asset',['cash','bank']);ok(!read(db,a,'a_asset_control','account',v.paymentAccount),'Invalid asset payment account');
  const receiptKey=JSON.stringify([v.payee.normalize('NFKC').toLowerCase().replace(/\s+/g,' '),v.reference.normalize('NFKC').toLowerCase().replace(/\s+/g,' ')]);
  return {schedule,book,receiptKey};
+}
+// A single aggregate opening journal may contain many physical assets.
+// Allocate its cost and accumulated-depreciation clearing balances by balanced
+// reclassification journals. This preserves opening totals and avoids the
+// UNIQUE journal constraint of individual asset records without a destructive
+// migration. No allocation may consume the same opening amount twice.
+function openingAllocation(db,a,v,restore){
+ const opening=readJournal(db,a,v.sourceJournal);
+ ok(opening?.kind==='Opening Balance'&&opening.date===v.date&&v.date===a.openFrom,'Invalid opening allocation source or date');
+ const source=ac(db,a,v.openingCostAccount,'Asset'),acc=ac(db,a,v.openingAccumulatedAccount,'Asset');
+ ok(!read(db,a,'a_asset_control','account',source.code)&&!read(db,a,'a_asset_control','account',acc.code),'Opening clearing account is already managed');
+ const originals=opening.lines.filter(r=>r.account===source.code),accOriginals=opening.lines.filter(r=>r.account===acc.code);
+ ok(originals.length===1&&originals[0].debit>0&&originals[0].credit===0&&accOriginals.length<=1&&(!accOriginals.length||accOriginals[0].credit>0&&accOriginals[0].debit===0),'Opening clearing journal amounts do not match');
+ const prior=db.rows("SELECT journal,input FROM a_asset WHERE tenant=? AND json_extract(input,'$.source')='Allocated Opening' AND json_extract(input,'$.sourceJournal')=?",a.tenant,opening.id).map(r=>({...r,v:JSON.parse(r.input)}));
+ const usedCost=prior.filter(r=>r.v.openingCostAccount===source.code).reduce((n,r)=>n+r.v.costMinor,0),usedAcc=prior.filter(r=>r.v.openingAccumulatedAccount===acc.code).reduce((n,r)=>n+r.v.openingAccumulatedMinor,0);
+ ok(Number.isSafeInteger(usedCost+v.costMinor)&&Number.isSafeInteger(usedAcc+v.openingAccumulatedMinor)&&usedCost+v.costMinor<=originals[0].debit&&usedAcc+v.openingAccumulatedMinor<=(accOriginals[0]?.credit??0),'Opening allocation exceeds remaining balance');
+ if(!restore){const allowed=new Set([opening.id,...prior.map(r=>r.journal)]);for(const c of [source,acc]){ok(!db.rows('SELECT 1 FROM p_gl WHERE tenant=? AND account=? LIMIT 1',a.tenant,c.code+' - '+c.name).length,'Opening clearing account has source postings');ok(db.rows('SELECT DISTINCT id FROM g_line WHERE tenant=? AND account=?',a.tenant,c.code).every(r=>allowed.has(r.id)),'Opening clearing account has unrelated journal movements');}}
+ const lines=[{account:v.costAccount,debit:v.costMinor,credit:0},{account:source.code,debit:0,credit:v.costMinor}];
+ if(v.openingAccumulatedMinor)lines.push({account:acc.code,debit:v.openingAccumulatedMinor,credit:0},{account:v.accumulatedAccount,debit:0,credit:v.openingAccumulatedMinor});
+ return lines;
 }
 export function registerAsset(db,a,v,restore=null){
  auth(a);
  return db.transaction(()=>{
   const old=replay(db,a,'a_asset',v);if(old)return old;const p=basePlan(db,a,v),number=v.number.toUpperCase();
   ok(!read(db,a,'a_asset','number',number),'Duplicate asset number');
-  const id=next(db,a,'a_asset','AS-',1000),existing=v.source==='Existing Opening';let j;
+  const id=next(db,a,'a_asset','AS-',99999999),existing=v.source==='Existing Opening',allocated=v.source==='Allocated Opening';let j;
   if(existing){
    j=readJournal(db,a,v.sourceJournal);
-   ok(j?.kind==='Opening Balance'&&j.date===v.date&&!read(db,a,'a_asset','journal',j.id),'Invalid asset opening journal');
+   ok(j?.kind==='Opening Balance'&&j.date===v.date&&!read(db,a,'a_asset','journal',j.id)&&!db.rows('SELECT 1 FROM g_journal WHERE tenant=? AND original=?',a.tenant,j.id).length,'Invalid asset opening journal');
    const cost=j.lines.filter(r=>r.account===v.costAccount),acc=j.lines.filter(r=>r.account===v.accumulatedAccount);
    ok(cost.length===1&&cost[0].debit===v.costMinor&&cost[0].credit===0&&(v.openingAccumulatedMinor===0?acc.length===0:acc.length===1&&acc[0].debit===0&&acc[0].credit===v.openingAccumulatedMinor),'Opening asset journal amounts do not match');
    ensureControl(db,a,v.costAccount,'Cost',j.id,!!restore);ensureControl(db,a,v.accumulatedAccount,'Accumulated',j.id,!!restore);
+  }else if(allocated){
+   const lines=openingAllocation(db,a,v,restore);ensureControl(db,a,v.costAccount,'Cost',null,!!restore);ensureControl(db,a,v.accumulatedAccount,'Accumulated',null,!!restore);
+   j=journal(db,a,cmd(v.requestId,v.date,'Opening asset allocation '+id,lines),restore);
   }else{
    ok(!read(db,a,'a_asset','receipt_key',p.receiptKey)&&!read(db,a,'e_expense','receipt_key',p.receiptKey)&&!read(db,a,'h_claim','receipt_key',p.receiptKey),'Duplicate expense or asset receipt');
    ensureControl(db,a,v.costAccount,'Cost',null,!!restore);ensureControl(db,a,v.accumulatedAccount,'Accumulated',null,!!restore);
@@ -92,7 +115,7 @@ export function postAssetDepreciation(db,a,v,restore=null){
   const old=replay(db,a,'a_asset_event',v);if(old)return old;
   const s=assetState(db,a,v.asset),p=s.next;ok(!s.disposed&&p&&p.period===v.period&&p.date===v.date,'Depreciation period not next due');
   ok(v.date>=a.openFrom&&v.date<=a.openTo,'Posting period closed');
-  const id=next(db,a,'a_asset_event','AE-',5000),amount=p.depreciationMinor;
+  const id=next(db,a,'a_asset_event','AE-',99999999),amount=p.depreciationMinor;
   let j=null;if(amount>0)j=journal(db,a,cmd(v.requestId,v.date,'Asset depreciation '+v.asset+' '+v.period,[{account:s.input.expenseAccount,debit:amount,credit:0},{account:s.input.accumulatedAccount,debit:0,credit:amount}]),restore);
   const result=canonical({...p,accumulatedMinor:s.input.openingAccumulatedMinor+p.accumulatedMinor});
   db.run('INSERT INTO a_asset_event VALUES(?,?,?,?,?,?,?,?,?,?,?)',a.tenant,id,v.asset,v.requestId,'Depreciation',v.period,j?.id??null,canonical(v),result,a.login,j?.created??restore?.created??new Date().toISOString());
@@ -109,7 +132,7 @@ export function disposeAsset(db,a,v,restore=null){
   const result=assetDisposal({costMinor:s.input.costMinor,accumulatedMinor:s.accumulated,proceedsMinor:v.proceedsMinor});
   const lines=[];if(s.accumulated)lines.push({account:s.input.accumulatedAccount,debit:s.accumulated,credit:0});if(v.proceedsMinor)lines.push({account:v.paymentAccount,debit:v.proceedsMinor,credit:0});if(result.lossMinor)lines.push({account:v.lossAccount,debit:result.lossMinor,credit:0});
   lines.push({account:s.input.costAccount,debit:0,credit:s.input.costMinor});if(result.gainMinor)lines.push({account:v.gainAccount,debit:0,credit:result.gainMinor});
-  const j=journal(db,a,cmd(v.requestId,v.date,'Asset disposal '+v.asset,lines),restore),id=next(db,a,'a_asset_event','AE-',5000);
+  const j=journal(db,a,cmd(v.requestId,v.date,'Asset disposal '+v.asset,lines),restore),id=next(db,a,'a_asset_event','AE-',99999999);
   db.run('INSERT INTO a_asset_event VALUES(?,?,?,?,?,?,?,?,?,?,?)',a.tenant,id,v.asset,v.requestId,'Dispose',null,j.id,canonical(v),canonical({...result,accumulatedMinor:s.accumulated}),a.login,j.created);
   return {...read(db,a,'a_asset_event','id',id),replayed:false};
  });

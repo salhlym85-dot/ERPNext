@@ -1,3 +1,4 @@
+import {assetDirectoryView,assetDetailView,assetLookups} from './asset-view.mjs';
 import {projectDirectoryView,projectDetailView,projectCandidates,projectLookups} from './project-view.mjs';
 import {initializePayrollView,payrollList,payrollDetail,payrollSlip,payrollRoster,payrollAccounts,preparePayrollView,previewResult,confirmPayrollView,payrollCommandStatus,payrollPreviewSlip,cancelPayrollPreview,payrollPaymentDetail,payrollRegister,stagePayrollCommand,executePayrollCommand,cancelPayrollCommand,payrollApprovalQueue} from './payroll-view.mjs';
 import {initializeLeavePolicy,saveLeaveCategory,saveLeaveQuota,leavePolicyState,configuredLeaveKinds} from './hr-leave-policy.mjs';
@@ -990,15 +991,29 @@ export function payWorkspaceClaim(db,a,v){return workspaceClaimMutation(db,a,v,p
 export function reverseWorkspaceClaimPayment(db,a,v){return workspaceClaimMutation(db,a,v,reverseEmployeeClaimPayment,'claim.payment-reverse');}
 export function voidWorkspaceClaim(db,a,v){return workspaceClaimMutation(db,a,v,voidEmployeeClaim,'claim.void');}
 export function readWorkspaceClaims(db,a){return employeeClaims(db,workspaceClaimAuthority(a,company(db,a)));}
-function workspaceAssetAuthority(a,c){need(a,'journal');const auth=accountingAuthority(a,c);return {...auth,capabilities:[...auth.capabilities,'asset:post']};}
+function workspaceAssetAuthority(a,c){assetScreenAuth(a);need(a,'journal');const auth=accountingAuthority(a,c);return {...auth,capabilities:[...auth.capabilities,'asset:post']};}
 function workspaceAssetMutation(db,a,v,op,action){
  const auth=workspaceAssetAuthority(a,company(db,a));
- return db.transaction(()=>{const r=op(nested(db),auth,v);if(!r.replayed){if(r.journal&&(action!=='asset.register'||v.source==='Paid Acquisition'))audit(db,a,'journal.post',r.journal);audit(db,a,action,r.id);}return r;});
+ return db.transaction(()=>{const r=op(nested(db),auth,v);if(!r.replayed){if(r.journal&&(action!=='asset.register'||v.source!=='Existing Opening'))audit(db,a,'journal.post',r.journal);audit(db,a,action,r.id);}return r;});
 }
 export function registerWorkspaceAsset(db,a,v){return workspaceAssetMutation(db,a,v,registerAsset,'asset.register');}
-export function depreciateWorkspaceAsset(db,a,v){return workspaceAssetMutation(db,a,v,postAssetDepreciation,'asset.depreciate');}
+export function depreciateWorkspaceAsset(db,a,v){ok(!String(v?.requestId??'').startsWith('asset-batch:'),'Reserved asset depreciation request');return workspaceAssetMutation(db,a,v,postAssetDepreciation,'asset.depreciate');}
+export function depreciateWorkspaceAssetBatch(db,a,v){
+ workspaceAssetAuthority(a,company(db,a));ok(allKeys(v,['requestId','entries'])&&typeof v.requestId==='string'&&/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(v.requestId)&&Array.isArray(v.entries)&&v.entries.length>=1&&v.entries.length<=25&&v.entries.every(x=>allKeys(x,['asset','period','date'])&&typeof x.date==='string'&&x.date<=new Date(Date.now()+10800000).toISOString().slice(0,10))&&new Set(v.entries.map(x=>x.asset)).size===v.entries.length,'Invalid asset depreciation batch');
+ const prefix='asset-batch:'+v.requestId+':';
+ return db.transaction(()=>{const old=db.rows('SELECT request FROM a_asset_event WHERE tenant=? AND substr(request,1,?)=?',a.tenant,prefix.length,prefix);ok(!old.length||old.length===v.entries.length,'Asset depreciation batch conflict');
+  const results=v.entries.map((x,i)=>workspaceAssetMutation(nested(db),a,{requestId:prefix+i,...x},postAssetDepreciation,'asset.depreciate'));return {results,replayed:results.every(x=>x.replayed)};
+ });
+}
 export function disposeWorkspaceAsset(db,a,v){return workspaceAssetMutation(db,a,v,disposeAsset,'asset.dispose');}
-export function readWorkspaceAssets(db,a){actor(a);ok(financial(a),'Permission denied');return fixedAssets(db,{...a,capabilities:['asset:post']});}
+function assetScreenVisible(a){return financial(a)&&hasModule(a,'assets')&&!scopedBranch(a)&&a.roleProfile?.costs!==false&&a.roleProfile?.profits!==false&&(!a.roleProfile||a.roleProfile.operations.includes('assets'));}
+function assetScreenAuth(a){actor(a);ok(assetScreenVisible(a),'Permission denied');}
+function assetScreenCapabilities(a){assetScreenAuth(a);const op=p=>!a.roleProfile||a.roleProfile.operations.includes(p),write=a.entitlement?.canWrite!==false&&can(a,'journal');return {register:write&&op('asset-register'),depreciate:write&&op('asset-depreciate'),dispose:write&&op('asset-dispose'),print:op('print'),export:['owner','accountant'].includes(a.role)&&op('export')};}
+export function readWorkspaceAssets(db,a){assetScreenAuth(a);return fixedAssets(db,{...a,capabilities:['asset:post']});}
+export function workspaceAssetView(db,a,v,all=false){const cap=assetScreenCapabilities(a),base=salesBase(db,a);if(!base.company)return base;return {...base,assets:assetDirectoryView(db,a,v,cap,all)};}
+export function workspaceAssetDetail(db,a,v,all=false){const cap=assetScreenCapabilities(a);company(db,a);return assetDetailView(db,a,v,cap,all);}
+export function workspaceAssetLookups(db,a,v){const cap=assetScreenCapabilities(a);company(db,a);return assetLookups(db,a,v,cap);}
+
 function projectAuthority(a,write=false){actor(a);if(write)need(a,'accounting');else ok(financial(a),'Permission denied');return {...a,capabilities:write?['project:post','project:read']:['project:read']};}
 function workspaceProjectMutation(db,a,v,op,action){
  const auth=projectAuthority(a,true);company(db,a);
@@ -1283,6 +1298,8 @@ export function workspaceHomeSource(db,a,input={},now=Date.now()){
  if(hasModule(a,'pos')&&(can(a,'sales')||can(a,'accounting')))base.posHome=POSHomeTotals(db,posAuthority(a));
  if(hrReadOperation(a,'hr-read')&&input.query===undefined){const h=hrDirectoryView(db,a,{date:new Date(now+10800000).toISOString().slice(0,10)});base.hrHome={active:h.summary.active};}
  if(payrollReadOperation(a)&&input.query===undefined){const today=new Date(now+10800000).toISOString().slice(0,10),scope=input.scope??'period';if(['period','today','month','all'].includes(scope)){const from=scope==='period'?c.open_from:scope==='today'?today:scope==='month'?today.slice(0,7)+'-01':'0001-01-01',to=scope==='period'?c.open_to:scope==='all'?'9999-12-31':today;const r=db.rows("SELECT COUNT(*) count,COALESCE(SUM(json_extract(r.result,'$.totals.netMinor')),0) amountMinor FROM h_payroll_run r JOIN g_journal j ON j.tenant=r.tenant AND j.id=r.id WHERE r.tenant=? AND j.date BETWEEN ? AND ? AND NOT EXISTS(SELECT 1 FROM h_payroll_void x JOIN g_journal q ON q.tenant=x.tenant AND q.id=x.id WHERE x.tenant=r.tenant AND x.original=r.id AND q.date<=?)",a.tenant,from,to,to)[0];base.payrollHome={scope,...r};}}
+ if(assetScreenVisible(a)&&input.query!==undefined)base.assetSearch=db.rows("SELECT id,number,created,json_extract(input,'$.name') name,json_extract(input,'$.date') date FROM a_asset WHERE tenant=? ORDER BY number",a.tenant).map(x=>({id:x.id,kind:'Asset',date:x.date,created:x.created,party:{name:x.number+' · '+x.name},totalMinor:null,view:'assets'}));
+ if(assetScreenVisible(a)&&input.query===undefined){const r=db.rows("SELECT COUNT(*) n FROM a_asset a WHERE a.tenant=? AND NOT EXISTS(SELECT 1 FROM a_asset_event e WHERE e.tenant=a.tenant AND e.asset=a.id AND e.kind='Dispose')",a.tenant)[0];base.assetHome={active:r.n};}
  if(projectScreenVisible(a)&&input.query!==undefined)base.projectSearch=projectMasterRows(db,projectAuthority(a)).map(p=>({id:p.id,kind:'Project',date:p.details.start,created:p.created,party:{name:p.number+' · '+p.details.name},totalMinor:null,view:'projects'}));
  if(projectScreenVisible(a)&&input.query===undefined){const r=db.rows("SELECT COUNT(*) n FROM x_project p WHERE p.tenant=? AND COALESCE((SELECT json_extract(s.input,'$.status') FROM x_project_status s WHERE s.tenant=p.tenant AND s.project=p.id ORDER BY s.id DESC LIMIT 1),'Open')='Open'",a.tenant)[0];base.projectHome={open:r.n};}
  if(financial(a)&&hasModule(a,'expenses')&&!scopedBranch(a)&&input.query===undefined){
@@ -1384,10 +1401,10 @@ export function workspacePrint(db,a,id){
  }
  const assetEvent=db.rows('SELECT * FROM a_asset_event WHERE tenant=? AND id=?',a.tenant,id)[0],asset=db.rows('SELECT * FROM a_asset WHERE tenant=? AND id=?',a.tenant,assetEvent?.asset??id)[0];
  if(asset){
-  if(!financial(a))return null;
+  try{assetScreenAuth(a);}catch{return null;}
   const v=JSON.parse(asset.input),p=JSON.parse(asset.result),ev=assetEvent?JSON.parse(assetEvent.result):null,q=assetEvent?JSON.parse(assetEvent.input):null;
   const kind=!assetEvent?'Acquisition':assetEvent.kind==='Dispose'?'Disposal':'Depreciation';
-  return renderReferenceAssetVoucher({tenant:a.tenant,id,asset:asset.id,number:asset.number,name:v.name,company:p.companyName,currency:'SAR',kind,date:q?.date??v.date,journal:assetEvent?(assetEvent.journal??'No journal — zero depreciation'):asset.journal,costMinor:v.costMinor,residualMinor:v.residualMinor,accumulatedMinor:ev?.accumulatedMinor??v.openingAccumulatedMinor,bookMinor:ev?.bookMinor??p.openingBookMinor,...(kind==='Acquisition'?{source:v.source,receipt:v.reference}:kind==='Depreciation'?{depreciationMinor:ev.depreciationMinor}:{proceedsMinor:ev.proceedsMinor,gainMinor:ev.gainMinor,lossMinor:ev.lossMinor,reason:q.reason})},{tenant:a.tenant,capabilities:['print:preview']});
+  return renderReferenceAssetVoucher({tenant:a.tenant,id,asset:asset.id,number:asset.number,name:v.name,company:p.companyName,currency:'SAR',kind,date:q?.date??v.date,journal:assetEvent?(assetEvent.journal??'No journal — zero depreciation'):asset.journal,costMinor:v.costMinor,residualMinor:v.residualMinor,accumulatedMinor:ev?.accumulatedMinor??v.openingAccumulatedMinor,bookMinor:ev?.bookMinor??p.openingBookMinor,...(kind==='Acquisition'?{source:v.source,receipt:v.reference,sourceJournal:v.sourceJournal}:kind==='Depreciation'?{depreciationMinor:ev.depreciationMinor}:{proceedsMinor:ev.proceedsMinor,gainMinor:ev.gainMinor,lossMinor:ev.lossMinor,reason:q.reason})},{tenant:a.tenant,capabilities:['print:preview']});
  }
  const claimCorrection=db.rows('SELECT * FROM h_claim_payment_reversal WHERE tenant=? AND id=?',a.tenant,id)[0],claimPay=db.rows('SELECT * FROM h_claim_payment WHERE tenant=? AND id=?',a.tenant,id)[0],claimVoid=db.rows('SELECT * FROM h_claim_void WHERE tenant=? AND id=?',a.tenant,id)[0],claim=db.rows('SELECT * FROM h_claim WHERE tenant=? AND id=?',a.tenant,claimCorrection?.claim??claimPay?.claim??claimVoid?.claim??id)[0];
  if(claim){

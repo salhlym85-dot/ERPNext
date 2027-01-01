@@ -27,13 +27,13 @@ with sync_playwright() as pw:
  page.locator('#screen form button[type=submit]').first.click()
  expect(page.get_by_role('heading',name='مساحة العمل',exact=True)).to_be_visible();expect(page.get_by_text('تاريخ اليوم خارج الفترة المالية المفتوحة',exact=False)).to_be_visible()
  expect(page.locator('.rail')).to_be_hidden()
- expect(page.locator('.modulegrid .orb')).to_have_count(15);expect(page.locator('.modulegrid [data-view=payroll]')).to_be_visible()
+ expect(page.locator('.modulegrid .orb')).to_have_count(16);expect(page.locator('.modulegrid [data-view=payroll]')).to_be_visible();expect(page.locator('.modulegrid [data-view=assets]')).to_be_visible()
  for width in [320,360,390,768,1024,1440]:
   page.set_viewport_size({'width':width,'height':850})
   assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'),f'launcher overflow at {width}'
   assert page.evaluate('Array.from(document.querySelectorAll(".orb img")).every(i=>i.complete && i.naturalWidth)') or page.wait_for_function('Array.from(document.querySelectorAll(".orb img")).every(i=>i.complete && i.naturalWidth)')
  page.screenshot(path='/tmp/next-operational-home.png',full_page=True)
- expect(page.locator('.home-metric')).to_have_count(11);expect(page.locator('.modulegrid [data-view=accounting]')).to_have_count(1)
+ expect(page.locator('.home-metric')).to_have_count(12);expect(page.locator('.modulegrid [data-view=accounting]')).to_have_count(1)
  assert any(x.endswith('/api/home') for x in home_requests) and not any(x.endswith('/api/state') for x in home_requests),home_requests
  page.route('**/api/sales-list',lambda route:route.fulfill(status=503,content_type='application/json',body='{}'));page.locator('.modulegrid [data-view=sales]').click();expect(page.locator('#status')).to_contain_text('تعذر فتح');expect(page.get_by_role('heading',name='مساحة العمل',exact=True)).to_be_visible();page.unroute('**/api/sales-list')
  # Search goes to the actual permitted module; hidden development links are not clickable.
@@ -42,7 +42,7 @@ with sync_playwright() as pw:
  # Actual member/session and collaboration engine: notification belongs to the owner.
  member=page.evaluate("async()=>{const r=await fetch('/api/member/create',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({login:'browserstaff',role:'sales'})});return {status:r.status,data:await r.json()}}");assert member['status']==200,member['status']
  staffctx=browser.new_context(ignore_https_errors=url.startswith('https://127.0.0.1:'),viewport={'width':390,'height':844});staff=staffctx.new_page();staff.goto(url+'/login');staff.locator('#login').fill('browserstaff');staff.locator('#key').fill(member['data']['key']);staff.locator('#auth-submit').click();staff.wait_for_url('**/desk',timeout=9000);expect(staff.get_by_role('heading',name='مساحة العمل',exact=True)).to_be_visible()
- expect(staff.locator('.modulegrid [data-view=payroll]')).to_have_count(0);expect(staff.locator('.modulegrid [data-view=accounting]')).to_have_count(0);expect(staff.locator('.modulegrid [data-view=purchases]')).to_have_count(0);staff.locator('#global-search').fill('المحاسبة');expect(staff.get_by_text('لا توجد وحدات مطابقة متاحة لحسابك')).to_be_visible()
+ expect(staff.locator('.modulegrid [data-view=assets]')).to_have_count(0);expect(staff.locator('.modulegrid [data-view=payroll]')).to_have_count(0);expect(staff.locator('.modulegrid [data-view=accounting]')).to_have_count(0);expect(staff.locator('.modulegrid [data-view=purchases]')).to_have_count(0);staff.locator('#global-search').fill('المحاسبة');expect(staff.get_by_text('لا توجد وحدات مطابقة متاحة لحسابك')).to_be_visible()
  msg=staff.evaluate("async()=>{const r=await fetch('/api/message-send',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({requestId:'browser-notice',recipient:'browserowner',parent:null,subject:'تنبيه اختبار',body:'رسالة داخلية'})});return r.status}");assert msg==200,msg
  staffctx.close();page.locator('#refresh').click();expect(page.locator('#notice-count')).to_have_text('1');page.locator('#notice-button').click();expect(page.locator('#notice-panel .notice-row')).to_have_count(1);page.locator('#notice-panel').get_by_role('button',name='تحديد كمقروء').click();expect(page.locator('#notice-count')).to_be_hidden();page.locator('#notice-panel').get_by_role('button',name='إغلاق').click();expect(page.locator('#notice-panel')).to_be_hidden()
  nav=page.locator('.rail')
