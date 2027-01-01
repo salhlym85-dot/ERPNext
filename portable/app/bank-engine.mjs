@@ -32,7 +32,7 @@ function sourceLeg(db,a,id){
  if(!ac)return null;
  return {account:ac.code,date:r.date,direction:r.debit>0?'Deposit':'Withdrawal',amountMinor:r.debit||r.credit,allocatedMinor:allocated(active(db,a,'l.leg',id))};
 }
-function next(db,a,table,prefix){const n=db.rows('SELECT COUNT(*) n FROM '+table+' WHERE tenant=?',a.tenant)[0].n;ok(n<2000,'Bank reconciliation capacity reached');return prefix+String(n+1).padStart(8,'0');}
+function next(db,a,table,prefix){const last=db.rows('SELECT MAX(id) id FROM '+table+' WHERE tenant=?',a.tenant)[0].id,n=last?Number(last.slice(prefix.length))+1:1;ok(Number.isSafeInteger(n)&&n>0&&n<=99999999,'Bank reconciliation sequence exhausted');return prefix+String(n).padStart(8,'0');}
 export function importBankStatement(db,a,v,created=new Date().toISOString()){
  auth(a);timestamp(created);ok(exact(v,['requestId','account','date','direction','amountMinor','reference','description'])&&key(v.requestId)&&key(v.account)&&date(v.date)&&['Deposit','Withdrawal'].includes(v.direction)&&positive(v.amountMinor)&&key(v.reference)&&typeof v.description==='string'&&v.description.length<=256&&!/[\u0000-\u001f\u007f]/.test(v.description),'Invalid statement');
  const input=canonical([v.requestId,v.account,v.date,v.direction,v.amountMinor,v.reference,v.description]);

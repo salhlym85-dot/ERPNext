@@ -22,6 +22,7 @@ import {initializePOSCarts,createPOSTable,createPOSCart,revisePOSCart,checkoutPO
 import {POSScreenPage,POSHomeTotals} from './pos-view.mjs';
 import {initializePOS,createPOSTerminal,setPOSPrice,openPOSShift,postPOSSale,postPOSRefund,closePOSShift,postPOSDrawer,postPOSSettlement,POSState,POSRecord,POSRefundQuote} from './pos-engine.mjs';
 import {initializePosting,postReferencePhysicalFulfillment,postReferencePhysicalReturn,postReferenceFulfillmentBilling,postReferenceFulfillmentCredit,postReferenceAllocatedPayment,postReferenceCreditAllocation,postReferenceCreditRefund,postReferenceAdvance,referenceAdvanceBalance,postReferenceInvoice,postReferencePriceNote,postReferenceReceipt,postReferenceSupplierPayment,postReferenceStockEntry,postReferenceReturn,invoiceOutstanding,referenceReturnBalance} from '../src/reference-posting.mjs';
+import {initializeAccountingView,accountingPage,accountingDetail,protectedJournalSource} from './accounting-view.mjs';
 import {initializeAccounting,ensureReceiptClearingAccount,seedAccountingChart,addAccountingAccount,postGeneralJournal,readJournal,CORE_CHART} from './accounting-engine.mjs';
 import {initializeManufacturing,createManufacturingBOM,createManufacturingOrder,completeManufacturingOrder,cancelManufacturingOrder,manufacturingState,manufacturingRecord} from './manufacturing-engine.mjs';
 import {initializeRentals,registerRentalUnit,bookRental,operateRental,rentalState,rentalRecord,rentalBillEvidence,rentalInvoiceCommand,rentalInvoiceReplay,linkRentalInvoice} from './rental-engine.mjs';
@@ -33,6 +34,7 @@ import {initializePayroll,preparePayrollPreview,postPreparedPayroll,postPayrollR
 import {initializeAttendance,recordAttendance,recordAttendanceBatch,attendancePeriod} from './attendance-engine.mjs';
 import {initializeHR,hireEmployee,updateEmployment,setCompensation,employeeDirectory} from './hr-engine.mjs';
 import {initializeExpenses,postDirectExpense,reverseDirectExpense,expenseState,verifyExpenseArchive} from './expense-engine.mjs';
+import {bankDirectory,bankStatementDetail} from './bank-view.mjs';
 import {initializeBank,importBankStatement,postBankAllocation,releaseBankAllocation,bankState} from './bank-engine.mjs';
 import {planReservation,assertReservedWithdrawal,planFullReservationConsumption} from './reservation-engine.mjs';
 import {planPhysicalFulfillment,planFulfillmentBilling,planDeliveryReservationConsumption} from './fulfillment-engine.mjs';
@@ -96,7 +98,7 @@ const s=[
   "CREATE TRIGGER IF NOT EXISTS "+t+"_delete BEFORE DELETE ON "+t+" BEGIN SELECT RAISE(ABORT,'Immutable workspace record'); END"])
 ];
 export function initializeWorkspace(db){
- initializePosting(db);initializeAccounting(db);initializeBank(db);initializeExpenses(db);initializeHR(db);initializeAttendance(db);initializePayroll(db);initializeClaims(db);initializeAssets(db);initializeProjects(db);initializeProjectTime(db);initializeRentals(db);initializeManufacturing(db);initializePOS(db);initializePOSCarts(db);initializeSettings(db);initializeNotifications(db);initializeAlerts(db);initializeCollaboration(db);
+ initializePosting(db);initializeAccounting(db);initializeBank(db);initializeExpenses(db);initializeHR(db);initializeAttendance(db);initializePayroll(db);initializeClaims(db);initializeAssets(db);initializeAccountingView(db);initializeProjects(db);initializeProjectTime(db);initializeRentals(db);initializeManufacturing(db);initializePOS(db);initializePOSCarts(db);initializeSettings(db);initializeNotifications(db);initializeAlerts(db);initializeCollaboration(db);
  db.transaction(()=>{
   // Upgrade only the known original immutable progress-source trigger.
   const progressDDL=s.find(q=>q.startsWith('CREATE TRIGGER IF NOT EXISTS w_service_progress_insert'));
@@ -312,6 +314,10 @@ export function importWorkspaceBank(db,a,v){return workspaceBankMutation(db,a,v,
 export function allocateWorkspaceBank(db,a,v){return workspaceBankMutation(db,a,v,postBankAllocation,'bank.allocate');}
 export function releaseWorkspaceBank(db,a,v){return workspaceBankMutation(db,a,v,releaseBankAllocation,'bank.release');}
 export function readWorkspaceBank(db,a){actor(a);ok(financial(a),'Permission denied');return bankState(db,bankAuthority(a));}
+function bankViewAuth(a){actor(a);ok(financial(a)&&hasModule(a,'bank')&&!scopedBranch(a)&&a.roleProfile?.costs!==false,'Permission denied');}
+export function workspaceBankView(db,a,v,all=false){bankViewAuth(a);return bankDirectory(db,a,company(db,a),v,all);}
+export function workspaceBankDetail(db,a,v){bankViewAuth(a);return bankStatementDetail(db,a,v);}
+export function importWorkspaceBankBatch(db,a,v){need(a,'accounting');company(db,a);ok(allKeys(v,['requestId','account','rows'])&&typeof v.requestId==='string'&&v.requestId.length<=96&&Array.isArray(v.rows)&&v.rows.length>0&&v.rows.length<=200,'Invalid bank import batch');return db.transaction(()=>{const ids=[];for(const [i,r] of v.rows.entries()){ok(allKeys(r,['date','direction','amountMinor','reference','description']),'Invalid bank import row');const posted=importWorkspaceBank(nested(db),a,{requestId:v.requestId+':'+(i+1),account:v.account,...r});ids.push(posted.id);}return {ids,count:ids.length};});}
 export function issueAllocatedPayment(db,a,v){return issueAllocation(db,a,v,false);}
 export function issueCreditAllocation(db,a,v){return issueAllocation(db,a,v,true);}
 const PRICE_NOTES=['Sales Credit Note','Sales Debit Note','Purchase Credit Note','Purchase Debit Note'];
@@ -816,8 +822,11 @@ export function createWorkspaceAccount(db,a,v){
  need(a,'chartAdmin');return db.transaction(()=>{const result=addAccountingAccount(nested(db),accountingAuthority(a,company(db,a)),v);audit(db,a,'account.create',result);return result;});
 }
 export function postWorkspaceJournal(db,a,v,drawer=false){
- need(a,'journal');ok(drawer||!String(v?.requestId??'').startsWith('pos-drawer:'),'Reserved POS drawer journal request');return db.transaction(()=>{if(v?.kind==='Reversal')ok(!db.rows('SELECT 1 FROM ps_drawer WHERE tenant=? AND journal=?',a.tenant,v.original).length,'Use POS drawer correction for POS drawer transfers');if(v?.kind==='Reversal')ok(!db.rows('SELECT 1 FROM e_expense WHERE tenant=? AND id=?',a.tenant,v.original).length,'Expense must be reversed through its original document');const j=postGeneralJournal(nested(db),accountingAuthority(a,company(db,a)),v);if(!j.replayed)audit(db,a,'journal.post',j.id);return j;});
+ need(a,'journal');ok(drawer||!String(v?.requestId??'').startsWith('pos-drawer:'),'Reserved POS drawer journal request');return db.transaction(()=>{if(v?.kind==='Reversal')ok(!db.rows('SELECT 1 FROM ps_drawer WHERE tenant=? AND journal=?',a.tenant,v.original).length,'Use POS drawer correction for POS drawer transfers');if(v?.kind==='Reversal')ok(!db.rows('SELECT 1 FROM e_expense WHERE tenant=? AND id=?',a.tenant,v.original).length,'Expense must be reversed through its original document');if(v?.kind==='Reversal')ok(!protectedJournalSource(db,a,v.original),'Use the original module to correct source-linked journals');const j=postGeneralJournal(nested(db),accountingAuthority(a,company(db,a)),v);if(!j.replayed)audit(db,a,'journal.post',j.id);return j;});
 }
+function accountingViewAuth(a){actor(a);ok(financial(a)&&hasModule(a,'accounting')&&!scopedBranch(a)&&a.roleProfile?.costs!==false&&a.roleProfile?.profits!==false,'Permission denied');}
+export function workspaceAccountingView(db,a,v,all=false){accountingViewAuth(a);const c=company(db,a,false),base=salesBase(db,a);if(!c)return base;return {...base,accounting:accountingPage(db,a,c,v,all)};}
+export function workspaceAccountingDetail(db,a,v){accountingViewAuth(a);company(db,a);return accountingDetail(db,a,v);}
 function expenseAuthority(a,c){const auth=accountingAuthority(a,c);return {...auth,capabilities:[...auth.capabilities,'expense:post']};}
 function workspaceExpenseMutation(db,a,v,operation,action){
  need(a,'journal');const c=company(db,a);
