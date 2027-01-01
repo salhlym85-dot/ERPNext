@@ -1,3 +1,4 @@
+import {manufacturingDirectoryView,manufacturingDetailView,manufacturingLookups,manufacturingSourceRecord} from './manufacturing-view.mjs';
 import {rentalDirectoryView,rentalDetailView,rentalLookups} from './rental-view.mjs';
 import {assetDirectoryView,assetDetailView,assetLookups} from './asset-view.mjs';
 import {projectDirectoryView,projectDetailView,projectCandidates,projectLookups} from './project-view.mjs';
@@ -38,7 +39,7 @@ import {initializePOS,createPOSTerminal,setPOSPrice,openPOSShift,postPOSSale,pos
 import {initializePosting,postReferencePhysicalFulfillment,postReferencePhysicalReturn,postReferenceFulfillmentBilling,postReferenceFulfillmentCredit,postReferenceAllocatedPayment,postReferenceCreditAllocation,postReferenceCreditRefund,postReferenceAdvance,postReferencePaymentReversal,referenceAdvanceBalance,postReferenceInvoice,postReferencePriceNote,postReferenceReceipt,postReferenceSupplierPayment,postReferenceStockEntry,postReferenceReturn,invoiceOutstanding,referenceReturnBalance} from '../src/reference-posting.mjs';
 import {initializeAccountingView,accountingPage,accountingDetail,protectedJournalSource} from './accounting-view.mjs';
 import {initializeAccounting,ensureReceiptClearingAccount,seedAccountingChart,addAccountingAccount,postGeneralJournal,readJournal,CORE_CHART} from './accounting-engine.mjs';
-import {initializeManufacturing,createManufacturingBOM,createManufacturingOrder,completeManufacturingOrder,cancelManufacturingOrder,manufacturingState,manufacturingRecord} from './manufacturing-engine.mjs';
+import {initializeManufacturing,createManufacturingBOM,createManufacturingOrder,completeManufacturingOrder,cancelManufacturingOrder,manufacturingState,manufacturingRecord,manufacturingCommands} from './manufacturing-engine.mjs';
 import {initializeRentals,registerRentalUnit,bookRental,operateRental,rentalState,rentalRecord,rentalBillEvidence,rentalInvoiceCommand,rentalInvoiceReplay,linkRentalInvoice} from './rental-engine.mjs';
 import {initializeProjectTime,createProjectTask,reviseProjectTask,setTaskStatus,recordProjectTime,voidProjectTime,projectTasks,projectTimes} from './project-time-engine.mjs';
 import {initializeProjects,createProject,reviseProject,setProjectStatus,assignProjectGL,releaseProjectGL,projectReport,projectMasterRows} from './project-engine.mjs';
@@ -1082,6 +1083,16 @@ export function invoiceWorkspaceRental(db,a,v){
  });
 }
 function manufacturingAuthority(a){need(a,'accounting');return {...a,capabilities:['manufacture:post']};}
+function manufacturingScreenVisible(a){return financial(a)&&(can(a,'accounting')||a.role==='viewer'&&!!a.roleProfile)&&hasModule(a,'manufacturing')&&!scopedBranch(a)&&a.roleProfile?.costs!==false&&(!a.roleProfile||a.roleProfile.operations.includes('manufacturing-read'));}
+function manufacturingScreenAuth(a){actor(a);ok(manufacturingScreenVisible(a),'Permission denied');}
+function manufacturingScreenCapabilities(a){manufacturingScreenAuth(a);const op=p=>!a.roleProfile||a.roleProfile.operations.includes(p),write=a.entitlement?.canWrite!==false&&can(a,'accounting');return {bom:write&&op('manufacturing-bom'),order:write&&op('manufacturing-order'),complete:write&&op('manufacturing-complete'),cancel:write&&op('manufacturing-cancel'),print:op('print'),export:['owner','accountant'].includes(a.role)&&op('export')};}
+export function workspaceManufacturingView(db,a,v,all=false){const cap=manufacturingScreenCapabilities(a),base=salesBase(db,a);if(!base.company)return base;return {...base,manufacturing:manufacturingDirectoryView(db,a,v,cap,all)};}
+export function workspaceManufacturingDetail(db,a,v,all=false){const cap=manufacturingScreenCapabilities(a);company(db,a);return manufacturingDetailView(db,a,v,cap,all);}
+export function workspaceManufacturingLookups(db,a,v){const cap=manufacturingScreenCapabilities(a);company(db,a);return manufacturingLookups(db,a,v,cap);}
+export function workspaceManufacturingSourceRecord(db,a,id){const cap=manufacturingScreenCapabilities(a);company(db,a);return manufacturingSourceRecord(db,a,id,cap);}
+export function workspaceManufacturingPreview(db,a,v){const cap=manufacturingScreenCapabilities(a),c=company(db,a);ok(cap.complete&&allKeys(v,['order','date','quantity','differenceAccount']),'Permission denied');ok(iso(v.date)>=c.open_from&&v.date<=c.open_to,'Posting period closed');stockAuthority(db,a,c,v.differenceAccount);
+ const command=manufacturingCommands(db,manufacturingAuthority(a),{requestId:'preview-manufacturing',...v}),materials=command.plan.lines.map(l=>{const b=reservationBalance(db,a,l.item,l.warehouse),name=db.rows('SELECT name FROM w_item WHERE tenant=? AND code=?',a.tenant,l.item)[0]?.name??l.item;return {...l,name,physical:b.physical,reserved:b.totalReserved,available:b.physical-b.totalReserved,sufficient:Number(l.quantity)<=b.physical-b.totalReserved};});return {output:command.plan.output,quantity:command.plan.quantity,progress:command.progress,materials,sufficient:materials.every(l=>l.sufficient)};}
+
 function manufacturingMutation(db,a,v,op,action){const auth=manufacturingAuthority(a);company(db,a);return db.transaction(()=>{const r=op(nested(db),auth,v);if(!r.replayed)audit(db,a,action,r.id);return r;});}
 export function createWorkspaceBOM(db,a,v){return manufacturingMutation(db,a,v,createManufacturingBOM,'manufacturing.bom');}
 export function createWorkspaceWorkOrder(db,a,v){manufacturingAuthority(a);const c=company(db,a);ok(v.date>=c.open_from&&v.date<=c.open_to,'Posting period closed');return manufacturingMutation(db,a,v,createManufacturingOrder,'manufacturing.order');}
@@ -1093,7 +1104,7 @@ export function completeWorkspaceWorkOrder(db,a,v){
  });
 }
 export function cancelWorkspaceWorkOrder(db,a,v){manufacturingAuthority(a);const c=company(db,a);ok(v.date>=c.open_from&&v.date<=c.open_to,'Posting period closed');return manufacturingMutation(db,a,v,cancelManufacturingOrder,'manufacturing.cancel');}
-export function readWorkspaceManufacturing(db,a){return manufacturingState(db,manufacturingAuthority(a));}
+export function readWorkspaceManufacturing(db,a){manufacturingScreenAuth(a);return manufacturingState(db,{...a,capabilities:['manufacture:post']});}
 function posAuthority(a){actor(a);ok(can(a,'sales')||can(a,'accounting'),'Permission denied');return {...a,capabilities:['pos:operate',...(can(a,'accounting')?['pos:admin']:[])]};}
 function posMutation(db,a,v,op,action){const auth=posAuthority(a);company(db,a);return db.transaction(()=>{const r=op(nested(db),auth,v);if(!r.replayed)audit(db,a,action,r.id);return r;});}
 export function createWorkspacePOSTerminal(db,a,v){need(a,'profile');return posMutation(db,a,v,createPOSTerminal,'pos.terminal');}
@@ -1307,6 +1318,8 @@ export function workspaceHomeSource(db,a,input={},now=Date.now()){
  if(hasModule(a,'pos')&&(can(a,'sales')||can(a,'accounting')))base.posHome=POSHomeTotals(db,posAuthority(a));
  if(hrReadOperation(a,'hr-read')&&input.query===undefined){const h=hrDirectoryView(db,a,{date:new Date(now+10800000).toISOString().slice(0,10)});base.hrHome={active:h.summary.active};}
  if(payrollReadOperation(a)&&input.query===undefined){const today=new Date(now+10800000).toISOString().slice(0,10),scope=input.scope??'period';if(['period','today','month','all'].includes(scope)){const from=scope==='period'?c.open_from:scope==='today'?today:scope==='month'?today.slice(0,7)+'-01':'0001-01-01',to=scope==='period'?c.open_to:scope==='all'?'9999-12-31':today;const r=db.rows("SELECT COUNT(*) count,COALESCE(SUM(json_extract(r.result,'$.totals.netMinor')),0) amountMinor FROM h_payroll_run r JOIN g_journal j ON j.tenant=r.tenant AND j.id=r.id WHERE r.tenant=? AND j.date BETWEEN ? AND ? AND NOT EXISTS(SELECT 1 FROM h_payroll_void x JOIN g_journal q ON q.tenant=x.tenant AND q.id=x.id WHERE x.tenant=r.tenant AND x.original=r.id AND q.date<=?)",a.tenant,from,to,to)[0];base.payrollHome={scope,...r};}}
+ if(manufacturingScreenVisible(a)&&input.query!==undefined)base.manufacturingSearch=[...db.rows("SELECT o.id,o.created,json_extract(o.input,'$.date') date,b.number||' · '||json_extract(b.input,'$.name')||' · '||json_extract(o.result,'$.output') name FROM m_order o JOIN m_bom b ON b.tenant=o.tenant AND b.id=o.bom WHERE o.tenant=? ORDER BY o.id DESC",a.tenant).map(r=>({id:r.id,kind:'Manufacturing',date:r.date,created:r.created,party:{name:r.name},totalMinor:null,view:'manufacturing'})),...db.rows("SELECT id,number,created,json_extract(input,'$.name') name FROM m_bom WHERE tenant=? ORDER BY number",a.tenant).map(r=>({id:r.id,kind:'BOM',date:r.created.slice(0,10),created:r.created,party:{name:r.number+' · '+r.name},totalMinor:null,view:'manufacturing'}))];
+ if(manufacturingScreenVisible(a)&&input.query===undefined){const r=db.rows("SELECT COUNT(*) n FROM m_order o WHERE o.tenant=? AND NOT EXISTS(SELECT 1 FROM m_cancel c WHERE c.tenant=o.tenant AND c.work_order=o.id) AND COALESCE((SELECT SUM(json_extract(c.result,'$.quantity')) FROM m_completion c WHERE c.tenant=o.tenant AND c.work_order=o.id),0)<json_extract(o.result,'$.quantity')",a.tenant)[0];base.manufacturingHome={active:r.n};}
  if(rentalScreenVisible(a)&&input.query!==undefined)base.rentalSearch=[...db.rows("SELECT c.id,c.created,json_extract(c.input,'$.from') date,u.number||' · '||json_extract(u.input,'$.name')||' · '||COALESCE(p.name,'') name FROM r_contract c JOIN r_unit u ON u.tenant=c.tenant AND u.id=c.unit LEFT JOIN w_party p ON p.tenant=c.tenant AND p.code=json_extract(c.input,'$.customer') AND p.kind='Customer' WHERE c.tenant=? ORDER BY c.id DESC",a.tenant).map(r=>({id:r.id,kind:'Rental',date:r.date,created:r.created,party:{name:r.name},totalMinor:null,view:'rental'})),...db.rows("SELECT id,number,created,json_extract(input,'$.name') name FROM r_unit WHERE tenant=? ORDER BY number",a.tenant).map(r=>({id:r.id,kind:'RentalUnit',date:r.created.slice(0,10),created:r.created,party:{name:r.number+' · '+r.name},totalMinor:null,view:'rental'}))];
  if(rentalScreenVisible(a)&&input.query===undefined){const r=db.rows("SELECT COUNT(*) n FROM r_contract c WHERE c.tenant=? AND NOT EXISTS(SELECT 1 FROM r_event e WHERE e.tenant=c.tenant AND e.contract=c.id AND e.kind IN('Return','Cancel'))",a.tenant)[0];base.rentalHome={active:r.n};}
  if(assetScreenVisible(a)&&input.query!==undefined)base.assetSearch=db.rows("SELECT id,number,created,json_extract(input,'$.name') name,json_extract(input,'$.date') date FROM a_asset WHERE tenant=? ORDER BY number",a.tenant).map(x=>({id:x.id,kind:'Asset',date:x.date,created:x.created,party:{name:x.number+' · '+x.name},totalMinor:null,view:'assets'}));
@@ -1403,8 +1416,8 @@ export function workspacePrint(db,a,id){
   catch(e){if(e.message==='Permission denied')return null;throw e;}
  }
  if(id.startsWith('BOM-')||id.startsWith('WO-')){
-  if(!can(a,'accounting'))return null;
-  const record=manufacturingRecord(db,manufacturingAuthority(a),id);return record?renderReferenceManufacturingRecord({...record,tenant:a.tenant},{tenant:a.tenant,capabilities:['print:preview']}):null;
+  try{manufacturingScreenAuth(a);}catch{return null;}
+  const record=manufacturingRecord(db,{...a,capabilities:['manufacture:post']},id);return record?renderReferenceManufacturingRecord({...record,tenant:a.tenant},{tenant:a.tenant,capabilities:['print:preview']}):null;
  }
  if(id.startsWith('RCN-')){
   try{rentalScreenAuth(a);}catch{return null;}

@@ -167,7 +167,7 @@ export function renderReferenceManufacturingRecord(doc,auth){
  const materials=doc.materials.map(m=>{short(m.item);check(/^\d+$/.test(m.quantity)&&Number(m.quantity)>0,'Invalid material quantity');return '<tr><td>'+esc(m.item)+'</td><td dir="ltr">'+esc(m.quantity)+'</td></tr>';}).join('');
  let completions='';
  if(!bom){
-  check(Array.isArray(doc.completions)&&doc.completions.length<=1000,'Invalid manufacturing completions');
+  check(Array.isArray(doc.completions)&&doc.completions.length<=99999999,'Invalid manufacturing completions');
   let count=0,value=0;
   const rows=doc.completions.map(c=>{for(const k of ['id','issue','receipt','date'])short(c[k]);check(Number.isSafeInteger(c.quantity)&&c.quantity>0&&cents(c.valueMinor)>0&&c.quantity*cents(c.unitRateMinor)===c.valueMinor,'Manufacturing completion mismatch');count+=c.quantity;value+=c.valueMinor;check(Number.isSafeInteger(value),'Invalid manufacturing total');return '<tr><td>'+esc(c.id)+'</td><td>'+esc(c.date)+'</td><td>'+esc(c.issue)+'</td><td>'+esc(c.receipt)+'</td><td>'+c.quantity+'</td><td dir="ltr">SAR '+money(c.valueMinor)+'</td></tr>';}).join('');
   check(count===doc.completed,'Manufacturing completion progress mismatch');

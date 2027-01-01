@@ -27,13 +27,13 @@ with sync_playwright() as pw:
  page.locator('#screen form button[type=submit]').first.click()
  expect(page.get_by_role('heading',name='مساحة العمل',exact=True)).to_be_visible();expect(page.get_by_text('تاريخ اليوم خارج الفترة المالية المفتوحة',exact=False)).to_be_visible()
  expect(page.locator('.rail')).to_be_hidden()
- expect(page.locator('.modulegrid .orb')).to_have_count(17);expect(page.locator('.modulegrid [data-view=payroll]')).to_be_visible();expect(page.locator('.modulegrid [data-view=assets]')).to_be_visible()
+ expect(page.locator('.modulegrid .orb')).to_have_count(18);expect(page.locator('.modulegrid [data-view=payroll]')).to_be_visible();expect(page.locator('.modulegrid [data-view=assets]')).to_be_visible()
  for width in [320,360,390,768,1024,1440]:
   page.set_viewport_size({'width':width,'height':850})
   assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'),f'launcher overflow at {width}'
   assert page.evaluate('Array.from(document.querySelectorAll(".orb img")).every(i=>i.complete && i.naturalWidth)') or page.wait_for_function('Array.from(document.querySelectorAll(".orb img")).every(i=>i.complete && i.naturalWidth)')
  page.screenshot(path='/tmp/next-operational-home.png',full_page=True)
- expect(page.locator('.home-metric')).to_have_count(13);expect(page.locator('.modulegrid [data-view=accounting]')).to_have_count(1)
+ expect(page.locator('.home-metric')).to_have_count(14);expect(page.locator('.modulegrid [data-view=accounting]')).to_have_count(1)
  assert any(x.endswith('/api/home') for x in home_requests) and not any(x.endswith('/api/state') for x in home_requests),home_requests
  page.route('**/api/sales-list',lambda route:route.fulfill(status=503,content_type='application/json',body='{}'));page.locator('.modulegrid [data-view=sales]').click();expect(page.locator('#status')).to_contain_text('تعذر فتح');expect(page.get_by_role('heading',name='مساحة العمل',exact=True)).to_be_visible();page.unroute('**/api/sales-list')
  # Search goes to the actual permitted module; hidden development links are not clickable.

@@ -6,7 +6,7 @@ export const modules = [
  ['sales','المبيعات',0],['pos','نقطة البيع',12],['quotes','عروض الأسعار',10],['salesOrders','أوامر البيع',6],
  ['purchases','المشتريات',3],['purchaseOrders','أوامر الشراء',7],
  ['inventory','المخزون',2],['contacts','العملاء والموردون',4],['payments','المدفوعات',1],
- ['accounting','المحاسبة',9],['expenses','المصروفات',8],['hr','الموارد البشرية',5],['payroll','الرواتب',1],['projects','المشاريع',13],['assets','الأصول الثابتة',14],['rental','تأجير المعدات',15],['settings','الإعدادات',11]
+ ['accounting','المحاسبة',9],['expenses','المصروفات',8],['hr','الموارد البشرية',5],['payroll','الرواتب',1],['projects','المشاريع',13],['assets','الأصول الثابتة',14],['rental','تأجير المعدات',15],['manufacturing','التصنيع والإنتاج',16],['settings','الإعدادات',11]
 ];
 export function tradeStatus(row){
  if(row.kind==='Quotation')return row.linkedOrder?'تم التحويل':'غير محوّل';
@@ -28,6 +28,7 @@ const total=r=>r.calculation?.totalMinor;
 export function overview(view,s,money){
  const docs=k=>s.documents.filter(d=>d.kind===k&&(view!=='sales'||d.channel!=='POS'));
  const amount=(rows,key)=>money(sum(rows,key));
+ if(view==='manufacturing'){const q=s.manufacturing?.summary??{};return [['قوائم المواد',q.boms??0],['أوامر قيد التنفيذ',q.inProgress??0],['مكتملة',q.completed??0],['التكلفة الفعلية',money(q.productionValueMinor??0)]];}
  if(view==='rental'){const q=s.rental?.summary??{};return [['المعدات',q.units??0],['العقود النشطة',q.dispatched??0],['بانتظار الفوترة',q.unbilled??0],['الفواتير',money(q.invoicedMinor??0)]];}
  if(view==='assets'){const q=s.assets?.summary??{};return [['الأصول النشطة',q.active??0],['الإهلاك المستحق',q.due??0],['الأصول المستبعدة',q.disposed??0],['القيمة الدفترية',money(q.bookMinor??0)]];}
  if(view==='projects'){const q=s.projects?.summary??{};return [['المشاريع المفتوحة',q.open??0],['المشاريع المغلقة',q.closed??0],['ميزانيات التكلفة',money(q.budgetMinor??0)],['الهامش الفعلي',q.marginMinor===undefined?'—':money(q.marginMinor)]];}
