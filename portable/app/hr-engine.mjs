@@ -29,7 +29,7 @@ export function hireEmployee(db,a,v,created=new Date().toISOString()){
  return db.transaction(()=>{
   const old=replay(db,a,'h_profile',v.requestId,input);if(old){ok(old.kind==='Hire','HR request conflict');return old;}
   unlocked(db,a,v.joined);const number=v.number.toUpperCase();ok(!db.rows('SELECT 1 FROM h_employee WHERE tenant=? AND number=?',a.tenant,number).length,'Duplicate employee number');
-  const n=db.rows('SELECT COUNT(*) n FROM h_employee WHERE tenant=?',a.tenant)[0].n+1;ok(n<=1000,'Employee capacity reached');
+  const prior=db.rows('SELECT MAX(id) id FROM h_employee WHERE tenant=?',a.tenant)[0].id,n=prior?Number(prior.slice(4))+1:1;ok(Number.isSafeInteger(n)&&n>=1&&n<=99999999,'Employee number limit');
   const id='EMP-'+String(n).padStart(8,'0');db.run('INSERT INTO h_employee VALUES(?,?,?,?,?,?,?)',a.tenant,id,number,v.joined,v.requestId,a.login,created);
   db.run('INSERT INTO h_profile VALUES(?,?,?,?,?,?,?,?,?)',a.tenant,id,1,v.joined,'Hire',v.requestId,input,a.login,created);
   return {...profile(db,a,id),replayed:false};
@@ -37,12 +37,12 @@ export function hireEmployee(db,a,v,created=new Date().toISOString()){
 }
 export function updateEmployment(db,a,v,created=new Date().toISOString()){
  authorize(a);stamp(created);
- const end=v?.kind==='End';ok(exact(v,end?['requestId','employee','effective','kind','reason']:['requestId','employee','effective','kind','name','department','designation'])&&key(v.requestId)&&key(v.employee)&&date(v.effective)&&['Update','End'].includes(v.kind),'Invalid employment update');
+ const end=v?.kind==='End';ok(exact(v,[...(end?['requestId','employee','effective','kind','reason']:['requestId','employee','effective','kind','name','department','designation']),...(v?.expectedRevision!==undefined?['expectedRevision']:[])])&&(v.expectedRevision===undefined||Number.isSafeInteger(v.expectedRevision)&&v.expectedRevision>0)&&key(v.requestId)&&key(v.employee)&&date(v.effective)&&['Update','End'].includes(v.kind),'Invalid employment update');
  if(end)ok(txt(v.reason,256),'Missing end reason');else profileValid(v);
  const input=canonical(v);
  return db.transaction(()=>{
   const old=replay(db,a,'h_profile',v.requestId,input);if(old)return old;
-  unlocked(db,a,v.effective);const current=profile(db,a,v.employee);ok(current&&current.kind!=='End'&&v.effective>current.effective,'Invalid employment chronology');
+  unlocked(db,a,v.effective);const current=profile(db,a,v.employee);ok(current&&current.kind!=='End'&&v.effective>current.effective,'Invalid employment chronology');ok(v.expectedRevision===undefined||current.revision===v.expectedRevision,'Stale employment revision');
   if(end){if(db.rows("SELECT 1 FROM sqlite_master WHERE type='table' AND name='x_time'").length)ok(!db.rows("SELECT 1 FROM x_time t WHERE t.tenant=? AND t.employee=? AND t.date>=? AND NOT EXISTS(SELECT 1 FROM x_time_void z WHERE z.tenant=t.tenant AND z.original=t.id)",a.tenant,v.employee,v.effective).length,'End conflicts with project time history');if(db.rows("SELECT 1 FROM sqlite_master WHERE type='table' AND name='h_claim'").length)ok(!db.rows("SELECT 1 FROM h_claim WHERE tenant=? AND employee=? AND json_extract(input,'$.date')>=?",a.tenant,v.employee,v.effective).length,'End conflicts with employee claim history');if(db.rows("SELECT 1 FROM sqlite_master WHERE type='table' AND name='h_day'").length)ok(!db.rows('SELECT 1 FROM h_day WHERE tenant=? AND employee=? AND date>=?',a.tenant,v.employee,v.effective).length,'End conflicts with attendance history');ok(!db.rows('SELECT 1 FROM h_compensation WHERE tenant=? AND employee=? AND effective>=?',a.tenant,v.employee,v.effective).length,'End conflicts with compensation history');}
   db.run('INSERT INTO h_profile VALUES(?,?,?,?,?,?,?,?,?)',a.tenant,v.employee,current.revision+1,v.effective,v.kind,v.requestId,input,a.login,created);
   return {...profile(db,a,v.employee),replayed:false};
@@ -50,12 +50,12 @@ export function updateEmployment(db,a,v,created=new Date().toISOString()){
 }
 export function setCompensation(db,a,v,created=new Date().toISOString()){
  authorize(a);stamp(created);
- ok(exact(v,['requestId','employee','effective','baseMinor','allowancesMinor'])&&key(v.requestId)&&key(v.employee)&&date(v.effective)&&money(v.baseMinor)&&v.baseMinor>0&&money(v.allowancesMinor)&&money(v.baseMinor+v.allowancesMinor),'Invalid compensation');
+ ok(exact(v,['requestId','employee','effective','baseMinor','allowancesMinor',...(v?.expectedEffective!==undefined?['expectedEffective']:[])])&&(v.expectedEffective===undefined||v.expectedEffective===null||date(v.expectedEffective))&&key(v.requestId)&&key(v.employee)&&date(v.effective)&&money(v.baseMinor)&&v.baseMinor>0&&money(v.allowancesMinor)&&money(v.baseMinor+v.allowancesMinor),'Invalid compensation');
  const input=canonical(v);
  return db.transaction(()=>{
   const old=replay(db,a,'h_compensation',v.requestId,input);if(old)return old;
   unlocked(db,a,v.effective);const p=profile(db,a,v.employee,v.effective);ok(p&&p.kind!=='End','Employee not active at compensation date');
-  ok(!db.rows('SELECT 1 FROM h_compensation WHERE tenant=? AND employee=? AND effective>=?',a.tenant,v.employee,v.effective).length,'Invalid compensation chronology');
+  const latest=db.rows('SELECT MAX(effective) effective FROM h_compensation WHERE tenant=? AND employee=?',a.tenant,v.employee)[0].effective;ok(v.expectedEffective===undefined||latest===v.expectedEffective,'Stale compensation revision');ok(!latest||latest<v.effective,'Invalid compensation chronology');
   db.run('INSERT INTO h_compensation VALUES(?,?,?,?,?,?,?)',a.tenant,v.employee,v.effective,v.requestId,input,a.login,created);
   return {...db.rows('SELECT * FROM h_compensation WHERE tenant=? AND employee=? AND effective=?',a.tenant,v.employee,v.effective)[0],replayed:false};
  });

@@ -24,7 +24,8 @@ export function initializeExpenseAttachments(db){
 const meta=({data,...v})=>v;
 export function expenseAttachmentList(db,a,kind,source){return db.rows('SELECT id,source_kind,source_id,name,mime,bytes,sha256,actor,created FROM e_attachment WHERE tenant=? AND source_kind=? AND source_id=? ORDER BY created,id',a.tenant,kind,source);}
 export function expenseAttachmentRead(db,a,idValue){ok(id(idValue),'Invalid attachment ID');const r=db.rows('SELECT * FROM e_attachment WHERE tenant=? AND id=?',a.tenant,idValue)[0];ok(r,'Unknown attachment');return r;}
-export async function prepareExpenseAttachment(v){ok(exact(v,['requestId','kind','source','name','mime','data'])&&id(v.requestId)&&id(v.source)&&['direct','claim'].includes(v.kind),'Invalid attachment request');const bytes=evidence(v);return {...v,bytes:bytes.length,sha256:await digest(bytes)};}
+export async function prepareEvidence(v){const bytes=evidence(v);return {bytes:bytes.length,sha256:await digest(bytes)};}
+export async function prepareExpenseAttachment(v){ok(exact(v,['requestId','kind','source','name','mime','data'])&&id(v.requestId)&&id(v.source)&&['direct','claim'].includes(v.kind),'Invalid attachment request');return {...v,...await prepareEvidence(v)};}
 export function storeExpenseAttachment(db,a,v){const prior=db.rows('SELECT * FROM e_attachment WHERE tenant=? AND request=?',a.tenant,v.requestId)[0];if(prior){ok(prior.source_kind===v.kind&&prior.source_id===v.source&&prior.name===v.name&&prior.mime===v.mime&&prior.data===v.data,'Duplicate attachment request conflict');return {row:meta(prior),replayed:true};}
  const existing=db.rows('SELECT * FROM e_attachment WHERE tenant=? AND source_kind=? AND source_id=? AND sha256=?',a.tenant,v.kind,v.source,v.sha256)[0];if(existing){ok(existing.data===v.data,'Invalid attachment digest collision');return {row:meta(existing),replayed:true};}
  const used=db.rows('SELECT used FROM w_archive_capacity WHERE tenant=?',a.tenant)[0]?.used??0;ok(used+v.data.length+4096<=BUSINESS_BUDGET-2*1024*1024,'Workspace archive capacity reserved for financial records');
@@ -34,12 +35,12 @@ export function storeExpenseAttachment(db,a,v){const prior=db.rows('SELECT * FRO
 export async function attachmentBytes(row){const b=evidence(row);ok(b.length===row.bytes&&await digest(b)===row.sha256,'Invalid attachment integrity');return b;}
 const verifiedArchives=new WeakMap();
 export async function verifyExpenseArchiveAttachments(archive){
- const rows=archive?.data?.e_attachment;if(rows===undefined)return;
- ok(Array.isArray(rows)&&rows.length<=100000,'Invalid attachment archive');
- for(const r of rows){ok(r&&id(r.id)&&id(r.source_id)&&id(r.request)&&id(r.actor)&&['direct','claim'].includes(r.source_kind)&&typeof r.sha256==='string'&&/^[a-f0-9]{64}$/.test(r.sha256),'Invalid attachment archive metadata');await attachmentBytes(r);}
- verifiedArchives.set(archive,JSON.stringify(rows));
+ const groups=[archive?.data?.e_attachment,archive?.data?.h_employee_attachment];if(groups.every(rows=>rows===undefined))return;
+ for(let i=0;i<groups.length;i++){const rows=groups[i];if(rows===undefined)continue;ok(Array.isArray(rows)&&rows.length<=100000,'Invalid attachment archive');
+ for(const r of rows){ok(r&&id(r.id)&&id(r.request)&&id(r.actor)&&(i===0?id(r.source_id)&&['direct','claim'].includes(r.source_kind):id(r.employee)&&['Identity','Contract','Certificate','Other'].includes(r.kind))&&typeof r.sha256==='string'&&/^[a-f0-9]{64}$/.test(r.sha256),'Invalid attachment archive metadata');await attachmentBytes(r);}}
+ verifiedArchives.set(archive,JSON.stringify(groups));
 }
 export function requireExpenseArchiveProof(archive){
- const rows=archive?.data?.e_attachment;if(!rows?.length)return;
- ok(verifiedArchives.get(archive)===JSON.stringify(rows),'Invalid or unverified attachment archive');
+ const groups=[archive?.data?.e_attachment,archive?.data?.h_employee_attachment];if(!groups.some(rows=>rows?.length))return;
+ ok(verifiedArchives.get(archive)===JSON.stringify(groups),'Invalid or unverified attachment archive');
 }

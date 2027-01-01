@@ -1,0 +1,19 @@
+const esc=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const statuses={Active:'على رأس العمل',Inactive:'منتهية الخدمة',Present:'حاضر',Absent:'غائب','Paid Leave':'إجازة مدفوعة','Unpaid Leave':'إجازة غير مدفوعة',Rest:'راحة'};
+const fmt=n=>'SAR '+(n/100).toFixed(2);
+const csvCell=x=>{let v=String(x??'');if(/^[\s]*[=+@-]/.test(v))v="'"+v;return '"'+v.replaceAll('"','""')+'"';};
+const csv=(h,r)=>'\ufeff'+[h,...r].map(x=>x.map(csvCell).join(',')).join('\r\n');
+const headers=['رقم الموظف','الاسم','القسم','الوظيفة','المباشرة','الحالة'];
+const rows=v=>v.rows.map(r=>[r.number,r.name,r.department,r.designation,r.joined,statuses[r.status]]);
+const attendanceHeaders=['التاريخ','رقم الموظف','الاسم','الحالة','دقائق العمل','دقائق إضافية','المراجعة'];
+const attendanceRows=v=>v.rows.map(r=>[r.date,r.number,r.name,statuses[r.details.status],r.details.workMinutes,r.details.overtimeMinutes,r.revision]);
+export const hrCSV=v=>csv(headers,rows(v));
+export const attendanceCSV=v=>csv(attendanceHeaders,attendanceRows(v));
+function grid(h,r){return '<table><thead><tr>'+h.map(x=>'<th>'+esc(x)+'</th>').join('')+'</tr></thead><tbody>'+r.map(row=>'<tr>'+row.map(x=>'<td dir="auto">'+esc(x)+'</td>').join('')+'</tr>').join('')+'</tbody></table>';}
+const shell=(title,company,body)=>'<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><title>'+esc(title)+'</title><style>@page{size:A4;margin:12mm}*{box-sizing:border-box}body{margin:0;font:11pt Arial,sans-serif;color:#362c23}header{display:flex;justify-content:space-between;gap:12px;border-bottom:2px solid #a88561;padding-bottom:10px}h1{margin:0;color:#855331;font-size:20pt}h2,h3{margin:8px 0}table{width:100%;border-collapse:collapse;table-layout:fixed;margin:10px 0}th,td{border:1px solid #dacdb9;padding:6px;overflow-wrap:anywhere}th{background:#f0e5d4}thead{display:table-header-group}tr{break-inside:avoid}.note{color:#8f4b32}.meta{display:grid;grid-template-columns:1fr 1fr;gap:8px;border:1px solid #dacdb9;padding:10px;break-inside:avoid}.meta div{overflow-wrap:anywhere}</style></head><body><header><div><h1>NEXT ERP</h1><b dir="auto">'+esc(company)+'</b></div><h2>'+esc(title)+'</h2></header><p class="note">سري للاستخدام الداخلي / CONFIDENTIAL — INTERNAL USE</p>'+body+'</body></html>';
+export function hrDirectoryPrint(company,v){return shell('دليل الموظفين / Employee directory',company,'<p>الحالة في: '+esc(v.query.date)+' · '+esc(v.count)+' سجل</p>'+grid(headers,rows(v)));}
+export function hrAttendancePrint(company,v){return shell('الحضور والإجازات / Attendance register',company,'<p>الفترة: '+esc(v.from)+' إلى '+esc(v.to)+' · '+esc(v.summary.days)+' يوم · وقت العمل '+esc(v.summary.workMinutes)+' دقيقة</p>'+grid(attendanceHeaders,attendanceRows(v)));}
+export function hrProfilePrint(company,x){const p=x.profile,meta=[['رقم الموظف / Number',x.number],['الاسم / Name',p.name],['القسم / Department',p.department],['الوظيفة / Designation',p.designation],['المباشرة / Joined',x.joined],['الحالة / Status',statuses[p.status]],['الحالة في / As of',x.date]];if(p.endDate)meta.push(['إنهاء الخدمة / End',p.endDate]);const fields='<section class="meta">'+meta.map(([l,v])=>'<div><small>'+esc(l)+'</small><br><b dir="auto">'+esc(v)+'</b></div>').join('')+'</section>';
+const history=grid(['التاريخ','المراجعة','النوع','البيانات'],x.history.map(h=>[h.effective,h.revision,({Hire:'مباشرة',Update:'تحديث',End:'إنهاء'})[h.kind],h.kind==='End'?h.details.reason:[h.details.name,h.details.department,h.details.designation].join(' · ')]));
+const salary=x.canSalary?'<h3>التعويضات / Compensation</h3>'+grid(['السريان','الراتب الأساسي','البدلات'],x.compensation.map(r=>[r.effective,fmt(r.details.baseMinor),fmt(r.details.allowancesMinor)])):'';
+return shell('ملف الموظف / Employee profile',company,fields+'<h3>السجل الوظيفي / Employment history</h3>'+history+salary);}
