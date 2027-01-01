@@ -7,6 +7,7 @@ import {initializeWorkspace,saveCompany,saveParty,saveItem,issueInvoice,issueSup
 import {durableStore} from '../../src/do-store.mjs';
 import {commercialSalesPage} from '../../app/sales-query.mjs';
 import {inventoryDirectory,inventoryView} from '../../app/inventory-view.mjs';
+import {paymentVisibility} from '../../app/payment-view.mjs';
 export {default,DemoGate,DemoSession} from '../../app/worker.mjs';
 export class WorkspaceDirectory extends Directory {
  async fetch(r){
@@ -27,10 +28,14 @@ export class WorkspaceDirectory extends Directory {
 import {createBackupChallenge,configureMonthlyBackup,scheduleWorkspaceAlarm} from '../../app/monthly-backup-engine.mjs';
 export class OperationalWorkspace extends Workspace{
  async fetch(r){
-  if(['https://fixture/read-budget','https://fixture/inventory-budget','https://fixture/pos-budget','https://fixture/accounting-budget'].includes(r.url)){
-   const {tenant,login,filter,id}=await r.json(),a={tenant,login,role:'owner'},storage=this.ctx.storage;
+  if(['https://fixture/read-budget','https://fixture/inventory-budget','https://fixture/pos-budget','https://fixture/accounting-budget','https://fixture/payment-budget'].includes(r.url)){
+   const {tenant,login,filter,id,refs}=await r.json(),a={tenant,login,role:'owner'},storage=this.ctx.storage;
    const measured=op=>{let rowsRead=0,rowsWritten=0,statements=0;const execute=(sql,...args)=>{const cursor=storage.sql.exec(sql,...args),result=cursor.toArray();rowsRead+=cursor.rowsRead;rowsWritten+=cursor.rowsWritten;statements++;return result;};
     const value=op({run:execute,rows:execute,transaction:fn=>storage.transactionSync(fn)});return {value,rowsRead,rowsWritten,statements};};
+   if(r.url==='https://fixture/payment-budget'){
+    const actor={...a,roleProfile:{branchCodes:['MAIN'],viewModules:['sales','accounting'],operations:['state','allocated-payment','print'],costs:true,profits:true}};
+    const broad=measured(db=>refs.map(x=>paymentVisibility(db,actor).allows(x,'Customer'))),narrow=measured(db=>{const scope=paymentVisibility(db,actor,true);return refs.map(x=>scope.allows(x,'Customer'));});return Response.json({broad,narrow});
+   }
    if(r.url==='https://fixture/accounting-budget'){
     const v={source:'P',id},broad=measured(db=>{const company=workspaceAccountingView(db,a,{},true).company.legal_name;return {company,detail:workspaceAccountingDetail(db,a,v)};}),narrow=measured(db=>{const detail=workspaceAccountingDetail(db,a,v),company=db.rows('SELECT legal_name FROM w_company WHERE tenant=?',a.tenant)[0].legal_name;return {company,detail};});return Response.json({broad,narrow});
    }

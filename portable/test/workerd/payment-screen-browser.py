@@ -20,6 +20,9 @@ with sync_playwright() as p:
  page.get_by_role('button',name='سند صرف موزع',exact=True).click();f=page.locator('.payment-operation');f.locator('select[name=account]').select_option('1105');f.get_by_role('textbox',name='المبلغ المخصص '+purchase,exact=True).fill('10');f.get_by_role('button',name='اعتماد وترحيل').click();expect(page.get_by_text('تم الحفظ بنجاح',exact=True)).to_be_visible()
  page.get_by_role('button',name='سجل السندات',exact=True).click();page.locator('select[name=side]').select_option('All');page.get_by_role('button',name='عرض',exact=True).click();expect(page.locator('#screen .workspace-panel').filter(has=page.get_by_role('heading',name='السندات',exact=True)).locator('tbody tr')).to_have_count(5)
  page.get_by_role('button',name='فتح',exact=True).first.click();expect(page.get_by_role('heading',name='تفاصيل السند',exact=False)).to_be_visible()
+ page.get_by_role('button',name='معاينة السند',exact=True).click();frame=page.frame_locator('.payment-preview-card iframe');expect(frame.locator('body')).to_contain_text(page.locator('.inventory-document-id').inner_text());expect(page.get_by_role('heading',name='المستندات والبيانات المرتبطة')).to_be_visible()
+ page.get_by_role('button',name='توسيع',exact=True).click();expect(page.locator('.payment-preview-card.preview-expanded')).to_be_visible();page.get_by_role('button',name='إغلاق التوسيع',exact=True).press('Escape')
+ page.get_by_role('button',name='إغلاق المعاينة',exact=True).click();linked_id=page.locator('.payment-detail tbody tr').first.locator('td').first.inner_text();page.locator('.payment-detail tbody tr').first.get_by_role('button',name='معاينة',exact=True).click();expect(page.locator('.payment-preview-card')).to_be_visible();expect(page.frame_locator('.payment-preview-card iframe').locator('body')).to_contain_text(linked_id);page.get_by_role('button',name='إغلاق المعاينة',exact=True).click()
  with ctx.expect_page() as popup:page.get_by_role('button',name='طباعة السند',exact=True).click()
  printed=popup.value;printed.wait_for_load_state();printed.pdf(path='/tmp/next-payment-voucher.pdf',prefer_css_page_size=True);printed.close()
  page.get_by_role('button',name='إغلاق التفاصيل').click();page.get_by_role('button',name='الذمم وأعمارها').click();expect(page.get_by_role('heading',name='أعمار الذمم حسب تاريخ المستند')).to_be_visible()
@@ -27,8 +30,8 @@ with sync_playwright() as p:
  printed=popup.value;printed.wait_for_load_state();printed.pdf(path='/tmp/next-payment-aging.pdf',prefer_css_page_size=True);printed.close()
  expect(page.locator('#screen .insights')).to_have_count(1);page.screenshot(path='/tmp/next-payment-desktop.png',full_page=True);page.set_viewport_size({'width':390,'height':844});page.screenshot(path='/tmp/next-payment-mobile.png',full_page=True);assert page.evaluate('document.documentElement.scrollWidth <= innerWidth+1')
  page.set_viewport_size({'width':1440,'height':950});page.get_by_role('button',name='سجل السندات',exact=True).click();page.locator('select[name=side]').select_option('All');page.get_by_role('button',name='عرض',exact=True).click()
- row=page.locator('#screen .workspace-panel').filter(has=page.get_by_role('heading',name='السندات',exact=True)).locator('tbody tr').filter(has_text='PV-');row.get_by_role('button',name='فتح',exact=True).click();expect(page.get_by_role('heading',name='تصحيح السند المرحل')).to_be_visible()
- detail_id=row.locator('td').first.inner_text();page.locator('input[name=reason]').fill('خطأ في سند الصرف')
+ row=page.locator('#screen .workspace-panel').filter(has=page.get_by_role('heading',name='السندات',exact=True)).locator('tbody tr').filter(has_text='PV-');detail_id=row.locator('td').first.inner_text();row.get_by_role('button',name='فتح',exact=True).click();expect(page.get_by_role('heading',name='تصحيح السند المرحل')).to_be_visible()
+ page.locator('input[name=reason]').fill('خطأ في سند الصرف')
  page.remove_listener('dialog',accept_dialog);page.once('dialog',lambda d:d.dismiss());page.get_by_role('button',name='إغلاق التفاصيل').click();expect(page.locator('input[name=reason]')).to_have_value('خطأ في سند الصرف');page.on('dialog',accept_dialog)
 
  def lost_reversal(route):

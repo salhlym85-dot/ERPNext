@@ -26,10 +26,10 @@ export function paymentQuery(v,c){
  ok(['history','aging','compose'].includes(q.tab)&&['All','Customer','Supplier'].includes(q.side)&&typeof q.query==='string'&&q.query.length<=120&&(!q.party||key(q.party))&&iso(q.from)&&iso(q.to)&&q.from<=q.to&&iso(q.asOf)&&Number.isSafeInteger(q.page)&&q.page>=1&&q.page<=100000&&['All','Open','Credit','Settled','Receive','Pay','Allocation'].includes(q.status),'Invalid payment query');
  ok(q.tab!=='compose'||q.side!=='All'||!q.party,'Select customer or supplier for settlement');q.query=q.query.trim().toLowerCase();return q;
 }
-export function paymentVisibility(db,a){
+export function paymentVisibility(db,a,exact=false){
  const sides=['Customer','Supplier'].filter(x=>hasModule(a,x==='Customer'?'sales':'purchasing'));
- const scope=scopedBranch(a)?branchScopedReadStore(db,a):null;
- return {sides,allows:(id,kind)=>sides.includes(kind)&&(!scope||branchScopeAllows(a,businessDocumentBranches(scope,a,id)))};
+ const scope=scopedBranch(a)?(exact?db:branchScopedReadStore(db,a)):null,memo=new Map();
+ return {sides,allows:(id,kind)=>{if(!sides.includes(kind))return false;if(!scope)return true;if(!memo.has(id))memo.set(id,branchScopeAllows(a,businessDocumentBranches(scope,a,id)));return memo.get(id);}};
 }
 function voucherDirection(r){return r.kind==='Credit Allocation'?'Allocation':r.direction;}
 const names={'Payment Entry':'سند قبض صرف','Allocated Payment':'سند قبض صرف موزع','Credit Allocation':'تسوية تخصيص رصيد دائن','Credit Refund':'رد استرداد رصيد','Customer Advance':'دفعة مقدمة عميل','Supplier Advance':'دفعة مقدمة مورد','Payment Reversal':'تصحيح سند عكس إلغاء','Sales Invoice':'فاتورة مبيعات','Purchase Invoice':'فاتورة مشتريات','Sales Debit Note':'إشعار مدين','Purchase Debit Note':'إشعار مدين','Sales Credit Note':'إشعار دائن','Purchase Credit Note':'إشعار دائن','Sales Return':'مرتجع مبيعات','Purchase Return':'مرتجع مشتريات'};
