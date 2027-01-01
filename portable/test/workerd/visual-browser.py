@@ -43,7 +43,10 @@ with sync_playwright() as pw:
  if payment_row.count()==0:payment_row=page.locator('#screen tbody tr').filter(has_text='سند').first
  payid=payment_row.locator('td').first.inner_text();payment_row.get_by_role('button',name='فتح',exact=True).click();expect(page.get_by_role('heading',name='تفاصيل السند · '+payid,exact=True)).to_be_visible()
  go('sales');page.locator('#screen tbody tr').first.get_by_role('button',name='فتح',exact=True).click();expect(page.get_by_role('heading',name=invoice_id,exact=True)).to_be_visible()
- related=page.locator('.workspace-panel').filter(has=page.get_by_role('heading',name='المستندات المرتبطة',exact=True));related.get_by_role('button',name='فتح',exact=True).click();expect(page.get_by_role('heading',name='تفاصيل السند · '+payid,exact=True)).to_be_visible()
+ related=page.locator('.document-related');payrow=related.get_by_role('row').filter(has_text=payid);expect(payrow).to_have_count(1)
+ payrow.locator('[data-preview-record]').click();expect(page.locator('.document-preview-name')).to_have_text(payid)
+ expect(page.locator('.document-workbench')).to_have_attribute('data-document-id',invoice_id)
+ payrow.get_by_role('button',name='فتح',exact=True).click();expect(page.get_by_role('heading',name='تفاصيل السند · '+payid,exact=True)).to_be_visible()
  go('sales');page.locator('#screen tbody tr').first.get_by_role('button',name='فتح',exact=True).click();expect(page.get_by_role('heading',name=invoice_id,exact=True)).to_be_visible()
  for w in [1440,390]:capture('sales-detail',w)
  page.set_viewport_size({'width':1440,'height':900});go('sales');page.get_by_role('button',name='فاتورة جديدة').click()

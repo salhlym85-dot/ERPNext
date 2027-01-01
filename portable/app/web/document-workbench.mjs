@@ -18,14 +18,17 @@ export function mountDocumentWorkbench({root,d,panel,E,add,btn,section,table,mon
  const previewHead=E('div',null,'document-preview-head'),previewTitle=E('strong','معاينة المستند'),previewName=E('span',null,'document-preview-name'),frameArea=E('div',null,'document-preview-area'),toolbar=E('div',null,'document-preview-toolbar');
  previewHead.append(previewTitle,previewName);side.append(previewHead,toolbar,frameArea);grid.append(side);wrap.append(grid);
  let shown=selected;
+ const sideMode=d.kind.startsWith('Purchase')?'purchases':'sales';
+ function canOpen(r){const target=commercialRecordRoute(r.kind);return !!(target&&allow(target)||r.payment&&allow('payments')&&operation('state'));}
+ function openRecord(r){const target=commercialRecordRoute(r.kind),from={view:commercialRecordRoute(d.kind),id:d.id};if(target&&allow(target))return go(target,r.id,{relatedFrom:from});if(r.payment&&allow('payments')&&operation('state'))return go('payments',r.id,{tab:'history',side:sideMode==='purchases'?'Supplier':'Customer',query:r.id,from:r.date,to:r.date,page:1,commercialMode:sideMode,relatedFrom:from});}
+
  function selectRecord(r,focus=true){
   shown=r;onPreview(r.id);previewName.textContent=r.id;toolbar.replaceChildren();frameArea.replaceChildren();
   if(operation('print')){
    const iframe=E('iframe');iframe.title='معاينة '+r.id;iframe.setAttribute('sandbox','');iframe.src='/api/commercial-preview/'+encodeURIComponent(r.id);iframe.loading='eager';frameArea.append(iframe);
    toolbar.append(btn('فتح والطباعة',()=>window.open('/api/print/'+encodeURIComponent(r.id),'_blank','noopener')));
   }else frameArea.append(E('p','المعاينة الطباعية غير متاحة وفق صلاحيات الحساب.'));
-  const target=commercialRecordRoute(r.kind);
-  if(r.id!==d.id&&target&&allow(target))toolbar.append(btn('فتح بيانات المستند',()=>void go(target,r.id,{relatedFrom:{view:commercialRecordRoute(d.kind),id:d.id}}),true));
+  if(r.id!==d.id&&canOpen(r))toolbar.append(btn('فتح بيانات المستند',()=>void openRecord(r),true));
   if(r.id!==d.id)toolbar.append(btn('معاينة المستند الحالي',()=>selectRecord(current)));
   if(focus){const bounds=side.getBoundingClientRect();if(bounds.top<75||bounds.top>innerHeight-180)side.scrollIntoView({block:'start',behavior:'smooth'});}
   for(const b of wrap.querySelectorAll('[data-preview-record]')){const active=b.dataset.previewRecord===shown.id;b.setAttribute('aria-pressed',String(active));b.classList.toggle('active',active);}
@@ -39,7 +42,7 @@ export function mountDocumentWorkbench({root,d,panel,E,add,btn,section,table,mon
  function renderRows(){
   const q=filter.value.trim().toLowerCase(),matching=records.filter(r=>[r.id,kind[r.kind]??r.kind,r.party].join(' ').toLowerCase().includes(q)),pages=Math.max(1,Math.ceil(matching.length/8));page=Math.min(page,pages);
   const rows=table(['المستند','النوع','التاريخ','الإجمالي',''],matching.slice((page-1)*8,page*8).map(r=>{const action=btn(r.id,()=>selectRecord(r));action.dataset.previewRecord=r.id;action.className='document-reference';action.setAttribute('aria-pressed',String(shown.id===r.id));action.classList.toggle('active',shown.id===r.id);
-   const controls=E('div',null,'actions document-linked-actions');controls.append(btn('معاينة',()=>selectRecord(r)));const target=commercialRecordRoute(r.kind);if(r.id!==d.id&&target&&allow(target))controls.append(btn('فتح',()=>void go(target,r.id,{relatedFrom:{view:commercialRecordRoute(d.kind),id:d.id}})));
+   const controls=E('div',null,'actions document-linked-actions');controls.append(btn('معاينة',()=>selectRecord(r)));if(r.id!==d.id&&canOpen(r))controls.append(btn('فتح',()=>void openRecord(r)));
    return [action,kind[r.kind]??r.kind,r.date,money(r.totalMinor),controls];}));
   listArea.replaceChildren(rows);paging.replaceChildren(btn('السابق · المرتبطات',()=>{page--;renderRows();}),E('small',matching.length+' مستند · '+page+' / '+pages),btn('التالي · المرتبطات',()=>{page++;renderRows();}));paging.firstChild.disabled=page===1;paging.lastChild.disabled=page===pages;paging.hidden=pages===1;
  }
