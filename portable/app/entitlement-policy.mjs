@@ -6,7 +6,7 @@ const require=(v)=>{if(!v)throw Error('Permission denied');};
 const scopes={
  accounting:['account','journal'],
  bank:['bank-state','bank-import','bank-allocate','bank-release'],
- expenses:['expense','expense-reverse','expenses','claim-submit','claim-decide','claim-pay','claim-void','claim-read'],
+ expenses:['expense','expense-reverse','expenses','claim-submit','claim-decide','claim-pay','claim-pay-reverse','claim-void','claim-read','expense-attach','claim-attach','expense-attachment'],
  hr:['hr-hire','hr-profile','hr-compensation','hr-read','attendance','attendance-batch','attendance-read'],
  payroll:['payroll-preview','payroll-post','payroll-pay','payroll-void','payroll-read'],
  assets:['assets','asset-register','asset-depreciate','asset-dispose'],
@@ -20,7 +20,7 @@ const scopes={
 };
 const fixed=new Map(Object.entries(scopes).flatMap(([module,routes])=>routes.map(route=>[route,module])));
 const common=new Set(['state','company','settings-read','settings-save','settings-history','message-send','message-mark','messages','note-create','note-revise','notes','notifications','notification-mark','confirmation-list','confirmation-create','confirmation-response','restore','export','branches','branch-create','branch-revise','branch-warehouse']);
-const reads=new Set(['state','settings-read','settings-history','messages','notes','notifications','confirmation-list','export','print','expenses','bank-state','hr-read','attendance-read','payroll-preview','payroll-read','claim-read','assets','project-report','task-read','time-read','rental-read','manufacturing-read','pos-read','pos-carts','branches','branch-stock']);
+const reads=new Set(['state','settings-read','settings-history','messages','notes','notifications','confirmation-list','export','print','expenses','bank-state','hr-read','attendance-read','payroll-preview','payroll-read','claim-read','expense-attachment','assets','project-report','task-read','time-read','rental-read','manufacturing-read','pos-read','pos-carts','branches','branch-stock']);
 const product=['sales','purchasing','pos','inventory','rental','manufacturing'];
 const allowed=(a,m)=>(!a.entitlement?.managed||a.entitlement.modules.includes(m))&&(!a.roleProfile||a.roleProfile.viewModules.includes(m)&&(a.roleProfile.costs||['sales','pos','inventory'].includes(m)));
 export function hasModule(a,m){return allowed(a,m);}
@@ -48,7 +48,7 @@ export function moduleForDocument(db,a,id){
  if(id.startsWith('BOM-')||id.startsWith('WO-'))return 'manufacturing';
  if(id.startsWith('RCN-'))return 'rental';
  if(id.startsWith('SLIP:'))return 'payroll';
- for(const [table,module] of [['a_asset','assets'],['a_asset_event','assets'],['h_claim','expenses'],['h_claim_payment','expenses'],['h_claim_void','expenses'],['e_expense','expenses'],['e_reversal','expenses']]){
+ for(const [table,module] of [['a_asset','assets'],['a_asset_event','assets'],['h_claim','expenses'],['h_claim_payment','expenses'],['h_claim_payment_reversal','expenses'],['h_claim_void','expenses'],['e_expense','expenses'],['e_reversal','expenses']]){
   if(db.rows('SELECT 1 FROM '+table+' WHERE tenant=? AND id=?',a.tenant,id).length)return module;
  }
  return tradeModule(db,a,id)??docModule(db,a,id);

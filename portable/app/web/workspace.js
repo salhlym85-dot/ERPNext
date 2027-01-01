@@ -1,11 +1,11 @@
-import {newExpenseUI,expenseQueryFor,renderExpenseScreen,resetExpenseUI} from './expense-screen.mjs?v=1';
+import {newExpenseUI,expenseQueryFor,renderExpenseScreen,resetExpenseUI} from './expense-screen.mjs?v=3';
 import {newPaymentUI,paymentQueryFor,renderPaymentScreen,clearPaymentDraft} from './payment-screen.mjs?v=2';
 import {renderBankScreen} from './bank-screen.mjs?v=2';
 import {newAccountingUI,accountingQueryFor,renderAccountingScreen} from './accounting-screen.mjs?v=3';
 import {newPOSUI,renderPOSScreen} from "./pos-screen.mjs?v=2";
 import {renderInventoryScreen,newInventoryUI,inventoryQueryFor} from './inventory-screen.mjs?v=1';
 'use strict';
-import {submissionCoordinator,FISCAL_PATHS} from './submission-state.mjs?v=fiscal11';
+import {submissionCoordinator,FISCAL_PATHS} from './submission-state.mjs?v=fiscal12';
 import {modules,tradeTypes,tradeStatus,overview} from './overview.mjs';
 const $=id=>document.getElementById(id),root=$('screen');
 const E=(tag,text,cls)=>{const n=document.createElement(tag);if(text!==undefined&&text!==null)n.textContent=text;if(cls)n.className=cls;return n;};
@@ -139,7 +139,7 @@ function home(){
  const period=data.from?data.from+' — '+data.to:'جميع الفترات المسجلة';
  const dashboard=E('section',null,'home-dashboard');dashboard.append(add(E('div',null,'home-dashboard-head'),add(E('div'),E('h2','نظرة على الأعمال'),E('p',period+' · الأعداد والقيم من السجلات المصرح بها فقط')),scope));
  const cards=E('div',null,'home-metrics home-summary-grid');
- for(const x of data.cards.filter(c=>allow(c.view))){const b=btn('',()=>void go(x.view));b.className='home-metric';b.append(add(E('span',null,'home-metric-copy'),E('span',x.label),E('strong',String(x.count)),E('small',x.catalog?'كل السجلات':x.amountMinor===undefined?'في النطاق المحدد':x.amountMinor===null?'تعذر جمع الإجمالي':money(x.amountMinor)+' · إجمالي الفواتير قبل المرتجعات')));cards.append(b);}
+ for(const x of data.cards.filter(c=>allow(c.view))){const b=btn('',()=>void go(x.view));b.className='home-metric';b.append(add(E('span',null,'home-metric-copy'),E('span',x.label),E('strong',x.view==='expenses'?money(x.amountMinor):String(x.count)),E('small',x.view==='expenses'?'صافي القيود في النطاق المحدد':x.catalog?'كل السجلات':x.amountMinor===undefined?'في النطاق المحدد':x.amountMinor===null?'تعذر جمع الإجمالي':money(x.amountMinor)+' · إجمالي الفواتير قبل المرتجعات')));cards.append(b);}
  if(cards.children.length)dashboard.append(cards);
  const recent=E('div',null,'home-recent');recent.append(E('h3','أحدث المستندات'),E('p','إفتح المستند مباشرة من سجله الأصلي.'));
  if(!data.recent.length)recent.append(E('p','لا توجد مستندات في النطاق المحدد.','home-empty'));
@@ -403,7 +403,7 @@ function backupPanel(recover=false){
   return section('استعادة نسخة محفوظة',E('p','الاستعادة لمساحة جديدة فارغة فقط، ولا تستبدل أي بيانات. لن تتغير بيانات الحساب والمستخدمين، ولا يُستعاد مفتاح الدخول. يدعم الاستيراد المرحلي حتى 16 ميغابايت من البيانات غير المشفرة، ويمكن إعادة المحاولة دون تكرار السجلات.'),status,form([file,pass],async(_,f)=>{
    if(busy)return;busy=true;const b=f.querySelector('button[type=submit]');b.disabled=true;
    try{const {uploadRecoveryArchive,RESTORE_MAX_ENCRYPTED}=await import('/restore-client.mjs');const chosen=f.elements.archive.files[0];if(!chosen||chosen.size>RESTORE_MAX_ENCRYPTED)throw Error('حجم ملف الاستعادة يتجاوز الحد الحالي');status.textContent='جارٍ فك التشفير والتحقق من البيانات…';
-    const {decryptWorkspaceArchive}=await import('/archive-crypto.mjs?v=49'),raw=await decryptWorkspaceArchive(await chosen.text(),passInput.value);passInput.value='';
+    const {decryptWorkspaceArchive}=await import('/archive-crypto.mjs?v=51'),raw=await decryptWorkspaceArchive(await chosen.text(),passInput.value);passInput.value='';
     const result=await uploadRecoveryArchive(raw,api,(done,total)=>{status.textContent='جارٍ نقل أجزاء النسخة والتحقق منها: '+done+' / '+total;});status.textContent='تمت الاستعادة بنجاح. جارٍ تحديث الشاشة…';try{await load();}catch{nonFiscalRefresh=true;showPending();status.textContent='تمت الاستعادة بنجاح، لكن تعذر تحديث الشاشة. استخدم زر التحديث، ولا تُعد الاستيراد.';return;}view='home';message='تمت الاستعادة والتحقق من '+result.result.restored+' مستند؛ لم تتغير مساحة المصدر';draw();
    }catch(e){status.textContent='تعذرت الاستعادة: '+e.message;}finally{passInput.value='';busy=false;b.disabled=false;}
   },'استعادة والتحقق'),btn('إلغاء جلسة استعادة معلقة',async()=>{if(busy||!confirm('إلغاء الأجزاء المرفوعة من محاولة الاستعادة فقط؟ لن تحذف هذه العملية أي بيانات أعمال.'))return;try{await api('restore-stage-abort',{});status.textContent='تم إلغاء جلسة الاستعادة المعلقة.';}catch(e){status.textContent='تعذر إلغاء الجلسة: '+e.message;}}));
@@ -412,7 +412,7 @@ function backupPanel(recover=false){
  return section('نسخة احتياطية مشفرة',E('p','تحفظ جميع سجلات هذه المساحة دون مفاتيح الدخول. التشفير على متصفحك؛ احتفظ بعبارة الحماية والملف في مكانين آمنين. الاستعادة المرحلية إلى حساب مالك جديد فارغ متاحة للنسخ حتى 16 ميغابايت.'),status,form([pass,repeat],async(v,f)=>{
   if(busy)return;busy=true;const b=f.querySelector('button[type=submit]');b.disabled=true;
   try{if(v.passphrase!==v.repeat)throw Error('عبارتا الحماية غير متطابقتين');status.textContent='جارٍ إعداد النسخة والتحقق…';const res=await fetch('/api/export');if(!res.ok)throw Error('تعذر تصدير البيانات');
-   const raw=await res.text(),{encryptWorkspaceArchive}=await import('/archive-crypto.mjs?v=49'),encrypted=await encryptWorkspaceArchive(raw,v.passphrase),url=URL.createObjectURL(new Blob([encrypted],{type:'application/json'}));const link=E('a');link.href=url;link.download='NEXT-'+new Date().toISOString().slice(0,10)+'.nextbackup';document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),2000);status.textContent='تم إعداد النسخة المشفرة وتنزيلها. احتفظ بها وعبارة الحماية.';
+   const raw=await res.text(),{encryptWorkspaceArchive}=await import('/archive-crypto.mjs?v=51'),encrypted=await encryptWorkspaceArchive(raw,v.passphrase),url=URL.createObjectURL(new Blob([encrypted],{type:'application/json'}));const link=E('a');link.href=url;link.download='NEXT-'+new Date().toISOString().slice(0,10)+'.nextbackup';document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),2000);status.textContent='تم إعداد النسخة المشفرة وتنزيلها. احتفظ بها وعبارة الحماية.';
   }catch(e){status.textContent='تعذر إنشاء النسخة: '+e.message;}finally{passInput.value='';repeat.querySelector('input').value='';busy=false;b.disabled=false;}
  },'تنزيل نسخة مشفرة'));
 }

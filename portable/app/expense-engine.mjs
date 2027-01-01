@@ -8,7 +8,7 @@ const txt=(v,max)=>typeof v==='string'&&v.trim()===v&&v.length>0&&v.length<=max&
 const exact=(v,keys)=>v&&typeof v==='object'&&!Array.isArray(v)&&Object.keys(v).length===keys.length&&keys.every(k=>Object.hasOwn(v,k));
 const amt=n=>Number.isSafeInteger(n)&&n>0&&n<=1e12;
 export function planDirectExpense(v,getAccount){
- ok(exact(v,['requestId','date','payee','reference','memo','account','lines','taxTreatment'])&&validId(v.requestId)&&date(v.date)&&txt(v.payee,120)&&txt(v.reference,120)&&txt(v.memo,120)&&validId(v.account)&&v.taxTreatment==='gross-no-input-vat'&&Array.isArray(v.lines)&&v.lines.length>0&&v.lines.length<=50,'Invalid direct expense');
+ ok(exact(v,['requestId','date','payee','reference','memo','account','lines','taxTreatment',...(v?.corrects!==undefined?['corrects']:[])])&&(v.corrects===undefined||validId(v.corrects))&&validId(v.requestId)&&date(v.date)&&txt(v.payee,120)&&txt(v.reference,120)&&txt(v.memo,120)&&validId(v.account)&&v.taxTreatment==='gross-no-input-vat'&&Array.isArray(v.lines)&&v.lines.length>0&&v.lines.length<=50,'Invalid direct expense');
  ok(('Expense: '+v.payee+' | '+v.reference+' | '+v.memo).length<=256,'Expense description too long');
  const payment=getAccount(v.account);ok(payment?.active===1&&payment.root==='Asset'&&['cash','bank'].includes(payment.control),'Invalid expense payment account');
  let total=0;const seen=new Set(),lines=v.lines.map(l=>{
@@ -20,7 +20,7 @@ export function planDirectExpense(v,getAccount){
  // Normalized receipt identity prevents trivial repeated receipt entry.
  // An external bill and its separate payment belong to the purchase path.
  const receiptKey=JSON.stringify([v.payee.normalize('NFKC').toLowerCase().replace(/\s+/g,' '),v.reference.normalize('NFKC').toLowerCase().replace(/\s+/g,' ')]);
- return {total,receiptKey,lines};
+ return {total,receiptKey:v.corrects?JSON.stringify([...JSON.parse(receiptKey),v.corrects]):receiptKey,lines};
 }
 
 import {postGeneralJournal,readJournal} from './accounting-engine.mjs';
@@ -32,7 +32,8 @@ const schema=[
  ...['e_expense','e_reversal'].flatMap(t=>["CREATE TRIGGER IF NOT EXISTS "+t+"_update BEFORE UPDATE ON "+t+" BEGIN SELECT RAISE(ABORT,'Immutable expense'); END","CREATE TRIGGER IF NOT EXISTS "+t+"_delete BEFORE DELETE ON "+t+" BEGIN SELECT RAISE(ABORT,'Immutable expense'); END"])
 ];
 const canonical=v=>JSON.stringify(Array.isArray(v)?v.map(x=>JSON.parse(canonical(x))):v&&typeof v==='object'?Object.fromEntries(Object.keys(v).sort().map(k=>[k,JSON.parse(canonical(v[k]))])):v);
-export function initializeExpenses(db){db.transaction(()=>{for(const sql of schema)db.run(sql);});}
+const correctionGuard="CREATE TRIGGER IF NOT EXISTS e_expense_corrects_guard BEFORE INSERT ON e_expense WHEN json_type(NEW.input,'$.corrects') IS NOT NULL AND NOT EXISTS(SELECT 1 FROM e_expense e JOIN e_reversal r ON r.tenant=e.tenant AND r.original=e.id WHERE e.tenant=NEW.tenant AND e.id=json_extract(NEW.input,'$.corrects') AND json_extract(NEW.receipt_key,'$[0]')=json_extract(e.receipt_key,'$[0]') AND json_extract(NEW.receipt_key,'$[1]')=json_extract(e.receipt_key,'$[1]') AND json_extract(NEW.receipt_key,'$[2]')=e.id AND json_extract(NEW.input,'$.date')>=json_extract(r.input,'$.date')) BEGIN SELECT RAISE(ABORT,'Invalid linked expense correction'); END";
+export function initializeExpenses(db){db.transaction(()=>{for(const sql of schema)db.run(sql);db.run(correctionGuard);db.run("CREATE UNIQUE INDEX IF NOT EXISTS e_expense_single_successor ON e_expense(tenant,json_extract(input,'$.corrects')) WHERE json_type(input,'$.corrects')='text'");});}
 function auth(a){ok(a&&validId(a.tenant)&&a.capabilities?.includes('expense:post'),'Permission denied');}
 const getAccount=(db,a,id)=>db.rows('SELECT * FROM g_account WHERE tenant=? AND code=?',a.tenant,id)[0];
 export function expenseJournalCommand(v,p){return {requestId:v.requestId,kind:'Manual Journal',date:v.date,memo:'Expense: '+v.payee+' | '+v.reference+' | '+v.memo,lines:p.lines,original:null};}
@@ -43,10 +44,11 @@ export function postDirectExpense(db,a,v){
   const p=planDirectExpense(v,id=>getAccount(db,a,id)),input=canonical(v);
   const old=db.rows('SELECT * FROM e_expense WHERE tenant=? AND request=?',a.tenant,v.requestId)[0];
   if(old){ok(old.input===input,'Expense request conflict');return {...old,replayed:true};}
+  if(v.corrects){const source=db.rows('SELECT e.receipt_key,r.input reversal FROM e_expense e JOIN e_reversal r ON r.tenant=e.tenant AND r.original=e.id WHERE e.tenant=? AND e.id=?',a.tenant,v.corrects)[0];ok(source&&JSON.parse(source.receipt_key).slice(0,2).join('\u0000')===JSON.parse(p.receiptKey).slice(0,2).join('\u0000')&&v.date>=JSON.parse(source.reversal).date&&!db.rows("SELECT 1 FROM e_expense WHERE tenant=? AND json_extract(input,'$.corrects')=?",a.tenant,v.corrects).length,'Invalid linked expense correction');}
   ok(!db.rows('SELECT 1 FROM e_expense WHERE tenant=? AND receipt_key=?',a.tenant,p.receiptKey).length,'Duplicate expense receipt');
   if(db.rows("SELECT 1 FROM sqlite_master WHERE type='table' AND name='h_claim'").length)ok(!db.rows('SELECT 1 FROM h_claim WHERE tenant=? AND receipt_key=?',a.tenant,p.receiptKey).length,'Duplicate expense receipt');
   if(db.rows("SELECT 1 FROM sqlite_master WHERE type='table' AND name='a_asset'").length)ok(!db.rows('SELECT 1 FROM a_asset WHERE tenant=? AND receipt_key=?',a.tenant,p.receiptKey).length,'Duplicate asset or expense receipt');
-  const j=postGeneralJournal({...db,transaction:f=>f()},a,expenseJournalCommand(v,p));ok(!j.replayed,'Expense journal request conflict');
+  ok(v.date>=a.openFrom&&v.date<=a.openTo,'Posting period is not open');const j=postGeneralJournal({...db,transaction:f=>f()},a,expenseJournalCommand(v,p));ok(!j.replayed,'Expense journal request conflict');
   const company=db.rows('SELECT legal_name FROM w_company WHERE tenant=?',a.tenant)[0]?.legal_name;ok(txt(company,120),'Missing expense company snapshot');
   db.run('INSERT INTO e_expense VALUES(?,?,?,?,?,?,?,?,?)',a.tenant,j.id,v.requestId,p.receiptKey,input,canonical(p),company,a.login,j.created);
   return {...db.rows('SELECT * FROM e_expense WHERE tenant=? AND id=?',a.tenant,j.id)[0],replayed:false};
@@ -59,7 +61,7 @@ export function reverseDirectExpense(db,a,v){
   if(old){ok(old.input===input,'Expense reverse request conflict');return {...old,replayed:true};}
   const expense=db.rows('SELECT * FROM e_expense WHERE tenant=? AND id=?',a.tenant,v.original)[0];ok(expense,'Unknown direct expense');
   ok(!db.rows('SELECT 1 FROM e_reversal WHERE tenant=? AND original=?',a.tenant,v.original).length,'Expense already reversed');
-  const j=postGeneralJournal({...db,transaction:f=>f()},a,expenseReversalCommand(v));ok(!j.replayed,'Expense reversal journal conflict');
+  ok(v.date>=a.openFrom&&v.date<=a.openTo,'Posting period is not open');const j=postGeneralJournal({...db,transaction:f=>f()},a,expenseReversalCommand(v));ok(!j.replayed,'Expense reversal journal conflict');
   db.run('INSERT INTO e_reversal VALUES(?,?,?,?,?,?,?)',a.tenant,j.id,v.original,v.requestId,input,a.login,j.created);
   return {...db.rows('SELECT * FROM e_reversal WHERE tenant=? AND id=?',a.tenant,j.id)[0],replayed:false};
  });

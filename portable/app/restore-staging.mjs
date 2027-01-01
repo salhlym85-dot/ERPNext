@@ -1,3 +1,4 @@
+import {verifyExpenseArchiveAttachments} from './expense-attachments.mjs';
 import {verifyArchivePayload,ARCHIVE_MAX_BYTES,ARCHIVE_CHUNK_BYTES} from './web/archive-crypto.mjs';
 // The codec and the staged receiver share a single plaintext bound. Each
 // upload is independently bounded and replayable; only commit mutates ERP rows.
@@ -27,7 +28,7 @@ export function putRestoreChunk(db,a,v,now=Date.now()){
 export async function commitRestoreStage(db,a,v,restore,now=Date.now()){
  owner(a);ok(exact(v,['stage'])&&uuid(v.stage),'Invalid restore stage identifier');init(db);const r=same(current(db,a),a,v.stage,now);if(r.completed!==null)return {result:JSON.parse(r.completed),replayed:true};
  const parts=db.rows('SELECT part,data FROM w_restore_chunk WHERE tenant=? AND stage=? ORDER BY part',a.tenant,r.stage);ok(parts.length===r.parts&&parts.every((x,i)=>x.part===i),'Missing restore chunks');const bytes=new Uint8Array(r.size);let offset=0;for(const part of parts){const raw=atob(part.data);for(let i=0;i<raw.length;i++)bytes[offset+i]=raw.charCodeAt(i);offset+=raw.length;}ok(offset===r.size&&await hash(bytes)===r.digest,'Invalid restore stage integrity');
- const archive=await verifyArchivePayload(new TextDecoder('utf-8',{fatal:true}).decode(bytes));
+ const archive=await verifyArchivePayload(new TextDecoder('utf-8',{fatal:true}).decode(bytes));await verifyExpenseArchiveAttachments(archive.payload);
  // Recheck the manifest under the same transaction as the full deterministic
  // replay and receipt. No financial write is committed if replay fails.
  return db.transaction(()=>{const latest=same(current(db,a),a,v.stage,now);ok(latest.digest===r.digest&&latest.size===r.size,'Invalid restore stage changed');if(latest.completed!==null)return {result:JSON.parse(latest.completed),replayed:true};const result=restore(tx(db),a,archive.payload);db.run('UPDATE w_restore_stage SET completed=? WHERE tenant=? AND stage=?',JSON.stringify(result),a.tenant,r.stage);db.run('DELETE FROM w_restore_chunk WHERE tenant=? AND stage=?',a.tenant,r.stage);return {result,replayed:false};});

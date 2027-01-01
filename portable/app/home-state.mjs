@@ -20,7 +20,8 @@ export function homeProjection(state,input={},now=Date.now()){
  if(purchases)cards.push({view:'purchases',label:'فواتير المشتريات',count:purchaseInvoices.length,amountMinor:safeSum(purchaseInvoices)});
  if(inventory)cards.push({view:'inventory',label:'الأصناف',count:state.items.length,catalog:true});
  if(contacts)cards.push({view:'contacts',label:'الجهات',count:state.parties.length,catalog:true});
+ if(financial&&permit('expenses')&&!Array.isArray(profile?.branchCodes)&&state.expenseHome?.scope===scope)cards.push({view:'expenses',label:state.expenseHome.claimsVisible?'صافي المصروفات':'صافي المصروفات المباشرة',amountMinor:state.expenseHome.amountMinor});
  if(accounting)cards.push({view:'accounting',label:'حسابات بحركة',count:state.ledger.length,catalog:true});
- const {items,parties,warehouses,documents,commercial,ledger,stocks,chart,journals,reservations,inventoryCounts,accounts,posHome,...base}=state;
+ const {items,parties,warehouses,documents,commercial,ledger,stocks,chart,journals,reservations,inventoryCounts,accounts,posHome,expenseHome,...base}=state;
  return {...base,home:{scope,from,to,cards,recent:list(filtered).slice(0,6)},items:[],parties:[],warehouses:[],documents:[],commercial:[],ledger:[],stocks:[],chart:[],journals:[],reservations:[],inventoryCounts:[],accounts:[]};
 }
