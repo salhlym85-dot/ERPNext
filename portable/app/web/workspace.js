@@ -1,23 +1,4 @@
-import {commercialListWorkspace} from './commercial-list-view.mjs';
-import {printSettingsPanel,addDocumentPrintFields,emptyDetails} from './print-settings.mjs?v=2';
 import {navigationDomains,commercialParent,primaryModule,commercialStages} from './workspace-navigation.mjs?v=2';
-import {mountDocumentWorkbench} from './document-workbench.mjs?v=3';
-import {newReportsUI,reportQueryFor,renderReportsScreen} from './reports-screen.mjs?v=3';
-import {newDocumentsUI,documentsQueryFor,renderDocumentsScreen} from './documents-screen.mjs?v=1';
-import {newApprovalsUI,resetApprovalsUI,approvalsQueryFor,renderApprovalsScreen} from './approvals-screen.mjs?v=1';
-import {newManufacturingUI,resetManufacturingUI,manufacturingQueryFor,manufacturingDetailQuery,renderManufacturingScreen} from './manufacturing-screen.mjs?v=2';
-import {newRentalUI,resetRentalUI,rentalQueryFor,rentalDetailQuery,renderRentalScreen} from './rental-screen.mjs?v=4';
-import {newAssetUI,resetAssetUI,assetQueryFor,assetDetailQuery,renderAssetScreen} from './asset-screen.mjs?v=3';
-import {newProjectUI,resetProjectUI,projectQueryFor,projectDetailQuery,renderProjectScreen} from './project-screen.mjs?v=9';
-import {preferencesPanel,settingsNavigation,branchesPanel,rolesPanel,monthlyBackupPanel,membersPanel} from './settings-screen.mjs?v=4';
-import {newPayrollUI,payrollQueryFor,renderPayrollScreen,resetPayrollUI} from './payroll-screen.mjs?v=5';
-import {newHRUI,hrQueryFor,renderHRScreen,resetHRUI} from './hr-screen.mjs?v=6';
-import {newExpenseUI,expenseQueryFor,renderExpenseScreen,resetExpenseUI} from './expense-screen.mjs?v=5';
-import {newPaymentUI,paymentQueryFor,renderPaymentScreen,clearPaymentDraft} from './payment-screen.mjs?v=4';
-import {renderBankScreen} from './bank-screen.mjs?v=3';
-import {newAccountingUI,accountingQueryFor,renderAccountingScreen} from './accounting-screen.mjs?v=7';
-import {newPOSUI,renderPOSScreen} from "./pos-screen.mjs?v=5";
-import {renderInventoryScreen,newInventoryUI,inventoryQueryFor} from './inventory-screen.mjs?v=2';
 'use strict';
 import {submissionCoordinator,FISCAL_PATHS} from './submission-state.mjs?v=fiscal17';
 import {modules,tradeTypes,tradeStatus,overview} from './overview.mjs';
@@ -33,7 +14,7 @@ const money=n=>n==null?'—':new Intl.NumberFormat('en-SA',{style:'currency',cur
 const labels={home:'الرئيسية',...Object.fromEntries(modules.map(([key,label])=>[key,label]))};
 const kind={Manufacturing:'أمر إنتاج',BOM:'قائمة مواد',Rental:'عقد تأجير',RentalUnit:'معدة تأجير',Asset:'أصل ثابت',Project:'مشروع','Sales Invoice':'فاتورة مبيعات','Purchase Invoice':'فاتورة مشتريات','Sales Return':'مرتجع مبيعات','Purchase Return':'مرتجع مشتريات','Sales Credit Note':'إشعار دائن','Sales Debit Note':'إشعار مدين','Purchase Credit Note':'إشعار دائن من المورد','Purchase Debit Note':'إشعار مدين من المورد','Delivery Note':'إذن تسليم','Delivery Return':'مرتجع تسليم','Purchase Receipt':'إذن استلام','Purchase Receipt Return':'مرتجع استلام','Supplier Advance':'دفعة مقدمة لمورد','Allocated Payment':'سند موزع','Credit Allocation':'تسوية رصيد دائن','Credit Refund':'استرداد رصيد دائن','Customer Advance':'دفعة مقدمة','Payment Reversal':'تصحيح سند','Payment Entry':'سند قبض'};
 const roles={owner:'مالك المنشأة',accountant:'محاسب',sales:'موظف مبيعات',purchasing:'موظف مشتريات',viewer:'عرض فقط'};
-const accountingUI=newAccountingUI(),paymentUI=newPaymentUI(),expenseUI=newExpenseUI(),hrUI=newHRUI(),payrollUI=newPayrollUI(),projectUI=newProjectUI(),assetUI=newAssetUI(),rentalUI=newRentalUI(),manufacturingUI=newManufacturingUI(),approvalsUI=newApprovalsUI(),documentsUI=newDocumentsUI(),reportsUI=newReportsUI();
+const accountingUI={},paymentUI={},expenseUI={},hrUI={},payrollUI={},projectUI={},assetUI={},rentalUI={},manufacturingUI={},approvalsUI={},documentsUI={},reportsUI={};
 let state,view='home',draft=null,detail=null,message='',busy=false,noticeGeneration=0,loading=false,coordinator=null,completion=null,storageProblem=false,nonFiscalRefresh=false,capacityInfo=null,capacityLoading=false,capacityCheckedAt=0,capacityActor=null,settingsOverride=null,settingsDirtyForms=new Set(),settingsFormBaseline=new WeakMap(),queuedNavigation=null,sessionEnding=false,homeScope='period',searchGeneration=0,searchTimer=null;
 let commercialPaymentContext=null,documentTrail=[],documentPreview=null;
 let salesUI={kind:'All',status:'All',query:'',party:'',from:'',to:'',page:1,epoch:0,timer:null};
@@ -41,7 +22,31 @@ let purchaseUI={...salesUI};
 const salesQuery=(purchase=false)=>{const u=purchase?purchaseUI:salesUI;return {...Object.fromEntries(['kind','status','query','from','to','page'].map(k=>[k,u[k]])),...(u.party?{party:u.party}:{})};};
 const tradeUI={quotes:{query:'',from:'',to:'',page:1,epoch:0,timer:null},salesOrders:{query:'',from:'',to:'',page:1,epoch:0,timer:null},purchaseOrders:{query:'',from:'',to:'',page:1,epoch:0,timer:null}};
 const tradeQuery=v=>({kind:tradeTypes[v],...Object.fromEntries(['query','from','to','page'].map(k=>[k,tradeUI[v][k]]))});
-let inventoryUI=newInventoryUI();let posUI=newPOSUI();
+let inventoryUI={};let posUI={};
+// Initial launcher does not import operational modules. Once a module is
+// opened, its code and UI state stay attached for the session. Failed imports
+// are retryable and never display a half-initialized screen.
+let commercialListWorkspace,printSettingsPanel,addDocumentPrintFields,emptyDetails,mountDocumentWorkbench,newReportsUI,reportQueryFor,renderReportsScreen,newDocumentsUI,documentsQueryFor,renderDocumentsScreen,newApprovalsUI,resetApprovalsUI,approvalsQueryFor,renderApprovalsScreen,newManufacturingUI,resetManufacturingUI,manufacturingQueryFor,manufacturingDetailQuery,renderManufacturingScreen,newRentalUI,resetRentalUI,rentalQueryFor,rentalDetailQuery,renderRentalScreen,newAssetUI,resetAssetUI,assetQueryFor,assetDetailQuery,renderAssetScreen,newProjectUI,resetProjectUI,projectQueryFor,projectDetailQuery,renderProjectScreen,preferencesPanel,settingsNavigation,branchesPanel,rolesPanel,monthlyBackupPanel,membersPanel,newPayrollUI,payrollQueryFor,renderPayrollScreen,resetPayrollUI,newHRUI,hrQueryFor,renderHRScreen,resetHRUI,newExpenseUI,expenseQueryFor,renderExpenseScreen,resetExpenseUI,newPaymentUI,paymentQueryFor,renderPaymentScreen,clearPaymentDraft,newAccountingUI,accountingQueryFor,renderAccountingScreen,renderBankScreen,newPOSUI,renderPOSScreen,renderInventoryScreen,newInventoryUI,inventoryQueryFor;
+const screenImports={
+commercial:async suffix=>{const [l,w]=await Promise.all([import('./commercial-list-view.mjs?v=lazy1'+suffix),import('./document-workbench.mjs?v=lazy1'+suffix)]);commercialListWorkspace=l.commercialListWorkspace;mountDocumentWorkbench=w.mountDocumentWorkbench;},
+print:async suffix=>{const m=await import('./print-settings.mjs?v=lazy1'+suffix);({printSettingsPanel,addDocumentPrintFields,emptyDetails}=m);},reports:async suffix=>{const m=await import('./reports-screen.mjs?v=lazy1'+suffix);({newReportsUI,reportQueryFor,renderReportsScreen}=m);Object.assign(reportsUI,newReportsUI());},
+documents:async suffix=>{const m=await import('./documents-screen.mjs?v=lazy1'+suffix);({newDocumentsUI,documentsQueryFor,renderDocumentsScreen}=m);Object.assign(documentsUI,newDocumentsUI());},
+approvals:async suffix=>{const m=await import('./approvals-screen.mjs?v=lazy1'+suffix);({newApprovalsUI,resetApprovalsUI,approvalsQueryFor,renderApprovalsScreen}=m);Object.assign(approvalsUI,newApprovalsUI());},
+manufacturing:async suffix=>{const m=await import('./manufacturing-screen.mjs?v=lazy1'+suffix);({newManufacturingUI,resetManufacturingUI,manufacturingQueryFor,manufacturingDetailQuery,renderManufacturingScreen}=m);Object.assign(manufacturingUI,newManufacturingUI());},
+rental:async suffix=>{const m=await import('./rental-screen.mjs?v=lazy1'+suffix);({newRentalUI,resetRentalUI,rentalQueryFor,rentalDetailQuery,renderRentalScreen}=m);Object.assign(rentalUI,newRentalUI());},
+assets:async suffix=>{const m=await import('./asset-screen.mjs?v=lazy1'+suffix);({newAssetUI,resetAssetUI,assetQueryFor,assetDetailQuery,renderAssetScreen}=m);Object.assign(assetUI,newAssetUI());},
+projects:async suffix=>{const m=await import('./project-screen.mjs?v=lazy1'+suffix);({newProjectUI,resetProjectUI,projectQueryFor,projectDetailQuery,renderProjectScreen}=m);Object.assign(projectUI,newProjectUI());},
+settings:async suffix=>{const m=await import('./settings-screen.mjs?v=lazy1'+suffix);({preferencesPanel,settingsNavigation,branchesPanel,rolesPanel,monthlyBackupPanel,membersPanel}=m);},
+payroll:async suffix=>{const m=await import('./payroll-screen.mjs?v=lazy1'+suffix);({newPayrollUI,payrollQueryFor,renderPayrollScreen,resetPayrollUI}=m);Object.assign(payrollUI,newPayrollUI());},
+hr:async suffix=>{const m=await import('./hr-screen.mjs?v=lazy1'+suffix);({newHRUI,hrQueryFor,renderHRScreen,resetHRUI}=m);Object.assign(hrUI,newHRUI());},
+expenses:async suffix=>{const m=await import('./expense-screen.mjs?v=lazy1'+suffix);({newExpenseUI,expenseQueryFor,renderExpenseScreen,resetExpenseUI}=m);Object.assign(expenseUI,newExpenseUI());},
+payments:async suffix=>{const m=await import('./payment-screen.mjs?v=lazy1'+suffix);({newPaymentUI,paymentQueryFor,renderPaymentScreen,clearPaymentDraft}=m);Object.assign(paymentUI,newPaymentUI());},
+accounting:async suffix=>{const [m,b]=await Promise.all([import('./accounting-screen.mjs?v=lazy1'+suffix),import('./bank-screen.mjs?v=lazy1'+suffix)]);({newAccountingUI,accountingQueryFor,renderAccountingScreen}=m);Object.assign(accountingUI,newAccountingUI());renderBankScreen=b.renderBankScreen;},
+pos:async suffix=>{const m=await import('./pos-screen.mjs?v=lazy1'+suffix);({newPOSUI,renderPOSScreen}=m);Object.assign(posUI,newPOSUI());},
+inventory:async suffix=>{const m=await import('./inventory-screen.mjs?v=lazy1'+suffix);({renderInventoryScreen,newInventoryUI,inventoryQueryFor}=m);Object.assign(inventoryUI,newInventoryUI());}};
+const loadedScreens=new Map(),screenAttempts=new Map();
+async function ensureScreenImport(target){const factory=screenImports[target];if(!factory)return;let pending=loadedScreens.get(target);if(!pending){const attempt=screenAttempts.get(target)??0;pending=factory(attempt?"&retry="+attempt:"").catch(e=>{loadedScreens.delete(target);screenAttempts.set(target,attempt+1);throw e;});loadedScreens.set(target,pending);}await pending;}
+async function ensureScreenModule(target){const common=['sales','purchases','quotes','salesOrders','purchaseOrders'].includes(target)?['commercial','print']:target==='settings'?['print']:[];await Promise.all([...common,target].map(ensureScreenImport));}
 let contactUI={kind:'All',query:'',page:1,selected:null,edit:false,dirty:false,details:null,detailPage:1,detailTab:'documents',docCategory:'All',docQuery:'',previewId:null,detailLoading:false,statement:null,statementPage:1,epoch:0,timer:null};
 const partyKinds=()=>[['Customer','عميل'],['Supplier','مورد']].filter(([k])=>k==='Customer'?['sales','pos','rental'].some(moduleAccess):['purchasing','inventory','manufacturing','expenses'].some(moduleAccess));
 const contactProfileLabels={nameAr:'الاسم القانوني بالعربية',nameEn:'الاسم القانوني بالإنجليزية',contactPerson:'مسؤول الاتصال',phone:'الهاتف',email:'البريد الإلكتروني',commercialId:'رقم السجل أو المعرف التجاري',street:'الشارع',building:'رقم المبنى',district:'الحي',postal:'الرمز البريدي',additional:'الرقم الإضافي',region:'المنطقة',country:'الدولة (رمز من حرفين)',notes:'الملاحظات',termsDays:'مهلة السداد (أيام)'};
@@ -86,7 +91,7 @@ async function save(path,input,after){if(sessionEnding||busy||loading||pendingWr
   try{await api(path,input);}catch(e){completion=null;const s=$('status');if(s)s.textContent=errs[e.message]||'تعذر الحفظ: '+e.message;return;}
   try{await load();await finishMutation({status:'complete'});}catch{nonFiscalRefresh=true;showPending();}
  }finally{busy=false;lockWrites(pendingWrite());}}
-async function load(target=view,recordId=null,sourceOptions=null){let next;
+async function load(target=view,recordId=null,sourceOptions=null){await ensureScreenModule(target);let next;
  if(sourceOptions){const o=sourceOptions;
   if(target==='accounting'){Object.assign(accountingUI,newAccountingUI(),o);}
   else if(target==='sales'||target==='purchases')Object.assign(target==='sales'?salesUI:purchaseUI,o);
