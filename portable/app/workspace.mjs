@@ -20,7 +20,7 @@ import {initializeHRRecords,saveHRRecord,hrPrivateRecords,prepareHRAttachment,sa
 import {hrDirectoryView,hrAttendanceView,hrEmployeeDetail} from './hr-view.mjs';
 import {initializeExpenseAttachments,expenseAttachmentList,expenseAttachmentRead,prepareExpenseAttachment,storeExpenseAttachment,requireExpenseArchiveProof,attachmentBytes} from './expense-attachments.mjs';
 import {expenseDirectory} from './expense-view.mjs';
-import {initializePaymentView,paymentDirectory,paymentVisibility} from './payment-view.mjs';
+import {initializePaymentView,paymentDirectory,paymentVisibility,paymentPartyLookup} from './payment-view.mjs';
 import {initializeBankBalances,saveBankBalance} from './bank-balance.mjs';
 import {initializeReportingPolicy,saveReportingEvent} from './reporting-policy.mjs';
 import {initializeAccountTree,accountTreeState,reviseAccountGroup,assignAccountGroup} from './account-tree.mjs';
@@ -1352,6 +1352,7 @@ export function workspacePaymentView(db,a,v,all=false,options={}){
  const branches=branchDirectory(db,{...a,capabilities:['branch:read']}).branches.filter(b=>b.active&&branchScopeAllows(a,[b.code])).map(b=>({code:b.code,name:b.nameAr||b.nameEn}));
  return {...base,payments:{...w,accounts,capabilities,branches}};
 }
+export function workspacePaymentPartyLookup(db,a,v){paymentViewAuth(a);return paymentPartyLookup(db,a,v);}
 function mayEditTerms(a){return ['owner','accountant'].includes(a.role)&&hasModule(a,'accounting')&&!scopedBranch(a)&&a.roleProfile?.costs!==false&&a.roleProfile?.profits!==false&&(!a.roleProfile||a.roleProfile.operations.includes('journal'))&&(!a.entitlement?.managed||a.entitlement.canWrite!==false);}
 export function workspacePaymentTerms(db,a,v){paymentViewAuth(a);ok(allKeys(v,['document']),'Invalid term query');const doc=termDocument(db,a,v.document);ok(doc&&paymentVisibility(db,a,true).allows(doc.id,doc.partyKind),'Permission denied');const history=termHistory(db,a,doc.id).map(({revision,installments,reference,actor,created})=>({revision,installments,reference,actor,created}));const today=new Date(Date.now()+10800000).toISOString().slice(0,10),asOf=doc.date>today?doc.date:today,balance=db.rows('SELECT COALESCE(SUM(p.amount),0) balance FROM p_ple p JOIN p_doc e ON e.tenant=p.tenant AND e.id=p.id WHERE p.tenant=? AND p.invoice=? AND e.sealed=1 AND e.date<=?',a.tenant,doc.id,asOf)[0].balance;return {document:doc,asOf,history,canEdit:mayEditTerms(a),status:paymentTermStatus(doc.totalMinor,balance,asOf,history[0]?.installments??null)};}
 export function saveWorkspacePaymentTerms(db,a,v){paymentViewAuth(a);ok(mayEditTerms(a),'Permission denied');const doc=termDocument(db,a,v?.document);ok(doc&&paymentVisibility(db,a,true).allows(doc.id,doc.partyKind),'Permission denied');return db.transaction(()=>{const r=savePaymentTerms(nested(db),{...a,capabilities:['terms:write']},v);if(!r.replayed)audit(db,a,'payment.terms',r.id);return r;});}

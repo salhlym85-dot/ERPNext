@@ -1,6 +1,8 @@
 // Synthetic, labelled data only. No customer workspaces or live transmission.
 // All sample records pass through the same production business engines.
 import * as w from './workspace.mjs';
+// Depreciation starts on a month boundary no earlier than acquisition.
+export function privateLabAssetStartMonth(day){return day.slice(8)==='01'?day.slice(0,7):new Date(Date.UTC(Number(day.slice(0,4)),Number(day.slice(5,7)),1)).toISOString().slice(0,7);}
 export function seedPrivateLab(db,a,now=new Date()){
  if(a?.privateLab!==true||a.role!=='owner'||a.entitlement?.status!=='PrivateLab')throw Error('Permission denied');
  // A durable marker plus a single atomic transaction guarantees no duplicate
@@ -46,7 +48,7 @@ export function seedPrivateLab(db,a,now=new Date()){
   call('saveWorkspaceLeaveCategory',{requestId:'lab-leave-category',code:'ANNUAL',expectedRevision:0,nameAr:'الإجازة السنوية',nameEn:'Annual leave',kind:'Paid Leave',tracked:true,enabled:true});
   call('saveWorkspaceLeaveQuota',{requestId:'lab-leave-quota',employee:employees[0],category:'ANNUAL',year,expectedRevision:0,days:20,reason:'رصيد تجريبي'});
   call('submitWorkspaceLeave',{requestId:'lab-leave',employee:employees[0],category:'ANNUAL',kind:'Paid Leave',from:today,to:today,reason:'إجازة تجريبية'});
-  const asset=call('registerWorkspaceAsset',{requestId:'lab-asset',number:'DEMO-AS-01',name:'معدات صناعية تجريبية',date:today,startMonth:today.slice(0,7),months:60,costMinor:900000,residualMinor:0,openingAccumulatedMinor:0,costAccount:'1501',accumulatedAccount:'1502',expenseAccount:'5301',source:'Paid Acquisition',paymentAccount:'1105',payee:'مورد افتراضي',reference:'DEMO-ASSET-01',taxTreatment:'gross-no-input-vat'});
+  const asset=call('registerWorkspaceAsset',{requestId:'lab-asset',number:'DEMO-AS-01',name:'معدات صناعية تجريبية',date:today,startMonth:privateLabAssetStartMonth(today),months:60,costMinor:900000,residualMinor:0,openingAccumulatedMinor:0,costAccount:'1501',accumulatedAccount:'1502',expenseAccount:'5301',source:'Paid Acquisition',paymentAccount:'1105',payee:'مورد افتراضي',reference:'DEMO-ASSET-01',taxTreatment:'gross-no-input-vat'});
   const project=call('createWorkspaceProject',{requestId:'lab-project',number:'DEMO-PJ-01',name:'مشروع صيانة وتجهيزات تجريبي',customer:'DEMO-C1',start:today,end:year+'-12-31',budgetMinor:2500000});
   const unit=call('registerWorkspaceRentalUnit',{requestId:'lab-unit',number:'DEMO-EQ-01',name:'معدة تأجير تجريبية',asset:asset.id,serviceItem:'DEMO-RENT'});
   call('bookWorkspaceRental',{requestId:'lab-rental',unit:unit.id,customer:'DEMO-C1',project:project.id,from:today,to:today,rateMinor:25000});

@@ -3,6 +3,7 @@
 import {branchScopedReadStore,branchScopeAllows,businessDocumentBranches,scopedBranch} from './branch-scope.mjs';
 import {hasModule} from './entitlement-policy.mjs';
 import {termPlansAsOf,paymentTermStatus} from './payment-terms.mjs';
+import {normalizeSearch,sqlSearchKey,sqlUnsupportedSearch} from './search-normalize.mjs';
 const ok=(v,m)=>{if(!v)throw Error(m);};
 const iso=v=>typeof v==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(v)&&Number.isFinite(Date.parse(v))&&new Date(Date.parse(v)).toISOString().slice(0,10)===v;
 const key=v=>typeof v==='string'&&/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,95}$/.test(v);
@@ -60,8 +61,21 @@ export function paymentDirectory(db,a,c,v,all=false,{legacy=false}={}){
  const bySide=side=>{const rows=open.filter(r=>r.partyKind===side),positive=rows.filter(r=>r.balanceMinor>0),negative=rows.filter(r=>r.balanceMinor<0);return {outstandingMinor:sum(positive,r=>r.balanceMinor),creditMinor:sum(negative,r=>-r.balanceMinor),openCount:positive.length,creditCount:negative.length,...(q.tab==='aging'?{overdueMinor:sum(positive,r=>r.terms.overdueMinor),notDueMinor:sum(positive,r=>r.terms.notDueMinor),unknownMinor:sum(positive,r=>r.terms.unknownMinor)}:{}),aging:[0,31,61,91].map((min,i)=>({min,max:[30,60,90,null][i],amountMinor:sum(positive.filter(r=>r.ageDays>=min&&(i===3||r.ageDays<=[30,60,90][i])),r=>r.balanceMinor)}))};};
  const history=vouchers.filter(r=>rowMatches(r,q)&&(q.status==='All'||r.direction===q.status));
  const aging=open.filter(r=>rowMatches(r,q)&&(q.status==='All'?r.balanceMinor!==0:r.status===q.status));
- const directory=db.rows('SELECT code,kind,name FROM w_party WHERE tenant=? AND kind IN(SELECT value FROM json_each(?)) ORDER BY name,code',a.tenant,JSON.stringify(scope.sides));
- const selectedParty=q.party?directory.find(r=>r.code===q.party&&(q.side==='All'||q.side===r.kind)):null;
+ const rawDirectory=db.rows('SELECT code,kind,name FROM w_party WHERE tenant=? AND kind IN(SELECT value FROM json_each(?)) ORDER BY name,code LIMIT 101',a.tenant,JSON.stringify(scope.sides)),partyLookup=rawDirectory.length>100,directory=partyLookup?rawDirectory.slice(0,100):rawDirectory;
+ const selectedParty=q.party?(directory.find(r=>r.code===q.party&&(q.side==='All'||q.side===r.kind))??(partyLookup?db.rows("SELECT code,kind,name FROM w_party WHERE tenant=? AND code=? AND kind IN(SELECT value FROM json_each(?)) ORDER BY name,code LIMIT 1",a.tenant,q.party,JSON.stringify(sides))[0]:undefined)):null;
  const compose=q.tab==='compose'&&selectedParty?open.filter(r=>r.partyCode===selectedParty.code&&r.partyKind===selectedParty.kind&&r.balanceMinor!==0&&rowMatches(r,q)):[];
- return {query:q,sides:scope.sides,summary:{customers:bySide('Customer'),suppliers:bySide('Supplier'),receivedMinor:sum(history.filter(r=>r.direction==='Receive'),r=>r.amountMinor),paidMinor:sum(history.filter(r=>r.direction==='Pay'),r=>r.amountMinor),allocatedMinor:sum(history.filter(r=>r.direction==='Allocation'),r=>r.kind==='Payment Reversal'?-r.amountMinor:r.amountMinor),reversalCount:history.filter(r=>r.kind==='Payment Reversal').length},history:page(history,q,all),aging:page(aging,q,all),parties:directory,selectedParty,compose:page(compose,q,all)};
+ return {query:q,sides:scope.sides,summary:{customers:bySide('Customer'),suppliers:bySide('Supplier'),receivedMinor:sum(history.filter(r=>r.direction==='Receive'),r=>r.amountMinor),paidMinor:sum(history.filter(r=>r.direction==='Pay'),r=>r.amountMinor),allocatedMinor:sum(history.filter(r=>r.direction==='Allocation'),r=>r.kind==='Payment Reversal'?-r.amountMinor:r.amountMinor),reversalCount:history.filter(r=>r.kind==='Payment Reversal').length},history:page(history,q,all),aging:page(aging,q,all),parties:directory,...(partyLookup?{partyLookup:true}:{}),selectedParty,compose:page(compose,q,all)};
+}
+
+// Bounded, server-authorized chooser for large customer/supplier directories.
+// Only the identity needed by a payment form is returned.
+export function paymentPartyLookup(db,a,v){
+ ok(v&&Object.keys(v).length===3&&['side','query','page'].every(k=>Object.hasOwn(v,k))&&['All','Customer','Supplier'].includes(v.side)&&typeof v.query==='string'&&v.query.length<=120&&Number.isSafeInteger(v.page)&&v.page>=1&&v.page<=100000,'Invalid payment party lookup');
+ const scope=paymentVisibility(db,a),sides=scope.sides.filter(s=>v.side==='All'||s===v.side);ok(sides.length,'Permission denied');const q=normalizeSearch(v.query),params=[a.tenant,JSON.stringify(sides)],from=' FROM w_party WHERE tenant=? AND kind IN(SELECT value FROM json_each(?))',raw="code||' '||name",sort=' ORDER BY name,code,kind',limit=50;
+ let total,page,pages,rows;const unsafe=q&&db.rows('SELECT 1'+from+' AND '+sqlUnsupportedSearch(raw)+' LIMIT 1',...params).length;
+ if(unsafe){const matches=db.rows('SELECT code,kind,name'+from+' AND (instr('+sqlSearchKey(raw)+',?)>0 OR '+sqlUnsupportedSearch(raw)+')'+sort,...params,q).filter(r=>normalizeSearch(r.code+' '+r.name).includes(q));total=matches.length;pages=Math.max(1,Math.ceil(total/limit));page=Math.min(v.page,pages);rows=matches.slice((page-1)*limit,page*limit);}
+ else{const where=from+(q?' AND instr('+sqlSearchKey(raw)+',?)>0':''),args=q?[...params,q]:params,probe=q?db.rows('SELECT code,kind,name'+where+sort+' LIMIT ?',...args,limit+1):null;
+ if(probe&&probe.length<=limit){total=probe.length;page=pages=1;rows=probe;}
+ else{total=db.rows('SELECT COUNT(*) n'+where,...args)[0].n;pages=Math.max(1,Math.ceil(total/limit));page=Math.min(v.page,pages);rows=probe&&page===1?probe.slice(0,limit):db.rows('SELECT code,kind,name'+where+sort+' LIMIT ? OFFSET ?',...args,limit,(page-1)*limit);}}
+ return {rows,total,page,pages};
 }

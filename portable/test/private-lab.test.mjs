@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {nodeStore} from '../src/node-store.mjs';
 import {initializeWorkspace,workspaceState,saveParty} from '../app/workspace.mjs';
-import {seedPrivateLab} from '../app/private-lab.mjs';
+import {seedPrivateLab,privateLabAssetStartMonth} from '../app/private-lab.mjs';
 const actor={tenant:'WS-12345678-1234-1234-1234-123456789abc',login:'lab-test',role:'owner',privateLab:true,entitlement:{managed:false,status:'PrivateLab',canWrite:true}};
 test('private synthetic lab seeds through real engines atomically, balances and preserves subsequent edits',()=>{
  const db=nodeStore();initializeWorkspace(db);
@@ -15,3 +15,5 @@ test('private synthetic lab seeds through real engines atomically, balances and 
  assert.equal(seedPrivateLab(db,actor).seeded,false);
  const after=workspaceState(db,actor);assert.equal(after.documents.length,count);assert.ok(after.parties.some(p=>p.code==='EXTRA-TEST'));
 });
+
+test('lab asset depreciation starts on or after purchase throughout the month and year boundary',()=>{assert.equal(privateLabAssetStartMonth('2027-01-01'),'2027-01');assert.equal(privateLabAssetStartMonth('2027-01-02'),'2027-02');assert.equal(privateLabAssetStartMonth('2027-12-31'),'2028-01');});

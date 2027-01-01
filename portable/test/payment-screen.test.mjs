@@ -1,5 +1,5 @@
 import test from 'node:test';import assert from 'node:assert/strict';import {nodeStore} from '../src/node-store.mjs';
-import {initializeWorkspace,saveCompany,saveParty,saveItem,issueInvoice,issueAllocatedPayment,issueAdvance,issueCreditAllocation,issueCreditRefund,workspacePaymentView,workspacePaymentDetail,issueReceipt,workspaceExport,restoreWorkspace} from '../app/workspace.mjs';
+import {initializeWorkspace,saveCompany,saveParty,saveItem,issueInvoice,issueAllocatedPayment,issueAdvance,issueCreditAllocation,issueCreditRefund,workspacePaymentView,workspacePaymentPartyLookup,workspacePaymentDetail,issueReceipt,workspaceExport,restoreWorkspace} from '../app/workspace.mjs';
 import {paymentCSV,paymentPrint} from '../app/payment-print.mjs';
 const a={tenant:'WS-00000001-0000-4000-8000-000000000000',login:'owner',role:'owner'}, b={...a,tenant:'WS-00000002-0000-4000-8000-000000000000'};
 test('payment directory reflects ledger allocations, future-date cutoff, role/tenant restrictions, print and archive',()=>{
@@ -40,3 +40,13 @@ test('large ledger: paginated settlement history and historical age totals remai
  const bytes=JSON.stringify(page).length;console.log(JSON.stringify({documents:2052,compactBytes:bytes,elapsedMs:Math.round(performance.now()-start)}));assert.ok(bytes<50000);
  }finally{db.close();}
 });
+
+test('large payment party directory is bounded, exact searchable across pages and module scopes',()=>{const db=nodeStore();try{
+ initializeWorkspace(db);saveCompany(db,a,{name:'Lookup',legalName:'Lookup',vat:'',city:'',openFrom:'2027-01-01',openTo:'2027-12-31',taxRateBps:1500});
+ for(let i=0;i<151;i++)for(const kind of ['Customer','Supplier'])saveParty(db,a,{code:kind[0]+String(i).padStart(3,'0'),kind,name:kind==='Customer'?'عميل '+i:'Supplier '+i,vat:'',city:''});
+ const view=workspacePaymentView(db,a,{tab:'compose',side:'Customer',party:'C150',asOf:'2027-01-01'}).payments;assert.equal(view.partyLookup,true);assert.equal(view.parties.length,100);assert.equal(view.selectedParty.code,'C150');
+ const last=workspacePaymentPartyLookup(db,a,{side:'Customer',query:'',page:99999});assert.equal(last.total,151);assert.equal(last.page,4);assert.equal(last.rows.length,1);
+ assert.deepEqual(workspacePaymentPartyLookup(db,a,{side:'Customer',query:'عميل ١٥٠',page:1}).rows,[{code:'C150',kind:'Customer',name:'عميل 150'}]);
+ assert.equal(workspacePaymentPartyLookup(db,b,{side:'Customer',query:'',page:1}).total,0);assert.throws(()=>workspacePaymentPartyLookup(db,{...a,role:'sales'},{side:'Customer',query:'',page:1}),/Permission/);
+ assert.throws(()=>workspacePaymentPartyLookup(db,{...a,role:'accountant',entitlement:{managed:true,modules:['sales'],canWrite:true}},{side:'Supplier',query:'',page:1}),/Permission/);
+ }finally{db.close();}});
