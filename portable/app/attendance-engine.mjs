@@ -10,7 +10,7 @@ const txt=(v,max=256)=>typeof v==='string'&&v.trim()===v&&v.length>0&&v.length<=
 const exact=(v,k)=>v&&typeof v==='object'&&!Array.isArray(v)&&Object.keys(v).length===k.length&&k.every(x=>Object.hasOwn(v,x));
 const canonical=v=>JSON.stringify(Array.isArray(v)?v.map(x=>JSON.parse(canonical(x))):v&&typeof v==='object'?Object.fromEntries(Object.keys(v).sort().map(k=>[k,JSON.parse(canonical(v[k]))])):v);
 const minute=v=>Number.isSafeInteger(v)&&v>=0&&v<=1440;
-const statuses=['Present','Absent','Paid Leave','Unpaid Leave','Rest'];
+const statuses=['Present','Absent','Paid Leave','Unpaid Leave','Rest','Unrecorded'];
 const schema=[
  "CREATE TABLE IF NOT EXISTS h_day(tenant TEXT NOT NULL,employee TEXT NOT NULL,date TEXT NOT NULL,revision INTEGER NOT NULL CHECK(revision>0),request TEXT NOT NULL,input TEXT NOT NULL,actor TEXT NOT NULL,created TEXT NOT NULL,PRIMARY KEY(tenant,employee,date,revision),UNIQUE(tenant,request),FOREIGN KEY(tenant,employee) REFERENCES h_employee(tenant,id)) STRICT",
  "CREATE INDEX IF NOT EXISTS h_day_period ON h_day(tenant,date,employee,revision)",
@@ -22,6 +22,7 @@ export function initializeAttendance(db){db.transaction(()=>{for(const q of sche
 function auth(a,cap){ok(a&&key(a.tenant)&&key(a.login)&&a.capabilities?.includes(cap),'Permission denied');}
 export function validateAttendance(v){
  ok(exact(v,['requestId','employee','date','expectedRevision','status','workMinutes','overtimeMinutes','reason'])&&key(v.requestId)&&key(v.employee)&&date(v.date)&&Number.isSafeInteger(v.expectedRevision)&&v.expectedRevision>=0&&statuses.includes(v.status)&&minute(v.workMinutes)&&minute(v.overtimeMinutes)&&v.overtimeMinutes<=v.workMinutes&&(v.status==='Present'?v.workMinutes>0:v.workMinutes===0&&v.overtimeMinutes===0),'Invalid attendance input');
+ ok(v.status!=='Unrecorded'||v.expectedRevision>0,'Unrecorded attendance requires a prior revision');
  ok(v.reason===''&&v.expectedRevision===0&&['Present','Rest'].includes(v.status)||txt(v.reason),'Attendance reason required');
 }
 export function attendanceAt(db,a,employee,day){
@@ -33,6 +34,7 @@ export function recordAttendance(db,a,v,created=new Date().toISOString()){
   const input=canonical(v),old=db.rows('SELECT * FROM h_day WHERE tenant=? AND request=?',a.tenant,v.requestId)[0];
   if(old){ok(old.input===input,'Attendance request conflict');return {...old,replayed:true};}
   if(db.rows("SELECT 1 FROM sqlite_master WHERE type='table' AND name='h_payroll_run'").length)ok(!db.rows('SELECT 1 FROM h_payroll_run r WHERE r.tenant=? AND r.month>=? AND NOT EXISTS(SELECT 1 FROM h_payroll_void z WHERE z.tenant=r.tenant AND z.original=r.id) LIMIT 1',a.tenant,v.date.slice(0,7)).length,'Payroll history locked');
+  if(db.rows("SELECT 1 FROM sqlite_master WHERE type='table' AND name='h_leave_day'").length&&!a.capabilities.includes('leave:revocation'))ok(!db.rows("SELECT 1 FROM h_leave_day d WHERE d.tenant=? AND d.employee=? AND d.date=? AND NOT EXISTS(SELECT 1 FROM h_leave_revoke z WHERE z.tenant=d.tenant AND z.leave_id=d.leave_id) LIMIT 1",a.tenant,v.employee,v.date).length,'Attendance belongs to an approved leave; revoke it first');
   const read={...a,capabilities:[...a.capabilities,'hr:read']},emp=employeeAt(db,read,v.employee,v.date);ok(emp?.status==='Active','Employee not active on attendance date');
   const p=attendanceAt(db,read,v.employee,v.date);ok((p?.revision??0)===v.expectedRevision,'Stale attendance revision');
   const revision=v.expectedRevision+1;db.run('INSERT INTO h_day VALUES(?,?,?,?,?,?,?,?)',a.tenant,v.employee,v.date,revision,v.requestId,input,a.login,created);

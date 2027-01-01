@@ -41,7 +41,7 @@ function ensureControl(db,a,id,restoring=false){
 }
 function runPlan(db,a,v){
  ok(exact(v,['requestId','month','date','expenseAccount','payableAccount','employees','policy'])&&key(v.requestId)&&date(v.date)&&key(v.expenseAccount)&&key(v.payableAccount)&&v.expenseAccount!==v.payableAccount&&v.policy==='calendar-day-v1'&&Array.isArray(v.employees)&&v.employees.length>0&&v.employees.length<=100,'Invalid payroll run');
- const period=payrollMonth(v.month);ok(v.date===period.to,'Payroll accrual must use period end');
+ const period=payrollMonth(v.month);ok(v.date===period.to,'Payroll accrual must use period end');if(db.rows("SELECT 1 FROM sqlite_master WHERE type='table' AND name='h_leave_request'").length)ok(!db.rows("SELECT 1 FROM h_leave_request r WHERE r.tenant=? AND r.from_date<=? AND r.to_date>=? AND NOT EXISTS(SELECT 1 FROM h_leave_decision d WHERE d.tenant=r.tenant AND d.leave_id=r.id) LIMIT 1",a.tenant,period.to,period.from).length,'Pending leave requests must be resolved before payroll');
  accountType(db,a,v.expenseAccount,['Expense'],['ordinary']);ok(v.expenseAccount!=='5101','Select designated salary expense account');accountType(db,a,v.payableAccount,['Liability'],['ordinary']);
  const hr={...a,capabilities:[...a.capabilities,'hr:read']},required=employeeDirectory(db,hr,period.to).filter(e=>!e.endDate||e.endDate>period.from).map(e=>e.id).sort();
  const seen=new Set(),slips=v.employees.map(e=>{

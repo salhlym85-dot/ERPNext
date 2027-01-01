@@ -30,6 +30,7 @@ export function calculatePayroll(month,employee,input,employeeAt,attendanceAt){
   ok(emp.id===employee&&emp.compensation&&money(emp.compensation.baseMinor)&&emp.compensation.baseMinor>0&&money(emp.compensation.allowancesMinor),'Missing effective compensation');
   const row=attendanceAt(employee,date);ok(row&&row.employee===employee&&row.date===date&&Number.isSafeInteger(row.revision)&&row.revision>0,'Missing approved attendance '+date);
   const a=typeof row.input==='string'?JSON.parse(row.input):row.details;
+  ok(a?.status!=='Unrecorded','Missing approved attendance '+date);
   ok(a?.employee===employee&&a.date===date&&['Present','Absent','Paid Leave','Unpaid Leave','Rest'].includes(a.status)&&minutes(a.workMinutes)&&minutes(a.overtimeMinutes)&&a.overtimeMinutes<=a.workMinutes&&(a.status==='Present'?a.workMinutes>0:a.workMinutes===0&&a.overtimeMinutes===0),'Invalid attendance evidence '+date);
   const paid=['Present','Paid Leave','Rest'].includes(a.status);
   activeDays++;if(paid){paidDays++;baseNumerator+=BigInt(emp.compensation.baseMinor);allowNumerator+=BigInt(emp.compensation.allowancesMinor);}
