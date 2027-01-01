@@ -2,7 +2,7 @@ import {displayCommercialLine,billingUnitLabel,stripBillingUnit} from './commerc
 import {validatePrintDetails,companyPrintProfile,commercialPrintData} from './commercial-print-data.mjs';
 import {reportsFor,REPORT_GROUPS} from './report-catalog.mjs';
 import {documentRegister} from './document-register.mjs';
-import {manufacturingDirectoryView,manufacturingDetailView,manufacturingLookups,manufacturingSourceRecord} from './manufacturing-view.mjs';
+import {manufacturingDirectoryView,manufacturingDetailView,manufacturingLookups,manufacturingReadiness,manufacturingSourceRecord} from './manufacturing-view.mjs';
 import {rentalDirectoryView,rentalDetailView,rentalLookups,rentalCalendar} from './rental-view.mjs';
 import {initializeAssetProfiles,changeAssetProfile,assetCustodianLookup} from './asset-profile.mjs';
 import {assetDirectoryView,assetDetailView,assetLookups,assetDepreciationCandidates} from './asset-view.mjs';
@@ -1173,6 +1173,7 @@ function manufacturingScreenVisible(a){return financial(a)&&(can(a,'accounting')
 function manufacturingScreenAuth(a){actor(a);ok(manufacturingScreenVisible(a),'Permission denied');}
 function manufacturingScreenCapabilities(a){manufacturingScreenAuth(a);const op=p=>!a.roleProfile||a.roleProfile.operations.includes(p),write=a.entitlement?.canWrite!==false&&can(a,'accounting');return {bom:write&&op('manufacturing-bom'),order:write&&op('manufacturing-order'),complete:write&&op('manufacturing-complete'),cancel:write&&op('manufacturing-cancel'),print:op('print'),export:['owner','accountant'].includes(a.role)&&op('export')};}
 export function workspaceManufacturingView(db,a,v,all=false){const cap=manufacturingScreenCapabilities(a),base=salesBase(db,a);if(!base.company)return base;return {...base,manufacturing:manufacturingDirectoryView(db,a,v,cap,all)};}
+export function workspaceManufacturingReadiness(db,a,v,all=false){const cap=manufacturingScreenCapabilities(a),c=company(db,a);let totals=null;const balance=(item,warehouse)=>{if(!totals)totals=new Map(db.rows("SELECT json_extract(l.value,'$.item') item,json_extract(l.value,'$.warehouse') warehouse,COALESCE(SUM(CAST(json_extract(l.value,'$.change') AS INTEGER)),0) qty FROM w_reservation r,json_each(r.result,'$.lines') l WHERE r.tenant=? GROUP BY item,warehouse",a.tenant).map(x=>[x.item+'\0'+x.warehouse,x.qty]));return {physical:liveBalance(db,a,item,warehouse)?.balance_qty??0,totalReserved:totals.get(item+'\0'+warehouse)??0};};return {...manufacturingReadiness(db,a,v,cap,balance,all),companyName:c.legal_name};}
 export function workspaceManufacturingDetail(db,a,v,all=false){const cap=manufacturingScreenCapabilities(a);company(db,a);return manufacturingDetailView(db,a,v,cap,all);}
 export function workspaceManufacturingLookups(db,a,v){const cap=manufacturingScreenCapabilities(a);company(db,a);return manufacturingLookups(db,a,v,cap);}
 export function workspaceManufacturingSourceRecord(db,a,id){const cap=manufacturingScreenCapabilities(a);company(db,a);return manufacturingSourceRecord(db,a,id,cap);}
