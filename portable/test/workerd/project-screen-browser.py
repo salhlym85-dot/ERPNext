@@ -29,6 +29,12 @@ with sync_playwright() as p:
 
  open_tab('المهام');page.get_by_role('button',name='مهمة جديدة').click();f=compose().locator('form');field(f,'name','مهمة تركيب');field(f,'dueDate',end);field(f,'estimateMinutes','480');f.get_by_role('button',name='حفظ المهمة').click();row=page.locator('.project-detail tbody tr').filter(has_text='مهمة تركيب');expect(row).to_be_visible()
  row.get_by_role('button',name='تعديل',exact=True).click();f=compose().locator('form');field(f,'name','مهمة معدلة');field(f,'estimateMinutes','540');field(f,'reason','Approved scope');f.get_by_role('button',name='حفظ المهمة').click();row=page.locator('.project-detail tbody tr').filter(has_text='مهمة معدلة');expect(row).to_be_visible()
+ page.get_by_role('button',name='لوحة المهام',exact=True).click()
+ card=page.locator('.project-kanban-column[data-stage="Open"]').filter(has_text='مهمة معدلة').locator('[draggable=true]').filter(has_text='مهمة معدلة');expect(card).to_be_visible()
+ card.drag_to(page.locator('.project-kanban-column[data-stage="In Progress"]'))
+ f=compose().locator('form');expect(f.locator('[name=status]')).to_have_value('In Progress');field(f,'reason','Started from board');f.get_by_role('button',name='اعتماد الحالة').click()
+ expect(page.locator('.project-kanban-column[data-stage="In Progress"]').get_by_text('مهمة معدلة',exact=True)).to_be_visible()
+ page.get_by_role('button',name='قائمة المهام',exact=True).click()
  # Closing with an incomplete task must be refused.
  page.get_by_role('button',name='إغلاق المشروع').click();f=compose().locator('form');field(f,'reason','Not ready');f.get_by_role('button',name='اعتماد الحالة').click();expect(status()).to_contain_text('أكمل جميع مهام المشروع',timeout=10000);compose().get_by_role('button',name='إلغاء').click()
  open_tab('ساعات العمل');page.get_by_role('button',name='تسجيل ساعات عمل').click();f=compose().locator('form');field(f,'workDate',date);expect(f.locator('[name=employees] option').filter(has_text='موظف المشروع')).to_have_count(1);expect(f.locator('[name=tasks] option').filter(has_text='مهمة معدلة')).to_have_count(1);f.locator('[name=employees]').select_option(index=1);f.locator('[name=tasks]').select_option(index=1);field(f,'startTime','08:00');field(f,'endTime','10:00');field(f,'billableMinutes','90');field(f,'rate','100');field(f,'memo','تقرير عمل');f.get_by_role('button',name='حفظ الساعات').click();

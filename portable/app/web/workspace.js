@@ -8,7 +8,7 @@ import {newApprovalsUI,resetApprovalsUI,approvalsQueryFor,renderApprovalsScreen}
 import {newManufacturingUI,resetManufacturingUI,manufacturingQueryFor,manufacturingDetailQuery,renderManufacturingScreen} from './manufacturing-screen.mjs?v=1';
 import {newRentalUI,resetRentalUI,rentalQueryFor,rentalDetailQuery,renderRentalScreen} from './rental-screen.mjs?v=1';
 import {newAssetUI,resetAssetUI,assetQueryFor,assetDetailQuery,renderAssetScreen} from './asset-screen.mjs?v=1';
-import {newProjectUI,resetProjectUI,projectQueryFor,projectDetailQuery,renderProjectScreen} from './project-screen.mjs?v=2';
+import {newProjectUI,resetProjectUI,projectQueryFor,projectDetailQuery,renderProjectScreen} from './project-screen.mjs?v=7';
 import {preferencesPanel,settingsNavigation,branchesPanel,rolesPanel,monthlyBackupPanel,membersPanel} from './settings-screen.mjs?v=4';
 import {newPayrollUI,payrollQueryFor,renderPayrollScreen,resetPayrollUI} from './payroll-screen.mjs?v=5';
 import {newHRUI,hrQueryFor,renderHRScreen,resetHRUI} from './hr-screen.mjs?v=6';

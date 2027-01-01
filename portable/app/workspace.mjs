@@ -5,7 +5,7 @@ import {documentRegister} from './document-register.mjs';
 import {manufacturingDirectoryView,manufacturingDetailView,manufacturingLookups,manufacturingSourceRecord} from './manufacturing-view.mjs';
 import {rentalDirectoryView,rentalDetailView,rentalLookups} from './rental-view.mjs';
 import {assetDirectoryView,assetDetailView,assetLookups} from './asset-view.mjs';
-import {projectDirectoryView,projectDetailView,projectCandidates,projectLookups} from './project-view.mjs';
+import {projectDirectoryView,projectDetailView,projectTaskBoard,projectCandidates,projectLookups} from './project-view.mjs';
 import {initializePayrollView,payrollList,payrollDetail,payrollBalances,payrollSlip,payrollRoster,payrollAccounts,preparePayrollView,previewResult,confirmPayrollView,payrollCommandStatus,payrollPreviewSlip,cancelPayrollPreview,payrollPaymentDetail,payrollRegister,stagePayrollCommand,executePayrollCommand,cancelPayrollCommand,payrollApprovalQueue} from './payroll-view.mjs';
 import {initializeLeavePolicy,saveLeaveCategory,saveLeaveQuota,leavePolicyState,configuredLeaveKinds} from './hr-leave-policy.mjs';
 import {initializeLeave,submitLeave,decideLeave,revokeLeave,leaveDirectory,restoreLeaveEvidence} from './hr-leave-engine.mjs';
@@ -1068,6 +1068,7 @@ function projectScreenCapabilities(a){
 }
 export function workspaceProjectView(db,a,v,all=false){const cap=projectScreenCapabilities(a),base=salesBase(db,a);if(!base.company)return base;return {...base,projects:projectDirectoryView(db,a,v,cap,all)};}
 export function workspaceProjectDetail(db,a,v,all=false){const cap=projectScreenCapabilities(a);company(db,a);return projectDetailView(db,a,v,cap,all);}
+export function workspaceProjectTaskBoard(db,a,v){const cap=projectScreenCapabilities(a);company(db,a);return projectTaskBoard(db,a,v,cap);}
 export function workspaceProjectCandidates(db,a,v){const cap=projectScreenCapabilities(a);company(db,a);return projectCandidates(db,a,v,cap);}
 export function workspaceProjectLookups(db,a,v){const cap=projectScreenCapabilities(a);company(db,a);return projectLookups(db,a,v,cap);}
 // Unified approval workbench. Visibility and actions are derived from the
