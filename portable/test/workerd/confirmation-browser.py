@@ -4,6 +4,7 @@ url=sys.argv[1].rstrip('/')
 with sync_playwright() as pw:
  browser=pw.chromium.launch(executable_path=os.environ['NEXT_CHROMIUM_BINARY'],args=['--no-sandbox','--disable-dev-shm-usage']);ctx=browser.new_context(ignore_https_errors=url.startswith('https://127.0.0.1:'),viewport={'width':1280,'height':900});p=ctx.new_page();errors=[];p.on('pageerror',lambda e:errors.append(str(e)))
  p.goto(url+'/login');p.locator('#login').fill('confirmowner');p.locator('#key').fill(os.environ['NEXT_CONFIRM_KEY']);p.locator('#auth-submit').click();p.wait_for_url('**/desk');p.locator('.modulegrid [data-view=contacts]').click();expect(p.get_by_role('heading',name='دليل الجهات')).to_be_visible();p.get_by_role('searchbox',name='بحث في الجهات').fill('Customer');p.locator('#screen tbody tr').get_by_role('button',name='فتح').click()
+ p.get_by_role('button',name='مصادقات الرصيد',exact=True).click()
  panel=p.locator('.workspace-panel').filter(has=p.get_by_role('heading',name='مصادقة الرصيد',exact=True));expect(panel).to_be_visible()
  for lang in ['ar','en','both']:
   panel.locator('[name=language]').select_option(lang);panel.locator('[name=returnTo]').fill('accounts@example.invalid');panel.get_by_role('button',name='احتساب ومعاينة الرصيد').click();expect(panel.locator('.confirmation-preview')).to_contain_text('65.00');p.once('dialog',lambda d:d.accept());panel.get_by_role('button',name='إصدار خطاب مصادقة').click();expect(p.get_by_text('تم الحفظ بنجاح')).to_be_visible();expect(panel.locator('tbody tr').first).to_contain_text('بانتظار الرد')

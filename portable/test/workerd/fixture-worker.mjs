@@ -3,7 +3,7 @@
 import {WorkspaceDirectory as Directory,OperationalWorkspace as Workspace} from '../../app/worker.mjs';
 import {registerWorkspace,initializeDirectoryProtection,provisionOwner,signInWorkspace} from '../../app/directory.mjs';
 import {savePlatformPlan,savePlatformSubscription} from '../../app/entitlement-engine.mjs';
-import {initializeWorkspace,saveCompany,saveParty,saveItem,issueInvoice,issueSupplierPayment,workspaceSalesSource,workspaceInventorySource,workspaceInventoryControls,workspacePOSViewSource,workspaceAccountingView,workspaceAccountingDetail} from '../../app/workspace.mjs';
+import {initializeWorkspace,saveCompany,saveParty,saveItem,issueInvoice,issueSupplierPayment,workspaceSalesSource,workspaceInventorySource,workspaceInventoryControls,workspacePOSViewSource,workspaceAccountingView,workspaceAccountingDetail,workspaceContactSource} from '../../app/workspace.mjs';
 import {durableStore} from '../../src/do-store.mjs';
 import {commercialSalesPage} from '../../app/sales-query.mjs';
 import {inventoryDirectory,inventoryView} from '../../app/inventory-view.mjs';
@@ -28,10 +28,15 @@ export class WorkspaceDirectory extends Directory {
 import {createBackupChallenge,configureMonthlyBackup,scheduleWorkspaceAlarm} from '../../app/monthly-backup-engine.mjs';
 export class OperationalWorkspace extends Workspace{
  async fetch(r){
-  if(['https://fixture/read-budget','https://fixture/inventory-budget','https://fixture/pos-budget','https://fixture/accounting-budget','https://fixture/payment-budget'].includes(r.url)){
+  if(['https://fixture/read-budget','https://fixture/inventory-budget','https://fixture/pos-budget','https://fixture/accounting-budget','https://fixture/payment-budget','https://fixture/contact-budget'].includes(r.url)){
    const {tenant,login,filter,id,refs}=await r.json(),a={tenant,login,role:'owner'},storage=this.ctx.storage;
    const measured=op=>{let rowsRead=0,rowsWritten=0,statements=0;const execute=(sql,...args)=>{const cursor=storage.sql.exec(sql,...args),result=cursor.toArray();rowsRead+=cursor.rowsRead;rowsWritten+=cursor.rowsWritten;statements++;return result;};
     const value=op({run:execute,rows:execute,transaction:fn=>storage.transactionSync(fn)});return {value,rowsRead,rowsWritten,statements};};
+   if(r.url==='https://fixture/contact-budget'){
+    const contact={code:'C',kind:'Customer'};
+    const broad=measured(db=>workspaceContactSource({...db,rows:(sql,...args)=>sql.includes('SELECT d.id,d.kind,d.date,m.party_code,m.party_kind')?db.rows(sql.replace('COALESCE((SELECT SUM(p.amount) FROM p_ple p WHERE p.tenant=d.tenant AND p.invoice=d.id),0)','COALESCE(b.balance,0)').replace('WHERE d.tenant=? AND d.sealed=1 AND m.party_code=?','LEFT JOIN (SELECT invoice,SUM(amount) balance FROM p_ple WHERE tenant=? GROUP BY invoice) b ON b.invoice=d.id WHERE d.tenant=? AND d.sealed=1 AND m.party_code=?'),tenant,...args):db.rows(sql,...args)},a,contact));
+    const narrow=measured(db=>workspaceContactSource(db,a,contact));return Response.json({broad,narrow});
+   }
    if(r.url==='https://fixture/payment-budget'){
     const actor={...a,roleProfile:{branchCodes:['MAIN'],viewModules:['sales','accounting'],operations:['state','allocated-payment','print'],costs:true,profits:true}};
     const broad=measured(db=>refs.map(x=>paymentVisibility(db,actor).allows(x,'Customer'))),narrow=measured(db=>{const scope=paymentVisibility(db,actor,true);return refs.map(x=>scope.allows(x,'Customer'));});return Response.json({broad,narrow});
