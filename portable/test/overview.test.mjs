@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import {overview,tradeStatus,modules} from '../app/web/overview.mjs';
 const state={documents:[],commercial:[],items:[],warehouses:[],stocks:[],parties:[],ledger:[],company:{name:'A',open_from:'2027-01-01',open_to:'2027-12-31',tax_bps:1500}};
 const values=(k,s)=>overview(k,{...state,...s},n=>n).map(([_,v])=>v);
-test('all ten modules have four compact indicators, even in a new workspace',()=>{
- assert.equal(new Set(modules.map(m=>m[0])).size,10);
+test('all eleven modules have four compact indicators, even in a new workspace',()=>{
+ assert.equal(new Set(modules.map(m=>m[0])).size,11);
  for(const [k] of modules)assert.equal(values(k).length,4);
 });
 test('sales figures separate invoice gross, return magnitude and remaining balance',()=>{

@@ -40,7 +40,7 @@ export function cartBranches(db,a,id){
 }
 export function posDocumentBranches(db,a,id){
  if(!key(id))return null;
- for(const t of ['ps_sale','ps_refund','ps_close','ps_drawer']){
+ for(const t of ['ps_sale','ps_refund','ps_close','ps_drawer','ps_settlement']){
   const r=row(db,a,t,'id',id);if(r)return shiftBranches(db,a,r.shift);
  }
  for(const t of ['ps_kitchen','ps_cart_final','ps_cart_rev']){
@@ -78,7 +78,7 @@ export function businessDocumentBranches(db,a,id,seen=new Set()){
  }
  if(['Customer Advance','Supplier Advance'].includes(d.kind))return [serviceAttribution(db,a,'Document',id)?.branch??'MAIN'];
  if(['Payment Entry','Allocated Payment','Credit Allocation','Credit Refund'].includes(d.kind)){
-  const pos=row(db,a,'ps_payment','id',id);if(pos)return shiftBranches(db,a,pos.shift);
+  const pos=row(db,a,'ps_payment','id',id)??db.rows('SELECT shift FROM ps_settlement WHERE tenant=? AND document=?',a.tenant,id)[0]??db.rows("SELECT x.shift FROM ps_refund x,json_each(x.result,'$.payments') p WHERE x.tenant=? AND json_extract(p.value,'$.kind')='Credit' AND json_extract(p.value,'$.id')=?",a.tenant,id)[0];if(pos)return shiftBranches(db,a,pos.shift);
   const refs=uniq([...(r.ple?[r.ple.invoice]:[]),...(r.pleRows??[]).map(x=>x.invoice)].filter(x=>x!==id));
   return refs.length?combine(refs.map(x=>businessDocumentBranches(db,a,x,path))):null;
  }
@@ -133,9 +133,9 @@ export function enforceBranchScope(db,a,path,v){
  }else if(path==='advance')branches=validBranchCodes(db,a,[v?.branch??'MAIN'])?[v?.branch??'MAIN']:null;
  else if(path==='print')branches=businessDocumentBranches(db,a,v?.id);
  else if(['pos-price','pos-open','pos-table'].includes(path))branches=terminalBranches(db,a,v?.terminal);
- else if(['pos-sale','pos-drawer','pos-close','pos-cart','pos-refund'].includes(path)){
+ else if(['pos-sale','pos-drawer','pos-settlement','pos-close','pos-cart','pos-refund'].includes(path)){
   branches=shiftBranches(db,a,v?.shift);
-  if(path==='pos-refund')branches=combine([branches,posDocumentBranches(db,a,v?.sale)]);
+  if(path==='pos-refund')branches=combine([branches,posDocumentBranches(db,a,v?.sale)]);if(path==='pos-settlement')branches=combine([branches,posDocumentBranches(db,a,v?.record)]);
   if(path==='pos-drawer'&&v?.original)branches=combine([branches,posDocumentBranches(db,a,v.original)]);
  }else if(['pos-cart-revise','pos-cart-checkout','pos-cart-cancel','pos-kitchen'].includes(path))branches=cartBranches(db,a,v?.cart);
  require(branchScopeAllows(a,branches));
@@ -181,7 +181,7 @@ export function projectBranchPOS(db,a,state){
  if(!scopedBranch(a))return state;
  const terminals=state.terminals.filter(t=>warehouseAllowedByBranch(db,a,JSON.parse(t.input).warehouse)),ids=new Set(terminals.map(t=>t.id));
  const shifts=state.shifts.filter(s=>ids.has(s.terminal)),shiftIds=new Set(shifts.map(s=>s.id));
- return {...state,terminals,shifts,prices:state.prices.filter(p=>ids.has(p.terminal)),drawer:state.drawer.filter(d=>shiftIds.has(d.shift)),sales:state.sales.filter(s=>shiftIds.has(s.shift)),refunds:state.refunds.filter(r=>shiftIds.has(r.shift))};
+ return {...state,terminals,shifts,prices:state.prices.filter(p=>ids.has(p.terminal)),drawer:state.drawer.filter(d=>shiftIds.has(d.shift)),settlements:state.settlements.filter(d=>shiftIds.has(d.shift)),sales:state.sales.filter(s=>shiftIds.has(s.shift)),refunds:state.refunds.filter(r=>shiftIds.has(r.shift))};
 }
 export function projectBranchCarts(db,a,state){
  if(!scopedBranch(a))return state;
@@ -190,4 +190,4 @@ export function projectBranchCarts(db,a,state){
  return {...state,carts,kitchens:state.kitchens.filter(k=>ids.has(k.cart)),tables:state.tables.filter(t=>terminals.has(t.terminal))};
 }
 
-export const BRANCH_SCOPE_ROUTES=Object.freeze(['state','branches','branch-stock','settings-read','settings-save','settings-history','message-recipients','messages','message-send','message-mark','notes','note-create','note-revise','notifications','notification-mark','pos-read','pos-carts','invoice','trade','stock-entry','stock-count','reservation','fulfillment','trade-invoice','service-progress','purchase-progress','return','price-note','physical-return','fulfillment-credit','receipt','supplier-payment','allocated-payment','credit-allocation','credit-refund','advance','print','pos-price','pos-open','pos-table','pos-sale','pos-drawer','pos-close','pos-cart','pos-refund','pos-cart-revise','pos-cart-checkout','pos-cart-cancel','pos-kitchen']);
+export const BRANCH_SCOPE_ROUTES=Object.freeze(['state','branches','branch-stock','settings-read','settings-save','settings-history','message-recipients','messages','message-send','message-mark','notes','note-create','note-revise','notifications','notification-mark','pos-read','pos-carts','invoice','trade','stock-entry','stock-count','reservation','fulfillment','trade-invoice','service-progress','purchase-progress','return','price-note','physical-return','fulfillment-credit','receipt','supplier-payment','allocated-payment','credit-allocation','credit-refund','advance','print','pos-price','pos-open','pos-table','pos-sale','pos-drawer','pos-settlement','pos-close','pos-cart','pos-refund','pos-cart-revise','pos-cart-checkout','pos-cart-cancel','pos-kitchen']);

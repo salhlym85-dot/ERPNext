@@ -13,7 +13,7 @@ const scopes={
  projects:['project-create','project-status','project-assign','project-release','project-report','task-create','task-status','time-record','time-void','task-read','time-read'],
  rental:['rental-unit','rental-book','rental-event','rental-read','rental-invoice'],
  manufacturing:['manufacturing-bom','manufacturing-order','manufacturing-complete','manufacturing-cancel','manufacturing-read'],
- pos:['pos-terminal','pos-price','pos-open','pos-sale','pos-refund','pos-drawer','pos-close','pos-read','pos-table','pos-cart','pos-cart-revise','pos-cart-checkout','pos-cart-cancel','pos-kitchen','pos-carts'],
+ pos:['pos-terminal','pos-price','pos-open','pos-sale','pos-refund','pos-drawer','pos-settlement','pos-close','pos-read','pos-table','pos-cart','pos-cart-revise','pos-cart-checkout','pos-cart-cancel','pos-kitchen','pos-carts'],
  inventory:['stock-entry','stock-count','branch-stock'],
  sales:['receipt','reservation','service-progress'],
  purchasing:['supplier-payment','purchase-progress']
@@ -35,7 +35,7 @@ function documentKindModule(row){
 }
 function docModule(db,a,id){
  if(typeof id!=='string')return null;
- const row=db.rows("SELECT d.kind,m.party_kind,CASE WHEN EXISTS(SELECT 1 FROM ps_sale x WHERE x.tenant=d.tenant AND x.invoice=d.id) OR EXISTS(SELECT 1 FROM ps_refund x WHERE x.tenant=d.tenant AND x.credit=d.id) OR EXISTS(SELECT 1 FROM ps_payment x WHERE x.tenant=d.tenant AND x.id=d.id) THEN 'POS' ELSE 'Commercial' END channel FROM p_doc d LEFT JOIN w_meta m ON m.tenant=d.tenant AND m.id=d.id WHERE d.tenant=? AND d.id=? AND d.sealed=1",a.tenant,id)[0];
+ const row=db.rows("SELECT d.kind,m.party_kind,CASE WHEN EXISTS(SELECT 1 FROM ps_sale x WHERE x.tenant=d.tenant AND x.invoice=d.id) OR EXISTS(SELECT 1 FROM ps_refund x WHERE x.tenant=d.tenant AND x.credit=d.id) OR EXISTS(SELECT 1 FROM ps_payment x WHERE x.tenant=d.tenant AND x.id=d.id) OR EXISTS(SELECT 1 FROM ps_settlement x WHERE x.tenant=d.tenant AND x.document=d.id) OR EXISTS(SELECT 1 FROM ps_refund x,json_each(x.result,'$.payments') p WHERE x.tenant=d.tenant AND json_extract(p.value,'$.kind')='Credit' AND json_extract(p.value,'$.id')=d.id) THEN 'POS' ELSE 'Commercial' END channel FROM p_doc d LEFT JOIN w_meta m ON m.tenant=d.tenant AND m.id=d.id WHERE d.tenant=? AND d.id=? AND d.sealed=1",a.tenant,id)[0];
  return documentKindModule(row);
 }
 function tradeModule(db,a,id){const row=db.rows('SELECT kind FROM w_trade WHERE tenant=? AND id=?',a.tenant,id)[0];return row?row.kind==='Purchase Order'?'purchasing':'sales':null;}

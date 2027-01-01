@@ -26,8 +26,11 @@ function sum(rows,get){
 }
 const total=r=>r.calculation?.totalMinor;
 export function overview(view,s,money){
- const docs=k=>s.documents.filter(d=>d.kind===k);
+ const docs=k=>s.documents.filter(d=>d.kind===k&&(view!=='sales'||d.channel!=='POS'));
  const amount=(rows,key)=>money(sum(rows,key));
+ if(view==='pos'){
+  const shifts=(s.pos?.shifts??[]).filter(x=>!x.close);return [['الورديات المفتوحة',shifts.length],['مبيعات الورديات',amount(shifts,x=>x.summary.salesMinor)],['صافي الورديات',amount(shifts,x=>x.summary.netSalesMinor)],['الطاولات المشغولة',(s.pos?.tables??[]).filter(t=>t.occupied).length]];
+ }
  if(view==='sales'||view==='purchases'){
   const prefix=view==='sales'?'Sales':'Purchase',invoices=docs(prefix+' Invoice'),returns=docs(prefix+' Return');
   const due=invoices.filter(r=>r.outstanding>0);

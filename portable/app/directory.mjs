@@ -70,6 +70,20 @@ export async function signInWorkspace(db,input,now=Date.now(),enforceAdmission=f
  ok(result,'Invalid account or access key, or too many attempts');
  return result;
 }
+// A supervisor key is checked only for this operation. No new session,
+// reusable approval token or credential is returned to the cashier.
+export async function verifyPOSSupervisor(db,caller,input,now=Date.now()){
+ init(db);ok(caller&&input&&Object.keys(input).length===2&&validLogin(input.login)&&validKey(input.key),'Permission denied');
+ const hash=await digest(input.key);
+ const approvedActor=db.transaction(()=>{
+  if(!reserve(db,'pos-approval-global',now,120)||!reserve(db,'pos-approval-caller-'+caller.login,now,12)||!reserve(db,'pos-approval-target-'+input.login,now,12))return null;
+  const r=db.rows('SELECT login,tenant,role,key_hash,active FROM directory_user WHERE login=?',input.login)[0],expected=r?.key_hash??'0'.repeat(64);
+  let diff=0;for(let i=0;i<64;i++)diff|=expected.charCodeAt(i)^hash.charCodeAt(i);
+  if(diff!==0||r?.active!==1||r.tenant!==caller.tenant||!['owner','accountant'].includes(r.role))return null;
+  return rowUser(r);
+ });
+ ok(approvedActor,'Permission denied');return approvedActor;
+}
 export async function authenticateWorkspace(db,session,now=Date.now(),enforceAdmission=false){
  init(db);if(!validToken(session))return null;
  const hash=await digest(session);

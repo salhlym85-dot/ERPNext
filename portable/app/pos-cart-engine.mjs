@@ -30,7 +30,7 @@ export function initializePOSCarts(db){db.transaction(()=>{for(const q of schema
 function authorize(a,cap){ok(a&&key(a.tenant)&&key(a.login)&&a.capabilities?.includes(cap),'Permission denied');}
 function read(db,a,t,k,x){return db.rows('SELECT * FROM '+t+' WHERE tenant=? AND '+k+'=?',a.tenant,x)[0];}
 function replay(db,a,t,v){const r=read(db,a,t,'request',v.requestId);if(r){ok(r.input===canonical(v),'POS draft request conflict');return {...r,replayed:true};}return null;}
-function next(db,a,t,prefix){const n=db.rows('SELECT COUNT(*) n FROM '+t+' WHERE tenant=?',a.tenant)[0].n+1;ok(n<=2000,'POS draft capacity reached');return prefix+String(n).padStart(8,'0');}
+function next(db,a,t,prefix){const last=db.rows('SELECT MAX(id) id FROM '+t+' WHERE tenant=?',a.tenant)[0].id,n=last?Number(last.slice(prefix.length))+1:1;ok(Number.isSafeInteger(n)&&n>0&&n<=99999999,'POS sequence exhausted');return prefix+String(n).padStart(8,'0');}
 function state(db,a,cart,{manage=false,closed=false}={}){
  const row=read(db,a,'ps_cart','id',cart);ok(row,'Unknown POS draft');POSCartShift(db,a,row.shift,manage,closed);
  const rev=db.rows('SELECT * FROM ps_cart_rev WHERE tenant=? AND cart=? ORDER BY revision DESC LIMIT 1',a.tenant,cart)[0],final=read(db,a,'ps_cart_final','cart',cart)??null;
