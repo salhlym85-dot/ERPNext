@@ -232,12 +232,12 @@ export class OperationalWorkspace extends DurableObject{
    if(path==='/payment-terms')return js(workspacePaymentTerms(db,actor,input));
    if(path==='/payment-terms-save')return js({ok:true,result:saveWorkspacePaymentTerms(db,actor,input)});
    if(path==='/financial-budget')return js({ok:true,result:saveWorkspaceFinancialBudget(db,actor,input)});
-   if(path==='/accounting-view')return js(projectEntitledState(db,actor,workspaceAccountingView(db,actor,input)));
+   if(path==='/accounting-view')return js(this.workspaceReadCache.get(db,actor,path,input,()=>projectEntitledState(db,actor,workspaceAccountingView(db,actor,input,false,{readCache:this.workspaceReadCache}))));
    if(path==='/accounting-detail')return js(workspaceAccountingDetail(db,actor,input));
    if(['/accounting-export','/accounting-print','/accounting-journal-print','/accounting-journal-preview'].includes(path)){
     const detailMode=path==='/accounting-journal-print'||path==='/accounting-journal-preview',preview=path==='/accounting-journal-preview';
     const exportMode=path==='/accounting-export';if(actor.roleProfile&&!actor.roleProfile.operations.includes(exportMode?'export':'print')||exportMode&&!['owner','accountant'].includes(actor.role))return err('Permission denied',403);
-    const detail=detailMode?workspaceAccountingDetail(db,actor,input):null,view=detailMode?null:workspaceAccountingView(db,actor,input,true),company=detailMode?db.rows('SELECT legal_name FROM w_company WHERE tenant=?',actor.tenant)[0]?.legal_name:view.company?.legal_name;if(!company)return err('Complete company setup first',409);
+    const detail=detailMode?workspaceAccountingDetail(db,actor,input):null,view=detailMode?null:workspaceAccountingView(db,actor,input,true,{readCache:this.workspaceReadCache}),company=detailMode?db.rows('SELECT legal_name FROM w_company WHERE tenant=?',actor.tenant)[0]?.legal_name:view.company?.legal_name;if(!company)return err('Complete company setup first',409);
     if(exportMode)return new Response(accountingCSV(view.accounting),{headers:{...HEADERS,'Content-Type':'text/csv; charset=utf-8','Content-Disposition':'attachment; filename="NEXT-accounting.csv"'}});
     const html=detailMode?reportDocument(db,actor,accountingDetailPrint(company,detail),preview,{}):reportDocument(db,actor,accountingPrint(company,view.accounting),false,{});
     return new Response(html,{headers:{...HEADERS,...(preview?{'X-Frame-Options':'SAMEORIGIN'}:{}),'Content-Type':'text/html; charset=utf-8','Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; font-src 'self'; img-src data:; frame-ancestors "+(preview?"'self'":"'none'")+"; base-uri 'none'"}});
