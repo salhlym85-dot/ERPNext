@@ -456,3 +456,26 @@ body[data-density=compact] .workspace-panel{padding-block:13px}
  .workspace-table.mobile-readable .btn{max-width:100%;white-space:normal;min-height:40px}
 }
 /* Preserve the existing arrow/label for the top bar and expose hover affordances. */
+/* One uncluttered communication center attached to the existing top-bar bell. */
+.collaboration-tabs{display:flex;gap:5px;flex-wrap:wrap;padding:7px;background:#f6eddf;border-radius:12px;margin:10px 0}
+.collaboration-tabs .btn{flex:1 1 26%;padding:6px 9px;font-size:12px;min-height:39px}
+.collaboration-content{display:grid;gap:10px;min-width:0}
+.collaboration-toolbar{justify-content:space-between;gap:8px}
+.collaboration-toolbar>.btn{padding:5px 10px;min-height:39px;font-size:13px}
+.collaboration-toggle{display:flex;align-items:center;gap:5px;padding:3px;font-size:12px;color:var(--muted)}
+.collaboration-toggle input{accent-color:var(--copper)}
+.collaboration-status{color:var(--copper);font-size:12px}
+.collaboration-status:empty{display:none}
+.collaboration-form{display:grid;gap:10px;border:1px solid #e2d0b9;background:#fff8ec;border-radius:12px;padding:11px;min-width:0}
+.collaboration-form label{display:grid;gap:4px;color:var(--ink);font-size:12px;font-weight:650}
+.collaboration-form input,.collaboration-form select,.collaboration-form textarea{width:100%;min-width:0;max-width:100%;border:1px solid #d9c5ad;border-radius:9px;background:#fffdf9;color:var(--ink);font:inherit;font-size:14px;padding:9px}
+.collaboration-form textarea{resize:vertical;line-height:1.65}
+.collaboration-record{padding:11px;border:1px solid #e3d4c2;border-radius:11px;background:#fffcf7;display:grid;gap:7px;min-width:0;overflow-wrap:anywhere}
+.collaboration-record small{font-size:11px;color:var(--muted)}
+.collaboration-record.unread{border-inline-start:3px solid var(--copper)}
+.collaboration-record.focused-record{outline:2px solid #d8ae7e;outline-offset:1px}
+.collaboration-body{white-space:pre-wrap;color:var(--ink);font-size:13px;overflow-wrap:anywhere}
+.collaboration-record .actions{gap:5px}
+.collaboration-record .btn{font-size:12px;min-height:36px;padding:5px 10px}
+.collaboration-list{display:grid;gap:8px}
+@media(max-width:540px){.collaboration-tabs .btn{font-size:12px;padding-inline:4px}.collaboration-form input,.collaboration-form textarea,.collaboration-form select{font-size:16px}.collaboration-record .btn{min-height:40px}.notice-panel{width:min(94vw,390px);max-height:calc(100dvh - 82px)}}

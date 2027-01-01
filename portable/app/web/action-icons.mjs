@@ -21,7 +21,7 @@ export function actionKind(label){
  if(/^(مسح التصفية|إعادة ضبط|إعادة الفحص|تحديث)$/.test(label))return 'reset';
  if(/^(حذف|إزالة)$/.test(label))return 'trash';
  if(/^(فتح|فتح القيد|فتح المصدر|فتح القسم|عرض المستند|معاينة)$/.test(label))return 'open';
- if(/^(فتح ملف الجهة|فتح القيد المحاسبي|فتح المستند التشغيلي|عرض المستند المرتبط)/.test(label))return 'link';
+ if(/^(فتح ملف الجهة|فتح القيد المحاسبي|فتح المستند التشغيلي|عرض المستند المرتبط|فتح المستند المرتبط|ملاحظة على المستند)/.test(label))return 'link';
  if(/^عرض (الإصدار|السجل)/.test(label))return 'history';
  return null;
 }
