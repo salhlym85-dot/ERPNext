@@ -1,3 +1,4 @@
+import {expenseDirectory} from './expense-view.mjs';
 import {initializePaymentView,paymentDirectory,paymentVisibility} from './payment-view.mjs';
 import {initializeBankBalances,saveBankBalance} from './bank-balance.mjs';
 import {initializeReportingPolicy,saveReportingEvent} from './reporting-policy.mjs';
@@ -858,14 +859,34 @@ export function workspaceAccountAssignment(db,a,v){need(a,'chartAdmin');return d
 export function workspaceBankBalance(db,a,v){accountingViewAuth(a);need(a,'accounting');ok(hasModule(a,'bank'),'Permission denied');return db.transaction(()=>{const r=saveBankBalance(nested(db),{...a,capabilities:['bank:write']},v);if(!r.replayed)audit(db,a,'bank.balance',r.id);return r;});}
 export function workspaceReportingEvent(db,a,v){accountingViewAuth(a);need(a,'chartAdmin');return db.transaction(()=>{const r=saveReportingEvent(nested(db),{...a,capabilities:['chart:admin']},v);if(!r.replayed)audit(db,a,'account.reporting',r.id);return r;});}
 export function workspaceAccountingDetail(db,a,v){accountingViewAuth(a);company(db,a);return accountingDetail(db,a,v);}
+function expenseViewAllowed(a){actor(a);ok(financial(a)&&hasModule(a,'expenses')&&!scopedBranch(a),'Permission denied');}
+const expenseOperation=(a,op)=>['owner','accountant'].includes(a.role)&&can(a,'journal')&&hasModule(a,'expenses')&&!scopedBranch(a)&&(!a.entitlement?.managed||a.entitlement.canWrite!==false)&&(!a.roleProfile||a.roleProfile.operations.includes(op));
+function claimOperation(a,op){return hasModule(a,'expenses')&&!scopedBranch(a)&&['owner','accountant'].includes(a.role)&&(a.role==='owner'||!!a.roleProfile)&&(!a.roleProfile||a.roleProfile.operations.includes(op))&&(op==='claim-read'||expenseOperation(a,op));}
+export function workspaceExpenseView(db,a,v,all=false){
+ expenseViewAllowed(a);const base=salesBase(db,a);if(!base.company)return base;const c=base.company,claims=claimOperation(a,'claim-read'),view=expenseDirectory(db,a,c,v,claims,all);
+ const capabilities={post:expenseOperation(a,'expense'),reverse:expenseOperation(a,'expense-reverse'),claims,submit:claims&&claimOperation(a,'claim-submit'),decide:claims&&claimOperation(a,'claim-decide'),pay:claims&&claimOperation(a,'claim-pay'),void:claims&&claimOperation(a,'claim-void')};
+ const accounts=Object.values(capabilities).some(Boolean)?db.rows("SELECT code,name,root,control FROM g_account WHERE tenant=? AND active=1 AND ((root='Expense' AND control='ordinary' AND code<>'5101') OR (root='Asset' AND control IN('cash','bank')))",a.tenant):[];
+ const control=claims?db.rows('SELECT account FROM h_claim_control WHERE tenant=?',a.tenant)[0]?.account??null:null;
+ const payable=claims&&capabilities.decide?db.rows("SELECT a.code,a.name FROM g_account a WHERE a.tenant=? AND a.active=1 AND a.root='Liability' AND a.control='ordinary' AND ((? IS NOT NULL AND a.code=?) OR (? IS NULL AND NOT EXISTS(SELECT 1 FROM g_line l WHERE l.tenant=a.tenant AND l.account=a.code) AND NOT EXISTS(SELECT 1 FROM h_payroll_control h WHERE h.tenant=a.tenant AND h.account=a.code))) ORDER BY a.code",a.tenant,control,control,control):[];
+ const employees=claims&&capabilities.submit?employeeDirectory(db,{...a,capabilities:['hr:read']},view.query.to).map(x=>({id:x.id,number:x.number,name:x.name,department:x.department,status:x.status})):[];
+ return {...base,expenses:{...view,capabilities,accounts,payable,control,employees}};
+}
+export function workspaceExpenseDetail(db,a,v){
+ expenseViewAllowed(a);ok(allKeys(v,['kind','id'])&&['direct','claim'].includes(v.kind),'Invalid expense detail');code(v.id);const c=company(db,a);
+ const ledger=hasModule(a,'accounting')&&(!a.roleProfile||a.roleProfile.costs!==false&&a.roleProfile.profits!==false);
+ if(v.kind==='direct'){const e=db.rows('SELECT * FROM e_expense WHERE tenant=? AND id=?',a.tenant,v.id)[0];ok(e,'Unknown expense');const reversal=db.rows('SELECT * FROM e_reversal WHERE tenant=? AND original=?',a.tenant,e.id)[0]??null;return {kind:'direct',id:e.id,details:JSON.parse(e.input),calculation:JSON.parse(e.result),actor:e.actor,created:e.created,reversal:reversal?{id:reversal.id,details:JSON.parse(reversal.input),actor:reversal.actor}:null,journal:ledger?readJournal(db,a,e.id):null,canReverse:!reversal&&expenseOperation(a,'expense-reverse')};}
+ ok(claimOperation(a,'claim-read'),'Permission denied');const e=db.rows('SELECT * FROM h_claim WHERE tenant=? AND id=?',a.tenant,v.id)[0];ok(e,'Unknown claim');const decision=db.rows('SELECT * FROM h_claim_decision WHERE tenant=? AND claim=?',a.tenant,e.id)[0]??null,voided=db.rows('SELECT * FROM h_claim_void WHERE tenant=? AND claim=?',a.tenant,e.id)[0]??null,payments=db.rows('SELECT p.*,r.id reversedBy,r.input correction FROM h_claim_payment p LEFT JOIN h_claim_payment_reversal r ON r.tenant=p.tenant AND r.original=p.id WHERE p.tenant=? AND p.claim=? ORDER BY p.id',a.tenant,e.id).map(p=>({id:p.id,amount:p.amount,details:JSON.parse(p.input),actor:p.actor,created:p.created,reversedBy:p.reversedBy??null,correction:p.correction?JSON.parse(p.correction):null}));
+ const remaining=decision?.kind==='Approve'&&!voided?JSON.parse(e.result).amountMinor-payments.reduce((n,p)=>n+(p.reversedBy?0:p.amount),0):null;
+ return {kind:'claim',id:e.id,details:JSON.parse(e.input),calculation:JSON.parse(e.result),actor:e.actor,created:e.created,decision:decision?{kind:decision.kind,journal:decision.journal,details:JSON.parse(decision.input),actor:decision.actor}:null,voided:voided?{id:voided.id,details:JSON.parse(voided.input),actor:voided.actor}:null,payments,remainingMinor:remaining,canDecide:!decision&&claimOperation(a,'claim-decide'),canPay:remaining>0&&claimOperation(a,'claim-pay'),canVoid:remaining!==null&&payments.every(p=>p.reversedBy)&&claimOperation(a,'claim-void')};
+}
 function expenseAuthority(a,c){const auth=accountingAuthority(a,c);return {...auth,capabilities:[...auth.capabilities,'expense:post']};}
 function workspaceExpenseMutation(db,a,v,operation,action){
- need(a,'journal');const c=company(db,a);
+ need(a,'journal');ok(expenseOperation(a,action==='expense.post'?'expense':'expense-reverse'),'Permission denied');const c=company(db,a);
  return db.transaction(()=>{const r=operation(nested(db),expenseAuthority(a,c),v);if(!r.replayed){audit(db,a,'journal.post',r.id);audit(db,a,action,r.id);}return r;});
 }
 export function issueWorkspaceExpense(db,a,v){return workspaceExpenseMutation(db,a,v,postDirectExpense,'expense.post');}
 export function reverseWorkspaceExpense(db,a,v){return workspaceExpenseMutation(db,a,v,reverseDirectExpense,'expense.reverse');}
-export function readWorkspaceExpenses(db,a){actor(a);ok(financial(a),'Permission denied');return expenseState(db,expenseAuthority(a,company(db,a)));}
+export function readWorkspaceExpenses(db,a){expenseViewAllowed(a);return expenseState(db,expenseAuthority(a,company(db,a)));}
 function hrAuthority(a){actor(a);ok(a.role==='owner','Permission denied');return {...a,capabilities:['hr:admin','hr:read']};}
 function workspaceHRMutation(db,a,v,op,action){
  const auth=hrAuthority(a);company(db,a);
@@ -894,9 +915,9 @@ export function postWorkspacePayroll(db,a,v){return workspacePayrollMutation(db,
 export function payWorkspacePayroll(db,a,v){return workspacePayrollMutation(db,a,v,postPayrollPayment,'payroll.payment');}
 export function voidWorkspacePayroll(db,a,v){return workspacePayrollMutation(db,a,v,voidPayrollRun,'payroll.void');}
 export function readWorkspacePayroll(db,a){return payrollState(db,workspacePayrollAuthority(a,company(db,a)));}
-function workspaceClaimAuthority(a,c){const auth=workspacePayrollAuthority(a,c);return {...auth,capabilities:[...auth.capabilities,'claim:post']};}
+function workspaceClaimAuthority(a,c,op='claim-read'){actor(a);ok(claimOperation(a,op),'Permission denied');const auth=accountingAuthority(a,c);return {...auth,capabilities:[...auth.capabilities,'hr:read','claim:post']};}
 function workspaceClaimMutation(db,a,v,op,action){
- const auth=workspaceClaimAuthority(a,company(db,a));
+ const auth=workspaceClaimAuthority(a,company(db,a),{'claim.submit':'claim-submit','claim.decision':'claim-decide','claim.payment':'claim-pay','claim.void':'claim-void'}[action]);
  return db.transaction(()=>{const r=op(nested(db),auth,v);if(!r.replayed){const j=action==='claim.decision'?r.journal:['claim.payment','claim.void'].includes(action)?r.id:null;if(j)audit(db,a,'journal.post',j);audit(db,a,action,action==='claim.decision'?r.claim:r.id);}return r;});
 }
 export function submitWorkspaceClaim(db,a,v){return workspaceClaimMutation(db,a,v,submitEmployeeClaim,'claim.submit');}
@@ -1780,7 +1801,7 @@ export function restoreWorkspace(db,a,archive){
     ok(row&&row.actor===e.actor&&validTime(row.created),'Invalid claim archive event');
     const j=submit?null:decision?row.journal:row.id,posting=j?journalById.get(j):null;
     ok(j?posting&&posting.seq===e.seq-1&&posting.actor===e.actor:submit||row.kind==='Reject','Invalid claim journal chronology');
-    const v=JSON.parse(row.input),auth={...workspaceClaimAuthority(a,posting?periodCompany(v.date,posting.seq):mapped(c)),login:row.actor};
+    const v=JSON.parse(row.input),auth={...workspaceClaimAuthority({...a,entitlement:null,roleProfile:null},posting?periodCompany(v.date,posting.seq):mapped(c)),login:row.actor};
     if(decision&&row.kind==='Approve'&&!db.rows('SELECT 1 FROM h_claim_control WHERE tenant=?',a.tenant).length){
      const created=customEvents.find(x=>x.entity===v.payableAccount);ok(!created||created.seq<e.seq,'Claim account did not exist');
      ok(!data.g_line.some(l=>l.account===v.payableAccount&&journalById.get(l.id)?.seq<posting.seq),'Claim payable had historical use');

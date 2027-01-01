@@ -6,7 +6,7 @@ export const modules = [
  ['sales','المبيعات',0],['pos','نقطة البيع',12],['quotes','عروض الأسعار',10],['salesOrders','أوامر البيع',6],
  ['purchases','المشتريات',3],['purchaseOrders','أوامر الشراء',7],
  ['inventory','المخزون',2],['contacts','العملاء والموردون',4],['payments','المدفوعات',1],
- ['accounting','المحاسبة',9],['settings','الإعدادات',11]
+ ['accounting','المحاسبة',9],['expenses','المصروفات',8],['settings','الإعدادات',11]
 ];
 export function tradeStatus(row){
  if(row.kind==='Quotation')return row.linkedOrder?'تم التحويل':'غير محوّل';
@@ -65,6 +65,9 @@ export function overview(view,s,money){
   const dr=sum(s.ledger,l=>l.debit),cr=sum(s.ledger,l=>l.credit);
   return [['حسابات بحركة',s.ledger.length],['إجمالي المدين',money(dr)],['إجمالي الدائن',money(cr)],
    ['الفرق',dr===null||cr===null?'—':dr===cr?'متوازن':money(dr-cr)]];
+ }
+ if(view==='expenses'){
+  const m=s.expenses?.summary;return [['صافي المصروفات',money(m?.expenseNet??0)],['المصروف المباشر',money(m?.directNet??0)],['مطالبات مستحقة',m?.claimsVisible?money(m.claimsOutstanding):'—'],['سداد المطالبات',m?.claimsVisible?money(m.reimbursements):'—']];
  }
  if(view==='settings')return [['المنشأة',s.company.name],['بداية الفترة',s.company.open_from],
   ['نهاية الفترة',s.company.open_to],['الضريبة العامة',s.company.tax_bps/100+'%']];

@@ -23,7 +23,11 @@ const schema=[
  "CREATE TRIGGER IF NOT EXISTS h_claim_control_line BEFORE INSERT ON g_line WHEN EXISTS(SELECT 1 FROM h_claim_control WHERE tenant=NEW.tenant AND account=NEW.account) AND NOT EXISTS(SELECT 1 FROM g_journal j JOIN h_claim_intent i ON i.tenant=j.tenant AND i.request=j.request AND i.payload=j.payload WHERE j.tenant=NEW.tenant AND j.id=NEW.id) BEGIN SELECT RAISE(ABORT,'Protected employee reimbursement account'); END",
  "CREATE TRIGGER IF NOT EXISTS h_claim_no_generic_reversal BEFORE INSERT ON g_journal WHEN NEW.kind='Reversal' AND EXISTS(SELECT 1 FROM g_journal j JOIN h_claim_intent i ON i.tenant=j.tenant AND i.request=j.request WHERE j.tenant=NEW.tenant AND j.id=NEW.original) AND NOT EXISTS(SELECT 1 FROM h_claim_intent i WHERE i.tenant=NEW.tenant AND i.request=NEW.request AND i.payload=NEW.payload) BEGIN SELECT RAISE(ABORT,'Employee claim reversal requires controlled workflow'); END"
 ];
-export function initializeClaims(db){db.transaction(()=>{for(const q of schema)db.run(q);});}
+const paymentCorrectionTable="CREATE TABLE IF NOT EXISTS h_claim_payment_reversal(tenant TEXT NOT NULL,id TEXT NOT NULL,claim TEXT NOT NULL,original TEXT NOT NULL,request TEXT NOT NULL,amount INTEGER NOT NULL CHECK(amount>0),input TEXT NOT NULL,actor TEXT NOT NULL,created TEXT NOT NULL,PRIMARY KEY(tenant,id),UNIQUE(tenant,request),UNIQUE(tenant,original),FOREIGN KEY(tenant,id) REFERENCES g_journal(tenant,id),FOREIGN KEY(tenant,original) REFERENCES h_claim_payment(tenant,id),FOREIGN KEY(tenant,claim) REFERENCES h_claim_decision(tenant,claim)) STRICT";
+const paymentCorrectionGuard="CREATE TRIGGER IF NOT EXISTS h_claim_payment_reversal_guard BEFORE INSERT ON h_claim_payment_reversal WHEN NOT EXISTS(SELECT 1 FROM h_claim_payment p JOIN g_journal j ON j.tenant=p.tenant AND j.id=NEW.id JOIN g_journal o ON o.tenant=p.tenant AND o.id=p.id JOIN h_claim_intent i ON i.tenant=j.tenant AND i.request=NEW.request AND i.payload=j.payload WHERE p.tenant=NEW.tenant AND p.id=NEW.original AND p.claim=NEW.claim AND p.amount=NEW.amount AND j.kind='Reversal' AND j.sealed=1 AND j.original=p.id AND j.date>=o.date AND j.date=json_extract(NEW.input,'$.date') AND j.actor=NEW.actor AND j.created=NEW.created AND json_extract(NEW.input,'$.original')=p.id AND json_extract(NEW.input,'$.requestId')=NEW.request) OR EXISTS(SELECT 1 FROM h_claim_void z WHERE z.tenant=NEW.tenant AND z.claim=NEW.claim) BEGIN SELECT RAISE(ABORT,'Invalid reimbursement correction'); END";
+const activePayment="NOT EXISTS(SELECT 1 FROM h_claim_payment_reversal r WHERE r.tenant=p.tenant AND r.original=p.id)";
+function upgradeClaimGuard(db,name,old,updated){const actual=db.rows("SELECT sql FROM sqlite_master WHERE type='trigger' AND name=?",name)[0]?.sql,normalize=q=>q.replace(' IF NOT EXISTS','');if(actual===normalize(updated))return;ok(actual===normalize(old),'Unknown employee claim guard');db.run('DROP TRIGGER '+name);db.run(updated);}
+export function initializeClaims(db){db.transaction(()=>{for(const q of schema)db.run(q);db.run(paymentCorrectionTable);db.run(paymentCorrectionGuard);for(const e of ['update','delete'])db.run("CREATE TRIGGER IF NOT EXISTS h_claim_payment_reversal_"+e+" BEFORE "+e.toUpperCase()+" ON h_claim_payment_reversal BEGIN SELECT RAISE(ABORT,'Immutable employee claim'); END");const p=schema.find(x=>x.startsWith('CREATE TRIGGER IF NOT EXISTS h_claim_payment_guard ')),v=schema.find(x=>x.startsWith('CREATE TRIGGER IF NOT EXISTS h_claim_void_guard '));upgradeClaimGuard(db,'h_claim_payment_guard',p,p.replace('p.claim=NEW.claim),0)','p.claim=NEW.claim AND '+activePayment+'),0)'));upgradeClaimGuard(db,'h_claim_void_guard',v,v.replace('p.claim=NEW.claim) BEGIN','p.claim=NEW.claim AND '+activePayment+') BEGIN'));});}
 function auth(a){ok(a&&key(a.tenant)&&key(a.login)&&a.capabilities?.includes('claim:post'),'Permission denied');}
 const nested=db=>({...db,transaction:f=>f()});
 function ac(db,a,id,roots,controls){const r=db.rows('SELECT * FROM g_account WHERE tenant=? AND code=?',a.tenant,id)[0];ok(r?.active===1&&roots.includes(r.root)&&controls.includes(r.control),'Invalid claim account '+id);return r;}
@@ -43,7 +47,7 @@ export function submitEmployeeClaim(db,a,v,created=new Date().toISOString()){
   const old=existing(db,a,'h_claim',v);if(old)return old;const p=plan(db,a,v);
   ok(!read(db,a,'h_claim','receipt_key',p.receiptKey)&&!read(db,a,'e_expense','receipt_key',p.receiptKey),'Duplicate expense receipt');
   if(db.rows("SELECT 1 FROM sqlite_master WHERE type='table' AND name='a_asset'").length)ok(!db.rows('SELECT 1 FROM a_asset WHERE tenant=? AND receipt_key=?',a.tenant,p.receiptKey).length,'Duplicate asset or expense receipt');
-  const n=db.rows('SELECT COUNT(*) n FROM h_claim WHERE tenant=?',a.tenant)[0].n+1;ok(n<=1000,'Claim capacity reached');const id='EC-'+String(n).padStart(8,'0');
+  const prior=db.rows('SELECT MAX(id) id FROM h_claim WHERE tenant=?',a.tenant)[0].id;const n=prior?Number(prior.slice(3))+1:1;ok(Number.isSafeInteger(n)&&n>=1&&n<=99999999,'Claim number limit');const id='EC-'+String(n).padStart(8,'0');
   db.run('INSERT INTO h_claim VALUES(?,?,?,?,?,?,?,?,?)',a.tenant,id,v.employee,v.requestId,p.receiptKey,canonical(v),canonical(p),a.login,created);
   return {...read(db,a,'h_claim','id',id),replayed:false};
  });
@@ -74,7 +78,7 @@ export function decideEmployeeClaim(db,a,v,restore=null){
 function outstanding(db,a,claim){
  const c=read(db,a,'h_claim','id',claim),d=read(db,a,'h_claim_decision','claim',claim);
  if(!c||d?.kind!=='Approve'||read(db,a,'h_claim_void','claim',claim))return null;
- const n=JSON.parse(c.result).amountMinor-db.rows('SELECT COALESCE(SUM(amount),0) n FROM h_claim_payment WHERE tenant=? AND claim=?',a.tenant,claim)[0].n;ok(Number.isSafeInteger(n)&&n>=0,'Invalid reimbursement outstanding');return n;
+ const n=JSON.parse(c.result).amountMinor-db.rows('SELECT COALESCE(SUM(p.amount),0) n FROM h_claim_payment p WHERE p.tenant=? AND p.claim=? AND '+activePayment,a.tenant,claim)[0].n;ok(Number.isSafeInteger(n)&&n>=0,'Invalid reimbursement outstanding');return n;
 }
 export function payEmployeeClaim(db,a,v,restore=null){
  auth(a);ok(exact(v,['requestId','claim','date','account','amountMinor'])&&key(v.requestId)&&key(v.claim)&&date(v.date)&&key(v.account)&&money(v.amountMinor),'Invalid claim reimbursement');
@@ -86,14 +90,26 @@ export function payEmployeeClaim(db,a,v,restore=null){
   db.run('INSERT INTO h_claim_payment VALUES(?,?,?,?,?,?,?,?)',a.tenant,j.id,v.claim,v.requestId,v.amountMinor,canonical(v),a.login,j.created);return {...read(db,a,'h_claim_payment','id',j.id),replayed:false};
  });
 }
+export function reverseEmployeeClaimPayment(db,a,v,restore=null){
+ auth(a);ok(exact(v,['requestId','original','date','reason'])&&key(v.requestId)&&key(v.original)&&date(v.date)&&txt(v.reason,256),'Invalid reimbursement correction');
+ return db.transaction(()=>{
+  const old=existing(db,a,'h_claim_payment_reversal',v);if(old)return old;
+  const source=read(db,a,'h_claim_payment','id',v.original),claim=source&&read(db,a,'h_claim','id',source.claim),decision=claim&&read(db,a,'h_claim_decision','claim',claim.id);
+  ok(source&&claim&&decision?.kind==='Approve'&&!read(db,a,'h_claim_void','claim',claim.id)&&!read(db,a,'h_claim_payment_reversal','original',source.id),'Invalid or reversed reimbursement');
+  ok(v.date>=JSON.parse(source.input).date&&!db.rows('SELECT 1 FROM h_claim_payment p JOIN g_journal j ON j.tenant=p.tenant AND j.id=p.id WHERE p.tenant=? AND p.claim=? AND j.date>? UNION ALL SELECT 1 FROM h_claim_payment_reversal r JOIN g_journal j ON j.tenant=r.tenant AND j.id=r.id WHERE r.tenant=? AND r.claim=? AND j.date>? LIMIT 1',a.tenant,claim.id,v.date,a.tenant,claim.id,v.date).length,'Correction date precedes a later reimbursement');
+  const j=journal(db,a,{requestId:v.requestId,kind:'Reversal',date:v.date,memo:'Reimbursement reversal '+v.original,lines:[],original:v.original},restore);
+  db.run('INSERT INTO h_claim_payment_reversal VALUES(?,?,?,?,?,?,?,?,?)',a.tenant,j.id,claim.id,source.id,v.requestId,source.amount,canonical(v),a.login,j.created);
+  return {...read(db,a,'h_claim_payment_reversal','id',j.id),replayed:false};
+ });
+}
 export function voidEmployeeClaim(db,a,v,restore=null){
  auth(a);ok(exact(v,['requestId','claim','date','reason'])&&key(v.requestId)&&key(v.claim)&&date(v.date)&&txt(v.reason,256),'Invalid claim void');
  return db.transaction(()=>{
   const old=existing(db,a,'h_claim_void',v);if(old)return old;
   const d=read(db,a,'h_claim_decision','claim',v.claim),n=outstanding(db,a,v.claim);ok(d?.kind==='Approve'&&n!==null&&v.date>=JSON.parse(d.input).date,'Invalid claim to void');
-  ok(!read(db,a,'h_claim_payment','claim',v.claim),'Paid claim requires payment correction');
+  ok(!db.rows('SELECT 1 FROM h_claim_payment p WHERE p.tenant=? AND p.claim=? AND '+activePayment,a.tenant,v.claim).length,'Paid claim requires payment correction');
   const j=journal(db,a,{requestId:v.requestId,kind:'Reversal',date:v.date,memo:'Employee claim void '+v.claim,lines:[],original:d.journal},restore);
   db.run('INSERT INTO h_claim_void VALUES(?,?,?,?,?,?,?)',a.tenant,j.id,v.claim,v.requestId,canonical(v),a.login,j.created);return {...read(db,a,'h_claim_void','id',j.id),replayed:false};
  });
 }
-export function employeeClaims(db,a){auth(a);return db.rows('SELECT * FROM h_claim WHERE tenant=? ORDER BY id DESC',a.tenant).map(c=>({...c,details:JSON.parse(c.input),calculation:JSON.parse(c.result),decision:read(db,a,'h_claim_decision','claim',c.id)??null,voided:read(db,a,'h_claim_void','claim',c.id)??null,remainingMinor:outstanding(db,a,c.id),payments:db.rows('SELECT * FROM h_claim_payment WHERE tenant=? AND claim=? ORDER BY id',a.tenant,c.id)}));}
+export function employeeClaims(db,a){auth(a);return db.rows('SELECT * FROM h_claim WHERE tenant=? ORDER BY id DESC',a.tenant).map(c=>({...c,details:JSON.parse(c.input),calculation:JSON.parse(c.result),decision:read(db,a,'h_claim_decision','claim',c.id)??null,voided:read(db,a,'h_claim_void','claim',c.id)??null,remainingMinor:outstanding(db,a,c.id),payments:db.rows('SELECT p.*,(SELECT r.id FROM h_claim_payment_reversal r WHERE r.tenant=p.tenant AND r.original=p.id) reversedBy FROM h_claim_payment p WHERE p.tenant=? AND p.claim=? ORDER BY p.id',a.tenant,c.id)}));}
