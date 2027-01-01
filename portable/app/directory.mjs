@@ -13,7 +13,12 @@ const schemas=[
  'CREATE TABLE IF NOT EXISTS directory_user(login TEXT PRIMARY KEY,tenant TEXT NOT NULL,role TEXT NOT NULL CHECK(role IN (\'owner\',\'accountant\',\'sales\',\'purchasing\',\'viewer\')),key_hash TEXT NOT NULL,active INTEGER NOT NULL CHECK(active IN(0,1)),created INTEGER NOT NULL) STRICT',
  'CREATE TABLE IF NOT EXISTS directory_session(token_hash TEXT PRIMARY KEY,login TEXT NOT NULL,expires INTEGER NOT NULL,FOREIGN KEY(login) REFERENCES directory_user(login)) STRICT',
  'CREATE INDEX IF NOT EXISTS directory_session_login ON directory_session(login)',
- 'CREATE TABLE IF NOT EXISTS directory_limit(slot TEXT PRIMARY KEY,hour INTEGER NOT NULL,n INTEGER NOT NULL) STRICT'
+ 'CREATE TABLE IF NOT EXISTS directory_limit(slot TEXT PRIMARY KEY,hour INTEGER NOT NULL,n INTEGER NOT NULL) STRICT',
+ 'CREATE TABLE IF NOT EXISTS directory_member_event(id INTEGER PRIMARY KEY,tenant TEXT NOT NULL,actor TEXT NOT NULL,member TEXT NOT NULL,action TEXT NOT NULL CHECK(action IN (\'create\',\'deactivate\',\'reset-key\',\'reactivate\')),created INTEGER NOT NULL) STRICT',
+ 'CREATE INDEX IF NOT EXISTS directory_member_event_tenant ON directory_member_event(tenant,id DESC)',
+ "CREATE TRIGGER IF NOT EXISTS directory_member_event_update BEFORE UPDATE ON directory_member_event BEGIN SELECT RAISE(ABORT,'Immutable member event'); END",
+ "CREATE TRIGGER IF NOT EXISTS directory_member_event_delete BEFORE DELETE ON directory_member_event BEGIN SELECT RAISE(ABORT,'Immutable member event'); END"
+
 ];
 function init(db){db.transaction(()=>{for(const q of schemas)db.run(q);});}
 function reserve(db,key,now,limit){
@@ -93,6 +98,7 @@ export async function authenticateWorkspace(db,session,now=Date.now(),enforceAdm
 export async function signOutWorkspace(db,session){
  init(db);if(validToken(session))db.run('DELETE FROM directory_session WHERE token_hash=?',await digest(session));return {ok:true};
 }
+function memberEvent(db,a,login,action,now){db.run('INSERT INTO directory_member_event(tenant,actor,member,action,created) VALUES(?,?,?,?,?)',a.tenant,a.login,login,action,now);}
 export async function createWorkspaceMember(db,actor,input,now=Date.now()){
  init(db);ok(actor?.role==='owner','Permission denied');
  ok(input&&Object.keys(input).every(k=>['login','role'].includes(k))&&validLogin(input.login)&&validRole(input.role)&&input.role!=='owner','Invalid member policy');
@@ -104,7 +110,7 @@ export async function createWorkspaceMember(db,actor,input,now=Date.now()){
   ok(owner?.active===1&&owner.role==='owner'&&owner.tenant===actor.tenant,'Permission denied');
   ok(db.rows('SELECT COUNT(*) n FROM directory_user WHERE tenant=?',actor.tenant)[0].n<HARD_MEMBER_LIMIT&&db.rows('SELECT COUNT(*) n FROM directory_user WHERE tenant=? AND active=1',actor.tenant)[0].n<entitlement.maxUsers,'Member limit reached');
   ok(!db.rows('SELECT 1 FROM directory_user WHERE login=?',input.login).length,'Account name unavailable');
-  db.run('INSERT INTO directory_user VALUES(?,?,?,?,1,?)',input.login,actor.tenant,input.role,hash,now);
+  db.run('INSERT INTO directory_user VALUES(?,?,?,?,1,?)',input.login,actor.tenant,input.role,hash,now);memberEvent(db,actor,input.login,'create',now);
   return {login:input.login,role:input.role,key};
  });
 }
@@ -112,14 +118,34 @@ export function listWorkspaceMembers(db,actor){
  init(db);ok(actor?.role==='owner','Permission denied');
  return db.rows('SELECT login,role,active,created FROM directory_user WHERE tenant=? ORDER BY created,login',actor.tenant);
 }
-export function deactivateWorkspaceMember(db,actor,input){
+export function deactivateWorkspaceMember(db,actor,input,now=Date.now()){
  init(db);ok(actor?.role==='owner'&&validLogin(input?.login)&&input.login!==actor.login,'Permission denied');
  return db.transaction(()=>{
-  const member=db.rows('SELECT tenant,role FROM directory_user WHERE login=?',input.login)[0];
+  const member=db.rows('SELECT tenant,role,active FROM directory_user WHERE login=?',input.login)[0];
   ok(member?.tenant===actor.tenant&&member.role!=='owner','Unknown member');
-  db.run('UPDATE directory_user SET active=0 WHERE login=?',input.login);db.run('DELETE FROM directory_session WHERE login=?',input.login);
+  if(member.active){db.run('UPDATE directory_user SET active=0 WHERE login=?',input.login);memberEvent(db,actor,input.login,'deactivate',now);}db.run('DELETE FROM directory_session WHERE login=?',input.login);
   return {ok:true};
  });
+}
+
+// No existing access secret is ever retrievable. A deliberate reset issues a
+// new one and invalidates every old session. Reactivation keeps the same actor
+// identity and immutable document/role history, subject to the active quota.
+export async function resetWorkspaceMemberKey(db,actor,input,reactivate=false,now=Date.now()){
+ init(db);ok(actor?.role==='owner'&&input&&Object.keys(input).length===1&&validLogin(input.login)&&input.login!==actor.login,'Permission denied');
+ const key='nxk_'+token(),hash=await digest(key),entitlement=workspaceEntitlement(db,actor.tenant,new Date(now).toISOString());ok(entitlement.canWrite,'Permission denied');
+ return db.transaction(()=>{
+  const owner=db.rows("SELECT 1 FROM directory_user WHERE login=? AND tenant=? AND active=1 AND role='owner'",actor.login,actor.tenant)[0];ok(owner,'Permission denied');
+  const member=db.rows('SELECT tenant,role,active FROM directory_user WHERE login=?',input.login)[0];ok(member?.tenant===actor.tenant&&member.role!=='owner','Unknown member');
+  ok(reactivate?!member.active:!!member.active,reactivate?'Member already active':'Member inactive');
+  if(reactivate)ok(db.rows('SELECT COUNT(*) n FROM directory_user WHERE tenant=? AND active=1',actor.tenant)[0].n<entitlement.maxUsers,'Member limit reached');
+  db.run('UPDATE directory_user SET key_hash=?,active=1 WHERE login=?',hash,input.login);db.run('DELETE FROM directory_session WHERE login=?',input.login);
+  memberEvent(db,actor,input.login,reactivate?'reactivate':'reset-key',now);return {login:input.login,role:member.role,key};
+ });
+}
+export function workspaceMemberHistory(db,actor,input={}){
+ init(db);ok(actor?.role==='owner'&&input&&Object.keys(input).every(x=>['before','limit'].includes(x)),'Permission denied');const before=input.before??null,limit=input.limit??50;ok((before===null||Number.isSafeInteger(before)&&before>0)&&Number.isSafeInteger(limit)&&limit>=1&&limit<=100,'Invalid member history');
+ const rows=db.rows('SELECT id,actor,member,action,created FROM directory_member_event WHERE tenant=? AND (? IS NULL OR id<?) ORDER BY id DESC LIMIT ?',actor.tenant,before,before,limit+1);return {events:rows.slice(0,limit),next:rows.length>limit?rows[limit-1].id:null};
 }
 
 // Directory proof is scoped to the authenticated tenant. Return only the

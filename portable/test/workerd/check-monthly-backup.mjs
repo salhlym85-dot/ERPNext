@@ -1,0 +1,49 @@
+import assert from 'node:assert/strict';import {join,dirname} from 'node:path';import {fileURLToPath} from 'node:url';
+import {mkdtempSync,rmSync,readFileSync} from 'node:fs';import {tmpdir} from 'node:os';import {execFileSync,execFile} from 'node:child_process';import {promisify} from 'node:util';import {Miniflare,convertV4MiniflareOptions} from 'miniflare';import {build} from 'esbuild';import {seedOwner} from './fixture-owner.mjs';
+import {createRecoveryKeyFile,readRecoveryKeyFile,decryptMonthlyArchive,answerBackupChallenge,digest} from '../../app/web/monthly-backup-crypto.mjs';
+import {uploadRecoveryArchive} from '../../app/web/restore-client.mjs';
+const here=dirname(fileURLToPath(import.meta.url)),repo=join(here,'../../..'),app=join(repo,'portable/app'),root=mkdtempSync(join(tmpdir(),'next-monthly-'));let mf;
+try{
+ execFileSync(process.execPath,[join(app,'build.mjs')],{cwd:repo});const script=join(root,'worker.mjs');await build({entryPoints:[join(here,'fixture-worker.mjs')],bundle:true,format:'esm',platform:'browser',external:['cloudflare:workers'],outfile:script});
+ function start(){return new Miniflare({...convertV4MiniflareOptions({name:'next-monthly-test',modules:true,script:readFileSync(script,'utf8'),compatibilityDate:'2026-12-31',durableObjects:{DEMO:{className:'DemoSession',useSQLite:true},GATE:{className:'DemoGate',useSQLite:true},DIRECTORY:{className:'WorkspaceDirectory',useSQLite:true},WORKSPACE:{className:'OperationalWorkspace',useSQLite:true}},bindings:{NEXT_APP_MODE:'workspace-development-v1'},assets:{directory:join(app,'dist'),binding:'ASSETS',run_worker_first:true,routerConfig:{has_user_worker:true},assetConfig:{html_handling:'none'}},cf:false}),resourcePersistencePath:join(root,'data')});}
+ mf=start();const base='https://next-monthly.local',cookie=r=>r.headers.get('set-cookie').split(';')[0];
+ const account=async(login)=>{const r=await seedOwner(mf,login);return {...await r.json(),cookie:cookie(r)};};const own=await account('backupowner'),foreign=await account('backupforeign'),recover=await account('backuprecover'),alarmOwner=await account('backupalarm'),browserOwner=await account('backupbrowser'),browserRecover=await account('backupbrowserrecover');
+ const req=(p,v,c=own.cookie)=>mf.dispatchFetch(base+'/api/'+p,{method:v===undefined?'GET':'POST',headers:{...(c?{Cookie:c}:{}),...(v===undefined?{}:{Origin:base,'Content-Type':'application/json'})},...(v===undefined?{}:{body:JSON.stringify(v)})});
+ const data=async(p,v,c=own.cookie)=>{const r=await req(p,v,c);assert.equal(r.status,200,await r.clone().text());return r.json();};
+ const year=String(new Date(Date.now()+10800000).getUTCFullYear()),from=year+'-01-01',to=year+'-12-31',date=new Date(Date.now()+10800000).toISOString().slice(0,10);
+ for(const c of [own.cookie,alarmOwner.cookie,browserOwner.cookie]){
+  await data('company',{name:'Backup',legalName:'شركة اختبار النسخ',vat:'',city:'Khobar',openFrom:from,openTo:to,taxRateBps:1500},c);
+  await data('party',{code:'C',kind:'Customer',name:'عميل اختبار',vat:'',city:''},c);await data('item',{code:'I',name:'خدمة اختبار',stock:false,wholeUnit:false,warehouse:''},c);
+  await data('invoice',{requestId:'sale',kind:'Sales Invoice',date,party:'C',lines:[{item:'I',quantity:'1',unitPrice:'100'}],discount:'0',included:false},c);
+ }
+ const pass='synthetic-recovery-password-123',file=await createRecoveryKeyFile(pass),key=await readRecoveryKeyFile(file,pass),params={expectedRevision:0,keyId:key.keyId,spki:key.spki},challenge=await data('backup-challenge',params),input={requestId:'enable',...params,enabled:true,challengeId:challenge.challengeId,proof:await answerBackupChallenge(key.key,challenge.encrypted)};
+ assert.equal((await req('backup-configure',{...input,proof:'0'.repeat(64)})).status,409);
+ assert.equal((await req('backup-plan',undefined,'')).status,401);
+ const staffKey=await data('member/create',{login:'backupstaff',role:'accountant'}),staff=cookie(await req('login',{login:staffKey.login,key:staffKey.key},''));
+ for(const p of ['backup-plan','backup-history','backup-download?slot=2026-12'])assert.equal((await req(p,undefined,staff)).status,403);
+ assert.equal((await req('backup-configure',input,staff)).status,403);assert.equal((await req('backup-run',{},staff)).status,403);
+ assert.equal((await data('backup-configure',input)).revision,1);assert.equal((await data('backup-plan',undefined)).enabled,true);
+ assert.equal((await data('backup-configure',input)).replayed,true);
+ const before=await data('export',undefined),attempts=await Promise.all(Array.from({length:30},()=>data('backup-run',{})));assert.ok(attempts.some(x=>x.state==='Stored'));assert.ok(attempts.every(x=>['Stored','Busy'].includes(x.state)),JSON.stringify(attempts));
+ const h=await data('backup-history',undefined);assert.equal(h.artifacts.length,1);const row=h.artifacts[0],r=await req('backup-download?slot='+row.slot,undefined);assert.equal(r.status,200);const raw=await r.text();assert.equal(await digest(raw),row.sha);
+ const plain=await decryptMonthlyArchive(raw,file,pass),arch=JSON.parse(plain);assert.deepEqual(arch.payload.data,before.payload.data);
+ assert.equal((await req('backup-download?slot='+row.slot,undefined,foreign.cookie)).status,404);assert.equal((await data('backup-history',undefined,foreign.cookie)).artifacts.length,0);
+ await uploadRecoveryArchive(plain,(p,v)=>data(p,v,recover.cookie));const restored=await data('state',undefined,recover.cookie);assert.equal(restored.documents.length,1);assert.equal(restored.documents[0].calculation.totalMinor,11500);assert.equal(restored.ledger.reduce((n,l)=>n+l.debit-l.credit,0),0);
+ const ns=await mf.getDurableObjectNamespace('WORKSPACE'),stub=ns.get(ns.idFromName(alarmOwner.tenant)),fixtureActor={tenant:alarmOwner.tenant,role:'owner',login:'backupalarm'},configuredAt=Date.now()-40*86400000;
+ const oldChallenge=await (await stub.fetch('https://fixture/backup-challenge',{method:'POST',body:JSON.stringify({actor:fixtureActor,input:params,configuredAt})})).json();
+ const clock=await stub.fetch('https://fixture/backup-clock',{method:'POST',body:JSON.stringify({actor:fixtureActor,input:{...input,challengeId:oldChallenge.challengeId,proof:await answerBackupChallenge(key.key,oldChallenge.encrypted)},configuredAt})});assert.equal(clock.status,200,await clock.clone().text());assert.ok((await clock.json()).alarm<=Date.now()+3000);
+ let monthly=null;for(let i=0;i<20&&!monthly;i++){await new Promise(r=>setTimeout(r,500));monthly=(await data('backup-history',undefined,alarmOwner.cookie)).artifacts.find(r=>!r.slot.startsWith('baseline-'));}
+ assert.ok(monthly,'actual monthly alarm did not create vault artifact');const monthRaw=await (await req('backup-download?slot='+monthly.slot,undefined,alarmOwner.cookie)).text();assert.equal(await digest(monthRaw),monthly.sha);assert.equal(JSON.parse(await decryptMonthlyArchive(monthRaw,file,pass)).payload.data.p_doc.length,1);
+ const post=await data('backup-plan',undefined,alarmOwner.cookie);assert.equal(post.status.find(r=>r.slot===monthly.slot).state,'Stored');assert.equal((await data('state',undefined,alarmOwner.cookie)).documents.length,1);
+ if(process.env.NEXT_BACKUP_LARGE==='1'){
+  const big=await account('backuplarge'),c=big.cookie,bigRecover=await account('backuplargerecover');
+  await data('company',{name:'Large backup',legalName:'Large backup',vat:'',city:'',openFrom:from,openTo:to,taxRateBps:1500},c);await data('party',{code:'C',kind:'Customer',name:'Large sample',vat:'',city:''},c);await data('item',{code:'I',name:'Service',stock:false,wholeUnit:false,warehouse:''},c);
+  let count=0,capacity=await data('capacity',undefined,c);while(capacity.usedBytes<10*1024*1024&&count<3000){const batch=25;await Promise.all(Array.from({length:batch},(_,i)=>data('invoice',{requestId:'bulk-'+(count+i),kind:'Sales Invoice',date,party:'C',lines:[{item:'I',quantity:'1',unitPrice:'1'}],discount:'0',included:false},c)));count+=batch;capacity=await data('capacity',undefined,c);}
+  assert.ok(capacity.usedBytes>=10*1024*1024&&capacity.usedBytes<capacity.budgetBytes,JSON.stringify(capacity));const ch=await data('backup-challenge',params,c);await data('backup-configure',{...input,challengeId:ch.challengeId,proof:await answerBackupChallenge(key.key,ch.encrypted)},c);const attempt=await data('backup-run',{},c);assert.equal(attempt.state,'Stored',JSON.stringify(attempt));
+  const info=(await data('backup-history',undefined,c)).artifacts[0],cipher=await (await req('backup-download?slot='+info.slot,undefined,c)).text();assert.equal(await digest(cipher),info.sha);assert.ok(info.parts>50);
+  const decrypted=await decryptMonthlyArchive(cipher,file,pass);await uploadRecoveryArchive(decrypted,(p,v)=>data(p,v,bigRecover.cookie));const recovered=await data('state',undefined,bigRecover.cookie);assert.equal(recovered.documents.length,count);assert.equal(recovered.ledger.reduce((n,l)=>n+l.debit-l.credit,0),0);console.log(JSON.stringify({largeMonthlyInvoices:count,plaintextBytes:Buffer.byteLength(decrypted),cipherBytes:info.bytes,chunks:info.parts}));
+ }
+ await mf.dispose();mf=start();assert.equal((await data('backup-history',undefined)).artifacts[0].sha,row.sha);assert.equal(await (await req('backup-download?slot='+row.slot,undefined)).text(),raw);
+ if(process.env.NEXT_BROWSER_PROOF==='1'){const b=await promisify(execFile)('python3',[join(here,'monthly-backup-browser.py'),String(await mf.ready).replace('0.0.0.0','127.0.0.1')],{env:{...process.env,NEXT_BACKUP_BROWSER:browserOwner.key,NEXT_BACKUP_RECOVER:browserRecover.key},timeout:150000});console.log(b.stdout);}
+ console.log('PASS: actual separate encrypted DO vault, concurrent baseline once, tenant and role isolation, hash and staged full restore, actual month-end alarm, no GL mutation, persistence after restart');
+}finally{await mf?.dispose();rmSync(root,{recursive:true,force:true});}

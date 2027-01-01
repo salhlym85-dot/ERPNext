@@ -1,3 +1,5 @@
+import {createBackupChallenge,configureMonthlyBackup,backupPlan,scheduleWorkspaceAlarm,backupVaultName,vaultHistory,storeVaultArtifact,readVaultArtifact,runMonthlyBackup} from './monthly-backup-engine.mjs';
+import {MONTHLY_MAX,slotOK,digest} from './web/monthly-backup-crypto.mjs';
 import {payrollRegisterPrint,payrollRegisterCSV,payrollPaymentPrint} from './payroll-print.mjs';
 import {workspacePayrollView,workspacePayrollDetail,workspacePayrollSlip,workspacePayrollRoster,workspacePayrollAccounts,workspacePayrollPrepare,workspacePayrollPreviewPage,workspacePayrollConfirm,workspacePayrollCommandStatus,workspacePayrollPreviewSlip,workspacePayrollCancelPreview,workspacePayrollPaymentDetail,workspacePayrollRegister,workspacePayrollStage,workspacePayrollExecute,workspacePayrollCancelCommand,workspacePayrollQueue} from './workspace.mjs';
 import {PAYROLL_REQUEST_MAX} from './payroll-engine.mjs';
@@ -12,7 +14,7 @@ import {renderBalanceConfirmation} from './confirmation-print.mjs';
 import {listInput,detailInput,statementInput,contactMatches,contactDirectory,contactDetail,contactsCSV,statementHTML} from './contact-query.mjs';
 import {homeProjection} from './home-state.mjs';
 import {developerLogin,developerSession,developerLogout} from './developer-auth.mjs';
-import {preparedFiscalPeriods,runFiscalPreparation,scheduleFiscalPreparation} from './fiscal-preparation.mjs';
+import {preparedFiscalPeriods,runFiscalPreparation} from './fiscal-preparation.mjs';
 import {archiveCapacity} from './archive-capacity.mjs';
 import {grantProof,enforceBranchScope,projectBranchState,projectBranchPOS,projectBranchCarts} from './branch-scope.mjs';
 import {projectDocumentMutation} from './entitlement-projection.mjs';
@@ -23,7 +25,7 @@ import {beginRestoreStage,putRestoreChunk,commitRestoreStage,abortRestoreStage,C
 import {verifyArchivePayload} from './web/archive-crypto.mjs';
 import {DurableObject} from 'cloudflare:workers';
 import {durableStore} from '../src/do-store.mjs';
-import {resetPreviewAccountsOnce,provisionOwner,signInWorkspace,authenticateWorkspace,signOutWorkspace,createWorkspaceMember,listWorkspaceMembers,deactivateWorkspaceMember,verifyMessageRecipient,listMessageRecipients,verifyPOSSupervisor} from './directory.mjs';
+import {resetPreviewAccountsOnce,provisionOwner,signInWorkspace,authenticateWorkspace,signOutWorkspace,createWorkspaceMember,listWorkspaceMembers,deactivateWorkspaceMember,resetWorkspaceMemberKey,workspaceMemberHistory,verifyMessageRecipient,listMessageRecipients,verifyPOSSupervisor} from './directory.mjs';
 import {initializeWorkspace,workspaceState,workspaceHomeSource,workspaceSalesSource,workspaceSalesDetailSource,workspaceSalesTradeSource,workspaceSalesTradeDetailSource,workspaceSalesFormSource,workspaceContactSource,workspaceContactHistory,workspacePartyStatement,workspaceInventorySource,workspaceInventoryControls,workspaceStockLedger,workspaceReservationCandidates,workspaceCreateConfirmation,workspaceListConfirmations,workspaceReadConfirmation,workspaceRecordConfirmation,saveCompany,readWorkspaceFiscalPeriods,activateWorkspaceFiscalPeriod,previewWorkspaceFiscalClose,closeWorkspaceFiscalPeriod,readWorkspaceFiscalBalance,saveWarehouse,createWorkspaceBranch,reviseWorkspaceBranch,createWorkspaceBranchWarehouse,readWorkspaceBranches,reportWorkspaceBranchStock,saveParty,saveItem,issueInvoice,issueAttributedWorkspaceDocument,issueReceipt,issueSupplierPayment,issueReturn,issueWorkspacePriceNote,issueServiceProgress,issueTrade,invoiceTrade,createWorkspaceAccount,postWorkspaceJournal,issueStockEntry,issueStockCount,issueReservation,issueFulfillment,issueFulfillmentCredit,issuePhysicalReturn,issueAllocatedPayment,issueCreditAllocation,issueCreditRefund,issuePaymentReversal,issueAdvance,issueWorkspaceExpense,reverseWorkspaceExpense,readWorkspaceExpenses,workspaceExpenseView,workspaceExpenseDetail,workspaceHRView,workspaceHRDetail,workspaceHRAttendanceView,workspaceHRAttendanceHistory,workspaceHRCommandStatus,saveWorkspaceHRRecord,addWorkspaceHRFile,readWorkspaceHRFile,workspaceLeaveDirectory,workspaceLeavePolicy,saveWorkspaceLeaveCategory,saveWorkspaceLeaveQuota,submitWorkspaceLeave,decideWorkspaceLeave,revokeWorkspaceLeave,addWorkspaceExpenseAttachment,readWorkspaceExpenseAttachment,hireWorkspaceEmployee,updateWorkspaceEmployment,correctWorkspaceEmployment,setWorkspaceCompensation,correctWorkspaceCompensation,readWorkspaceHR,recordWorkspaceAttendance,batchWorkspaceAttendance,readWorkspaceAttendance,previewWorkspacePayroll,postWorkspacePayroll,payWorkspacePayroll,reverseWorkspacePayrollPayment,voidWorkspacePayroll,readWorkspacePayroll,submitWorkspaceClaim,decideWorkspaceClaim,payWorkspaceClaim,reverseWorkspaceClaimPayment,voidWorkspaceClaim,readWorkspaceClaims,registerWorkspaceAsset,depreciateWorkspaceAsset,disposeWorkspaceAsset,readWorkspaceAssets,createWorkspaceProject,setWorkspaceProjectStatus,assignWorkspaceProject,releaseWorkspaceProject,reportWorkspaceProjects,createWorkspaceTask,setWorkspaceTaskStatus,recordWorkspaceTime,voidWorkspaceTime,readWorkspaceTasks,readWorkspaceTime,registerWorkspaceRentalUnit,bookWorkspaceRental,operateWorkspaceRental,readWorkspaceRentals,invoiceWorkspaceRental,createWorkspaceBOM,createWorkspaceWorkOrder,completeWorkspaceWorkOrder,cancelWorkspaceWorkOrder,readWorkspaceManufacturing,createWorkspacePOSTerminal,setWorkspacePOSPrice,openWorkspacePOSShift,postWorkspacePOSDrawer,postWorkspacePOSSettlement,closeWorkspacePOSShift,postWorkspacePOSSale,postWorkspacePOSRefund,readWorkspacePOS,workspacePOSViewSource,createWorkspacePOSTable,createWorkspacePOSCart,reviseWorkspacePOSCart,checkoutWorkspacePOSCart,cancelWorkspacePOSCart,dispatchWorkspacePOSKitchen,readWorkspacePOSCarts,workspacePOSDetail,workspacePOSRefundQuote,workspacePaymentView,workspacePaymentDetail,workspaceAccountingView,workspaceAccountingDetail,workspaceAccountGroup,workspaceAccountAssignment,workspaceReportingEvent,workspaceBankBalance,readWorkspaceSettings,saveWorkspaceSettings,readWorkspaceSettingsHistory,sendWorkspaceMessage,markWorkspaceMessage,readWorkspaceMessages,createWorkspaceNote,reviseWorkspaceNote,readWorkspaceNotes,readWorkspaceNotifications,markWorkspaceNotification,importWorkspaceBank,allocateWorkspaceBank,releaseWorkspaceBank,readWorkspaceBank,workspaceBankView,workspaceBankDetail,importWorkspaceBankBatch,workspacePrint,workspaceExport,restoreWorkspace} from './workspace.mjs';
 // Preserve already deployed preview classes without using their expiring
 // demo storage for actual workspace documents.
@@ -34,7 +36,7 @@ const CSP="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'sel
 const js=(o,status=200,h={})=>Response.json(o,{status,headers:{...HEADERS,...h}});
 const err=(error,status=400)=>js({ok:false,error},status);
 const notFound=()=>err('Not found',404);
-const fail=e=>{const m=String(e?.message??'Operation failed');return err(/^(Invalid|Unsupported|Permission|Unknown|Backdated|Fractional|Zero|Mixed|Missing|Inventory|Insufficient|Return|Repeated|Original|Duplicate|Existing|Document|Payment|Tax|Discount|Complete|Workspace|Fiscal|Close open POS shifts|Account|Member|Registration|Contact|Confirmation|Posting period|Stock|Order|Billing|Fulfillment|Credit|POS |Dispatch current|No kitchen|Cash difference)/.test(m)?m.slice(0,160):'Operation failed',m==='Permission denied'?403:409);};
+const fail=e=>{const m=String(e?.message??'Operation failed');return err(/^(Invalid|Unsupported|Permission|Unknown|Backdated|Fractional|Zero|Mixed|Missing|Inventory|Insufficient|Return|Repeated|Original|Duplicate|Existing|Document|Payment|Tax|Discount|Complete|Workspace|Fiscal|Close open POS shifts|Account|Member|Registration|Contact|Confirmation|Posting period|Stock|Order|Billing|Fulfillment|Credit|POS |Dispatch current|No kitchen|Cash difference|Branch |Warehouse |Role |Settings |Backup |Unknown member|Account name unavailable|Company profile changed)/.test(m)?m.slice(0,160):'Operation failed',m==='Permission denied'?403:409);};
 function cookie(session){return COOKIE+'='+(session??'')+'; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age='+(session?43200:0);}
 function devCookie(token){return DEV_COOKIE+'='+(token??'')+'; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age='+(token?7200:0);}
 function sid(r,name=COOKIE){const x=r.headers.get('cookie')?.split(';').map(v=>v.trim()).find(v=>v.startsWith(name+'='))?.slice(name.length+1);return /^[a-f0-9]{64}$/.test(x??'')?x:null;}
@@ -81,22 +83,45 @@ export class WorkspaceDirectory extends DurableObject{
    if(path==='/members')return js({ok:true,members:listWorkspaceMembers(db,actor)});
    if(path==='/member/create')return js({ok:true,...await createWorkspaceMember(db,actor,v.input)});
    if(path==='/member/deactivate')return js(deactivateWorkspaceMember(db,actor,v.input));
+   if(path==='/member/reset-key'||path==='/member/reactivate')return js({ok:true,...await resetWorkspaceMemberKey(db,actor,v.input,path==='/member/reactivate')});
+   if(path==='/member/history')return js(workspaceMemberHistory(db,actor,v.input));
    return notFound();
   }catch(e){return fail(e);}
  }
 }
 export class OperationalWorkspace extends DurableObject{
- async alarm(){const db=durableStore(this.ctx.storage);initializeWorkspace(db);const tenants=db.rows('SELECT tenant FROM w_company');if(tenants.length!==1)return;const tenant=tenants[0].tenant;runFiscalPreparation(db,tenant);await scheduleFiscalPreparation(db,this.ctx.storage,tenant);}
- async prepareSchedule(db,tenant,force=false){if(this.fiscalScheduled&&!force)return true;try{await scheduleFiscalPreparation(db,this.ctx.storage,tenant);this.fiscalScheduled=true;return true;}catch{/* retry at the next owner request; never mislabel a committed business write as failed */this.fiscalScheduled=false;return false;}}
+ backupVault(tenant){const stub=this.env.WORKSPACE.getByName(backupVaultName(tenant));const call=async(path,body)=>{const r=await stub.fetch('https://internal/backup-vault-'+path,{method:'POST',headers:{'X-NEXT-Backup-Tenant':tenant,'Content-Type':'application/json'},...(body!==undefined?{body}: {})});if(!r.ok&&!(path==='download'&&r.status===404)){const e=await r.json().catch(()=>({}));throw Error(e.error??'Backup vault unavailable');}return r;};return {history:async()=>await (await call('history')).json(),store:async raw=>await (await call('store',raw)).json(),download:async slot=>await call('download',JSON.stringify({slot}))};}
+ async captureBackup(db,tenant,baseline=false){if(this.backupRunning)return {state:'Busy'};this.backupRunning=true;try{return await runMonthlyBackup(db,tenant,this.backupVault(tenant),async()=>{const payload=workspaceExport(db,{tenant,login:'backup-scheduler',role:'owner'}),sha256=await digest(JSON.stringify(payload));return JSON.stringify({sha256,payload});},Date.now(),baseline);}finally{this.backupRunning=false;}}
+ async alarm(){const db=durableStore(this.ctx.storage);initializeWorkspace(db);const tenants=db.rows('SELECT tenant FROM w_company');if(tenants.length!==1)return;const tenant=tenants[0].tenant;let fiscalError=null;try{runFiscalPreparation(db,tenant);}catch(e){fiscalError=e;}await this.captureBackup(db,tenant);await scheduleWorkspaceAlarm(db,this.ctx.storage,tenant);if(fiscalError)throw fiscalError;}
+ async prepareSchedule(db,tenant,force=false){if(this.fiscalScheduled&&!force)return true;try{await scheduleWorkspaceAlarm(db,this.ctx.storage,tenant);this.fiscalScheduled=true;return true;}catch{/* retry at the next owner request; never mislabel a committed business write as failed */this.fiscalScheduled=false;return false;}}
  async fetch(request){
   const db=durableStore(this.ctx.storage),path=new URL(request.url).pathname;
   try{
    if(request.method!=='POST')return notFound();
+   // This vault branch is never exposed through the public routing table.
+   // The originating workspace derives the vault identity from the authenticated tenant.
+   if(path.startsWith('/backup-vault-')){
+    const tenant=request.headers.get('X-NEXT-Backup-Tenant');if(!tenant||this.ctx.id.toString()!==this.env.WORKSPACE.idFromName(backupVaultName(tenant)).toString())return err('Permission denied',403);
+    if(path==='/backup-vault-history')return js(vaultHistory(db,tenant));
+    if(path==='/backup-vault-store'){const raw=await request.text();if(raw.length>MONTHLY_MAX)return err('Invalid backup size',400);return js(await storeVaultArtifact(db,tenant,raw));}
+    if(path==='/backup-vault-download'){const v=await body(request,1024),raw=await readVaultArtifact(db,tenant,v.slot);return raw===null?notFound():new Response(raw,{headers:{...HEADERS,'Content-Type':'application/json; charset=utf-8','Content-Disposition':'attachment; filename="NEXT-'+v.slot+'.nextbackup"'}});}
+    return notFound();
+   }
    // This class is never directly routed from the browser. Only the outer
    // Worker supplies the verified directory actor to this private binding.
    const {actor,input,verifiedRecipient,supervisor}=await body(request,path==='/restore'?RESTORE_MAX+1024:path==='/restore-stage-chunk'?CHUNK_REQUEST_MAX+16384:path==='/fiscal-close'?256*1024+16384:['/expense-attach','/hr-file-save'].includes(path)?ATTACHMENT_REQUEST_MAX+16384:['/payroll-preview','/payroll-post','/payroll-prepare','/payroll-pay','/payroll-stage-command'].includes(path)?PAYROLL_REQUEST_MAX+16384:65536);
    if(!actor||typeof actor.tenant!=='string')return err('Permission denied',403);
    initializeWorkspace(db);
+   if(['/backup-plan','/backup-configure','/backup-challenge','/backup-history','/backup-run','/backup-download'].includes(path)){
+    if(actor.role!=='owner')return err('Permission denied',403);
+    if(['/backup-configure','/backup-challenge','/backup-run'].includes(path)&&actor.entitlement?.canWrite===false)return err('Permission denied',403);
+    if(path==='/backup-plan')return js({...backupPlan(db,actor),scheduleReady:await this.prepareSchedule(db,actor.tenant,true)});
+    if(path==='/backup-challenge')return js(await createBackupChallenge(db,actor,input));
+    if(path==='/backup-configure'){if(!db.rows('SELECT 1 FROM w_company WHERE tenant=?',actor.tenant).length)return err('Complete company setup first',409);const result=await configureMonthlyBackup(db,actor,input);return js({...result,scheduleReady:await this.prepareSchedule(db,actor.tenant,true)});}
+    if(path==='/backup-history')return js(await this.backupVault(actor.tenant).history());
+    if(path==='/backup-run'){const r=await this.captureBackup(db,actor.tenant,true);return js(r);}
+    if(!slotOK(input?.slot))return err('Invalid backup slot',400);return this.backupVault(actor.tenant).download(input.slot);
+   }
    if(path==='/pos-supervised'){
     if(!supervisor||supervisor.tenant!==actor.tenant||!['owner','accountant'].includes(supervisor.role)||!['owner','accountant','sales'].includes(actor.role)||!input||!['pos-cart-cancel','pos-refund'].includes(input.action))return err('Permission denied',403);
     const command=input.command,op=input.action,callerPath=op==='pos-cart-cancel'?'pos-cart-revise':'pos-sale';
@@ -178,7 +203,7 @@ export class OperationalWorkspace extends DurableObject{
    if(path==='/confirmation-create')return js({ok:true,result:workspaceCreateConfirmation(db,actor,input)});
    if(path==='/confirmation-response')return js({ok:true,result:workspaceRecordConfirmation(db,actor,input)});
    if(path==='/confirmation-print'){if(actor.roleProfile&&!actor.roleProfile.operations.includes('print'))return err('Permission denied',403);const r=workspaceReadConfirmation(db,actor,input?.id);return new Response(renderBalanceConfirmation(r),{headers:{...HEADERS,'Content-Type':'text/html; charset=utf-8','Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; font-src 'self'; frame-ancestors 'none'; base-uri 'none'"}});}
-   if(path==='/inventory'){const v=inventoryQuery(input),st=projectEntitledState(db,actor,projectBranchState(db,actor,workspaceInventorySource(db,actor)));return js(inventoryDirectory(st,workspaceInventoryControls(db,actor),v));}
+   if(path==='/inventory'){const v=inventoryQuery(input),st=projectEntitledState(db,actor,projectBranchState(db,actor,workspaceInventorySource(db,actor)));return js(inventoryDirectory(st,workspaceInventoryControls(db,actor),v,false,readWorkspaceSettings(db,actor).effective.pageSize));}
    if(path==='/inventory-form'){if(!input||Object.keys(input).length)return err('Invalid inventory form query',400);const st=projectEntitledState(db,actor,projectBranchState(db,actor,workspaceInventorySource(db,actor))),controls=workspaceInventoryControls(db,actor),candidates=workspaceReservationCandidates(db,actor,st.commercial);return js({items:st.items,warehouses:st.warehouses,stocks:st.stocks,controls,candidates});}
    if(path==='/inventory-detail'){
     const v=inventoryPrintInput(input);if(v.type==='ledger')return err('Invalid inventory detail',400);
@@ -210,7 +235,7 @@ export class OperationalWorkspace extends DurableObject{
    if(path==='/contacts'||path==='/contact-export'){
     const v=listInput(input),state=projectEntitledState(db,actor,projectBranchState(db,actor,workspaceContactSource(db,actor)));
     if(path==='/contact-export'){if(actor.role!=='owner')return err('Permission denied',403);return new Response(contactsCSV(contactMatches(state,v)),{headers:{...HEADERS,'Content-Type':'text/csv; charset=utf-8','Content-Disposition':'attachment; filename="NEXT-contacts.csv"'}});}
-    return js(contactDirectory(state,v));
+    return js(contactDirectory(state,v,readWorkspaceSettings(db,actor).effective.pageSize));
    }
    if(['/contact-detail','/contact-statement','/contact-statement-print'].includes(path)){
     const v=path==='/contact-detail'?detailInput(input):statementInput(input),state=projectEntitledState(db,actor,projectBranchState(db,actor,workspaceContactSource(db,actor,{code:v.code,kind:v.kind}))),party=state.parties.find(p=>p.code===v.code&&p.kind===v.kind);
@@ -223,14 +248,14 @@ export class OperationalWorkspace extends DurableObject{
    if(['/sales-trade-list','/sales-trade-detail','/purchase-trade-list','/purchase-trade-detail'].includes(path)){
     const purchase=path.startsWith('/purchase'),list=path.endsWith('-list');const source=list?workspaceSalesTradeSource(db,actor,input?.kind,purchase):workspaceSalesTradeDetailSource(db,actor,input,purchase);
     const scoped=projectEntitledState(db,actor,projectBranchState(db,actor,source));
-    if(list)return js(commercialTradePage(scoped,input,purchase));
+    if(list)return js(commercialTradePage(scoped,input,purchase,readWorkspaceSettings(db,actor).effective.pageSize));
     if(!scoped.commercial.some(d=>d.id===input.id&&d.kind===input.kind))return err('Permission denied',403);
     return js(scoped);
    }
    if(['/sales-list','/sales-detail','/sales-form','/purchase-list','/purchase-detail','/purchase-form'].includes(path)){
     const purchase=path.startsWith('/purchase'),list=path.endsWith('-list'),detail=path.endsWith('-detail');const source=list?workspaceSalesSource(db,actor,purchase):detail?workspaceSalesDetailSource(db,actor,input,purchase):workspaceSalesFormSource(db,actor,purchase);
     const scoped=projectEntitledState(db,actor,projectBranchState(db,actor,source));
-    if(list)return js(commercialSalesPage(scoped,salesListInput(input,purchase),purchase));
+    if(list)return js(commercialSalesPage(scoped,salesListInput(input,purchase),purchase,readWorkspaceSettings(db,actor).effective.pageSize));
     if(detail&&!scoped.documents.length)return err('Permission denied',403);
     return js(scoped);
    }
@@ -417,7 +442,7 @@ export default {async fetch(r,env){
  if(env.NEXT_APP_MODE!==MODE)return err('Workspace is not enabled',503);
  const path=new URL(r.url).pathname,method=r.method;
  if(path==='/api/version'&&method==='GET')return asset(env,r,'/version.json');
- if(method==='GET'&&(/^\/assets\/erpnext\/(?:css\/(?:next_login|next_login_transition|sumou_native_desk|next_internal_desk)\.css|js\/(?:next_login|next_login_transition)\.js|images\/next-theme\/[A-Za-z0-9_.-]+\.(?:svg|ttf))$/.test(path)||/^\/(?:developer\.js|inventory-screen\.mjs|pos-screen\.mjs|accounting-screen\.mjs|payment-screen\.mjs|expense-screen\.mjs|hr-screen\.mjs|payroll-screen\.mjs|bank-screen\.mjs|workspace\.css|workspace\.js|overview\.mjs|access\.css|archive-crypto\.mjs|restore-client\.mjs|submission-state\.mjs|login\.js|transition\.js|reference\.css|dunes\.svg|NotoSansArabic-(?:Regular|Bold)\.ttf|icon(?:[0-9]|10|11|12)\.svg)$/.test(path)))return asset(env,r,path,true);
+ if(method==='GET'&&(/^\/assets\/erpnext\/(?:css\/(?:next_login|next_login_transition|sumou_native_desk|next_internal_desk)\.css|js\/(?:next_login|next_login_transition)\.js|images\/next-theme\/[A-Za-z0-9_.-]+\.(?:svg|ttf))$/.test(path)||/^\/(?:developer\.js|inventory-screen\.mjs|pos-screen\.mjs|accounting-screen\.mjs|payment-screen\.mjs|expense-screen\.mjs|hr-screen\.mjs|payroll-screen\.mjs|settings-screen\.mjs|monthly-backup-crypto\.mjs|backup-folder\.mjs|bank-screen\.mjs|workspace\.css|workspace\.js|overview\.mjs|access\.css|archive-crypto\.mjs|restore-client\.mjs|submission-state\.mjs|login\.js|transition\.js|reference\.css|dunes\.svg|NotoSansArabic-(?:Regular|Bold)\.ttf|icon(?:[0-9]|10|11|12)\.svg)$/.test(path)))return asset(env,r,path,true);
  const directory=env.DIRECTORY.getByName('workspace-accounts-v1'),session=sid(r);
  try{
   if(method==='POST'&&!originOK(r))return err('Invalid origin',403);
@@ -456,7 +481,7 @@ export default {async fetch(r,env){
   }
   if(['/api/roles/catalog','/api/roles/assign'].includes(path)&&method==='POST')return internal(directory,path.slice(4),{session,input:await body(r)});
   if(path==='/api/members'&&method==='GET')return internal(directory,'/members',{session});
-  if(['/api/member/create','/api/member/deactivate'].includes(path)&&method==='POST')return internal(directory,path.slice(4),{session,input:await body(r)});
+  if(['/api/member/create','/api/member/deactivate','/api/member/reset-key','/api/member/reactivate','/api/member/history'].includes(path)&&method==='POST')return internal(directory,path.slice(4),{session,input:await body(r)});
   if(path==='/api/message-recipients'&&method==='GET'){if(actor.roleProfile&&!actor.roleProfile.operations.includes('message-recipients'))return err('Permission denied',403);return internal(directory,'/message-recipients',{session});}
   const workspace=env.WORKSPACE.getByName(actor.tenant);
   if(path==='/api/pos-terminal'&&method==='POST'){
@@ -487,6 +512,9 @@ export default {async fetch(r,env){
   if(path==='/api/bank-state'&&method==='GET')return internal(workspace,'/bank-state',{actor});
   if(path==='/api/fiscal-periods'&&method==='GET'){if(actor.role!=='owner')return err('Permission denied',403);return internal(workspace,'/fiscal-periods',{actor});}
   if(['/api/fiscal-activate','/api/fiscal-close-preview','/api/fiscal-close','/api/fiscal-balance'].includes(path)&&method==='POST'){if(actor.role!=='owner')return err('Permission denied',403);return internal(workspace,path.slice(4),{actor,input:await body(r,path.endsWith('/fiscal-close')?256*1024:65536)});}
+  if(['/api/backup-plan','/api/backup-history'].includes(path)&&method==='GET'){if(actor.role!=='owner')return err('Permission denied',403);return internal(workspace,path.slice(4),{actor});}
+  if(['/api/backup-configure','/api/backup-challenge','/api/backup-run'].includes(path)&&method==='POST'){if(actor.role!=='owner')return err('Permission denied',403);return internal(workspace,path.slice(4),{actor,input:await body(r,8192)});}
+  if(path==='/api/backup-download'&&method==='GET'){if(actor.role!=='owner')return err('Permission denied',403);const slot=new URL(r.url).searchParams.get('slot');if(!slotOK(slot))return err('Invalid backup slot',400);return internal(workspace,'/backup-download',{actor,input:{slot}});}
   if(path==='/api/capacity'&&method==='GET'){if(actor.role!=='owner')return err('Permission denied',403);return internal(workspace,'/capacity',{actor});}
   if(['/api/confirmation-list','/api/confirmation-create','/api/confirmation-response'].includes(path)&&method==='POST')return internal(workspace,path.slice(4),{actor,input:await body(r)});
   if(path==='/api/confirmation-print'&&method==='GET'){const q=new URL(r.url).searchParams;if([...q.keys()].length!==1)return err('Invalid confirmation print query',400);return internal(workspace,'/confirmation-print',{actor,input:{id:q.get('id')}});}

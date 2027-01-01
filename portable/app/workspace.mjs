@@ -126,13 +126,17 @@ export function initializeWorkspace(db){
 }
 function audit(db,a,action,entity){const seq=(db.rows('SELECT MAX(seq) n FROM w_audit WHERE tenant=?',a.tenant)[0]?.n??0)+1;db.run('INSERT INTO w_audit VALUES(?,?,?,?,?,?)',a.tenant,seq,a.login,action,entity,isoNow());}
 function company(db,a,required=true){const c=db.rows('SELECT * FROM w_company WHERE tenant=?',a.tenant)[0];if(required)ok(c,'Complete company setup first');return c??null;}
+const companyFields=['name','legalName','vat','city','openFrom','openTo','taxRateBps'];
+const companySnapshot=c=>c?{name:c.name,legalName:c.legal_name,vat:c.vat,city:c.city,openFrom:c.open_from,openTo:c.open_to,taxRateBps:c.tax_bps}:null;
+function companyPolicyLocked(db,a){return !!(db.rows('SELECT COUNT(*) n FROM p_doc WHERE tenant=?',a.tenant)[0].n+db.rows('SELECT COUNT(*) n FROM g_journal WHERE tenant=?',a.tenant)[0].n+db.rows('SELECT COUNT(*) n FROM w_count WHERE tenant=?',a.tenant)[0].n+db.rows('SELECT COUNT(*) n FROM w_reservation WHERE tenant=?',a.tenant)[0].n+db.rows('SELECT COUNT(*) n FROM ps_cart WHERE tenant=?',a.tenant)[0].n||db.rows('SELECT 1 FROM w_fiscal_period WHERE tenant=? LIMIT 1',a.tenant).length);}
 export function saveCompany(db,a,v){
- need(a,'profile');ok(exact(v,['name','legalName','vat','city','openFrom','openTo','taxRateBps']),'Invalid company input');
+ need(a,'profile');ok(exact(v,companyFields)||exact(v,[...companyFields,'expected'])&&(v.expected===null||exact(v.expected,companyFields)),'Invalid company input');
  const name=text(v.name),legal=text(v.legalName),vat=taxId(v.vat),city=optional(v.city),from=iso(v.openFrom),to=iso(v.openTo);
  ok(from<=to&&[0,1500].includes(v.taxRateBps),'Invalid accounting policy');
  return db.transaction(()=>{
-  const prior=company(db,a,false),posted=db.rows('SELECT COUNT(*) n FROM p_doc WHERE tenant=?',a.tenant)[0].n+db.rows('SELECT COUNT(*) n FROM g_journal WHERE tenant=?',a.tenant)[0].n+db.rows('SELECT COUNT(*) n FROM w_count WHERE tenant=?',a.tenant)[0].n+db.rows('SELECT COUNT(*) n FROM w_reservation WHERE tenant=?',a.tenant)[0].n+db.rows('SELECT COUNT(*) n FROM ps_cart WHERE tenant=?',a.tenant)[0].n;
-  if(posted||db.rows('SELECT 1 FROM w_fiscal_period WHERE tenant=? LIMIT 1',a.tenant).length)ok(prior&&prior.open_from===from&&prior.open_to===to&&prior.tax_bps===v.taxRateBps,'Posting period and tax policy are locked after documents');
+  const prior=company(db,a,false);
+  if(Object.hasOwn(v,'expected')){const current=companySnapshot(prior),target={name,legalName:legal,vat,city,openFrom:from,openTo:to,taxRateBps:v.taxRateBps};if(current&&companyFields.every(k=>current[k]===target[k]))return prior;ok(current===null?v.expected===null:!!v.expected&&companyFields.every(k=>current[k]===v.expected[k]),'Company profile changed; reload before editing');}
+  if(companyPolicyLocked(db,a))ok(prior&&prior.open_from===from&&prior.open_to===to&&prior.tax_bps===v.taxRateBps,'Posting period and tax policy are locked after documents');
   db.run('INSERT INTO w_company VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(tenant) DO UPDATE SET name=excluded.name,legal_name=excluded.legal_name,vat=excluded.vat,city=excluded.city,open_from=excluded.open_from,open_to=excluded.open_to,tax_bps=excluded.tax_bps',a.tenant,name,legal,vat,city,'SAR',from,to,v.taxRateBps);
   db.run("INSERT OR IGNORE INTO w_warehouse VALUES(?,'MAIN','المستودع الرئيسي')",a.tenant);seedAccountingChart(nested(db),{tenant:a.tenant,login:a.login,capabilities:['chart:admin']});audit(db,a,prior?'company.update':'company.create',name);
   return company(db,a);
@@ -1119,7 +1123,7 @@ export function readWorkspacePOSCarts(db,a){return POSCartState(db,posAuthority(
 export function workspacePOSDetail(db,a,id){ok(hasModule(a,'pos')&&branchScopeAllows(a,businessDocumentBranches(db,a,id)),'Permission denied');const record=POSRecord(db,posAuthority(a),id);ok(record,'Permission denied');return record;}
 export function workspacePOSRefundQuote(db,a,v){ok(hasModule(a,'pos')&&branchScopeAllows(a,businessDocumentBranches(db,a,v?.sale)),'Permission denied');return POSRefundQuote(db,posAuthority(a),v);}
 function settingsAuthority(a){actor(a);return {...a,capabilities:['settings:read',...(can(a,'profile')?['settings:company']:[])]};}
-export function readWorkspaceSettings(db,a){const auth=settingsAuthority(a);return {...settingsState(db,auth),fiscal:company(db,a,false)};}
+export function readWorkspaceSettings(db,a){const auth=settingsAuthority(a);return {...settingsState(db,auth),fiscal:company(db,a,false),fiscalLocked:a.role==='owner'?companyPolicyLocked(db,a):undefined};}
 export function readWorkspaceSettingsHistory(db,a,v){ok(allKeys(v,['scope']),'Invalid settings history');return settingsHistory(db,settingsAuthority(a),v.scope);}
 export function saveWorkspaceSettings(db,a,v){const auth=settingsAuthority(a);return db.transaction(()=>{const r=saveSettings(nested(db),auth,v);if(!r.replayed)audit(db,a,'settings.save',r.id);return r;});}
 function collaborationAuthority(a){actor(a);return {...a,capabilities:['collaboration:use',...(can(a,'accounting')?['collaboration:share']:[])]};}

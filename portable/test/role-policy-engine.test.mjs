@@ -19,7 +19,13 @@ test('tenant role profiles are pinned, versioned and cannot elevate or cross ten
  saveRoleProfile(db,a,{...p,requestId:'rev2',expectedRevision:1,operations:['state']});
  assert.deepEqual(effectiveRoleProfile(db,m),base);
  assignRoleProfile(db,a,{...v,requestId:'change',expectedRevision:1,profileRevision:2});assert.deepEqual(effectiveRoleProfile(db,m).operations,['state']);
- assignRoleProfile(db,a,{...v,requestId:'clear',expectedRevision:2,profile:null,profileRevision:null});assert.equal(effectiveRoleProfile(db,m),null);
+ saveRoleProfile(db,a,{...p,requestId:'disable',expectedRevision:2,enabled:false});
+ assert.equal(effectiveRoleProfile(db,m).disabled,true);assert.deepEqual(effectiveRoleProfile(db,m).operations,['state']);assert.deepEqual(effectiveRoleProfile(db,m).viewModules,[]);
+ saveRoleProfile(db,a,{...p,requestId:'re-enable',expectedRevision:3,enabled:true});
+ assert.equal(effectiveRoleProfile(db,m).disabled,true);
+ assert.throws(()=>assignRoleProfile(db,a,{...v,requestId:'revoked-old',expectedRevision:2,profileRevision:2}),/Invalid role assignment/);
+ assignRoleProfile(db,a,{...v,requestId:'explicit-regrant',expectedRevision:2,profileRevision:4});assert.equal(effectiveRoleProfile(db,m).profileRevision,4);assert.equal(effectiveRoleProfile(db,m).disabled,undefined);
+ assignRoleProfile(db,a,{...v,requestId:'clear',expectedRevision:3,profile:null,profileRevision:null});assert.equal(effectiveRoleProfile(db,m),null);
  assert.equal(roleProfileCatalog(db,a).members.length,1);assert.equal(roleProfileCatalog(db,b).profiles.length,0);assert.equal(roleProfileCatalog(db,b).members[0].login,other.login);
  assert.throws(()=>db.run("DELETE FROM directory_role_profile"),/Immutable/);
  }finally{db.close();}

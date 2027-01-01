@@ -24,7 +24,7 @@ export function inventoryQuery(v){
  ok(v&&Object.keys(v).length===5&&['tab','query','warehouse','status','page'].every(k=>Object.hasOwn(v,k))&&tabs.includes(v.tab)&&statusTypes.includes(v.status)&&typeof v.query==='string'&&v.query.length<=120&&typeof v.warehouse==='string'&&v.warehouse.length<=96&&Number.isSafeInteger(v.page)&&v.page>=1&&v.page<=100000,'Invalid inventory query');
  return v;
 }
-export function inventoryDirectory(state,controls,v,all=false){
+export function inventoryDirectory(state,controls,v,all=false,pageSize=25){
  inventoryQuery(v);
  const warehouse=new Map(state.warehouses.map(w=>[w.code,w])),items=new Map(state.items.map(i=>[i.code,i]));
  ok(!v.warehouse||warehouse.has(v.warehouse),'Permission denied');
@@ -36,9 +36,9 @@ export function inventoryDirectory(state,controls,v,all=false){
  const reserves=state.reservations.filter(e=>!v.warehouse||e.lines.some(l=>l.warehouse===v.warehouse));
  const rowsByTab={catalog:base,balances,entries,counts,reservations:reserves,warehouses:state.warehouses.filter(w=>!v.warehouse||w.code===v.warehouse),ledger:[]};
  const q=norm(v.query),matching=rowsByTab[v.tab].filter(r=>(v.status==='All'||r.status===v.status)&&norm([r.id,r.code,r.name,r.item,r.warehouse,r.warehouseName,r.memo,r.purpose,r.order,r.date,r.branch,...(r.lines??[]).map(l=>l.item)].join(' ')).includes(q));
- const pages=Math.max(1,Math.ceil(matching.length/25)),page=Math.min(v.page,pages);
+ const pages=Math.max(1,Math.ceil(matching.length/pageSize)),page=Math.min(v.page,pages);
  const metrics={stockItems:base.filter(i=>i.stock).length,services:base.filter(i=>!i.stock).length,warehouses:warehouse.size,totalValue:controls.costs?total(balances,'value'):null,reservedItems:balances.filter(x=>x.reserved>0).length,empty:balances.filter(x=>x.qty===0).length,low:controls.stockThreshold===null?null:balances.filter(x=>x.qty<=controls.stockThreshold).length};
- return {...state,items:[],warehouses:[],documents:[],commercial:[],stocks:[],reservations:[],inventoryCounts:[],inventory:{controls,warehouses:state.warehouses.map(w=>({code:w.code,name:w.name,branch:w.branch})),page,pages,total:matching.length,tab:v.tab,metrics,rows:all?matching:matching.slice((page-1)*25,page*25)}};
+ return {...state,items:[],warehouses:[],documents:[],commercial:[],stocks:[],reservations:[],inventoryCounts:[],inventory:{controls,warehouses:state.warehouses.map(w=>({code:w.code,name:w.name,branch:w.branch})),page,pages,total:matching.length,tab:v.tab,metrics,rows:all?matching:matching.slice((page-1)*pageSize,page*pageSize)}};
 }
 
 const csvCell=v=>{if(typeof v==='number'&&Number.isFinite(v))return String(v);let x=String(v??'');if(/^[\s]*[=+@-]/.test(x)||/^[\t\r\n]/.test(x))x="'"+x;return '"'+x.replaceAll('"','""')+'"';};

@@ -98,10 +98,18 @@ try{
  assert.equal((await req('invoice',{...sale,requestId:'after-restrict'},m)).status,403);
  assert.equal((await state()).stocks.length,0);assert.equal((await state()).capabilities.includes('sales'),false);
  assert.equal((await req('print/'+sold.id,undefined,b.cookie,'GET')).status,404);
+ await data('roles/profile',{...p,requestId:'disable-sales-profile',expectedRevision:2,enabled:false},a.cookie);
+ const blocked=await data('entitlement',undefined,m,'GET');assert.equal(blocked.roleProfile.disabled,true);assert.deepEqual(blocked.roleProfile.viewModules,[]);
+ assert.equal((await req('invoice',{...sale,requestId:'after-disable'},m)).status,403);assert.equal((await req('print/'+sold.id,undefined,m,'GET')).status,403);assert.equal((await req('notes',{includeArchived:false},m)).status,403);assert.equal((await state()).documents.length,0);
+ await data('roles/profile',{...p,requestId:'reenable-sales-profile',expectedRevision:3,operations:['state','print','notes'],viewModules:['sales']},a.cookie);
+ assert.equal((await data('entitlement',undefined,m,'GET')).roleProfile.disabled,true);
+ assert.equal((await req('roles/assign',{...assignment,requestId:'stale-grant',expectedRevision:2,profileRevision:2},a.cookie)).status,409);
+ await data('roles/assign',{...assignment,requestId:'new-grant',expectedRevision:2,profileRevision:4},a.cookie);
+ assert.equal((await data('entitlement',undefined,m,'GET')).roleProfile.profileRevision,4);
  const catalog=await data('roles/catalog',{},a.cookie);assert.equal(catalog.members.length,4);assert.ok(!JSON.stringify(catalog).includes('key_hash'));
  // Role+plan intersection at the same trusted boundary, never internal GL.
  await mf.dispose();mf=start({NEXT_DEVELOPER_KEY:'a'.repeat(64)});const dl=await req('developer/login',{key:'a'.repeat(64)});assert.equal(dl.status,200,await dl.clone().text());const developerCookie=dl.headers.get('set-cookie').split(';')[0];
- assert.equal((await data('entitlement',undefined,m,'GET')).roleProfile.profileRevision,2);
+ assert.equal((await data('entitlement',undefined,m,'GET')).roleProfile.profileRevision,4);
  const today=new Date(Date.now()+3*3600000).toISOString().slice(0,10);
  await data('platform/plan',{requestId:'plan',code:'POS',expectedRevision:0,nameAr:'نقاط البيع',nameEn:'POS',modules:['pos'],maxUsers:5,annualPriceMinor:0,enabled:true},developerCookie);
  await data('platform/subscription',{requestId:'sub',tenant:a.tenant,expectedRevision:0,plan:'POS',planRevision:1,starts:today,ends:today,status:'Active',reason:'Isolated policy test'},developerCookie);

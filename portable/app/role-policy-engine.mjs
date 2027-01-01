@@ -24,6 +24,9 @@ const schema=[
 export function initializeRolePolicies(db){db.transaction(()=>{for(const q of schema)db.run(q);});}
 function owner(db,a){ok(a?.role==='owner'&&tenant(a.tenant)&&login(a.login)&&db.rows("SELECT 1 FROM directory_user WHERE tenant=? AND login=? AND role='owner' AND active=1",a.tenant,a.login).length,'Permission denied');}
 const latestProfile=(db,t,c)=>db.rows('SELECT * FROM directory_role_profile WHERE tenant=? AND code=? ORDER BY revision DESC LIMIT 1',t,c)[0];
+// A disabled role revokes historical grants; re-enabling requires the owner
+// to assign a revision created after the disabled revision.
+const revokedAfter=(db,t,c,r)=>!!db.rows("SELECT 1 FROM directory_role_profile WHERE tenant=? AND code=? AND revision>=? AND json_extract(input,'$.enabled')=0 LIMIT 1",t,c,r).length;
 const latestAssignment=(db,t,l)=>db.rows('SELECT * FROM directory_role_assignment WHERE tenant=? AND login=? ORDER BY revision DESC LIMIT 1',t,l)[0];
 const list=(v,values)=>Array.isArray(v)&&v.length<=values.length&&v.every(x=>values.includes(x))&&new Set(v).size===v.length;
 export function saveRoleProfile(db,a,v,now=new Date().toISOString(),proof=null){
@@ -53,7 +56,7 @@ export function assignRoleProfile(db,a,v,now=new Date().toISOString()){
   const prior=latestAssignment(db,a.tenant,v.login);ok((prior?.revision??0)===v.expectedRevision,'Role assignment revision conflict');
   if(v.profile!==null){
    const row=db.rows('SELECT * FROM directory_role_profile WHERE tenant=? AND code=? AND revision=?',a.tenant,v.profile,v.profileRevision)[0],latest=latestProfile(db,a.tenant,v.profile);
-   ok(row&&latest&&JSON.parse(row.input).enabled&&JSON.parse(latest.input).enabled&&JSON.parse(row.input).baseRole===member.role,'Invalid role assignment');
+   ok(row&&latest&&JSON.parse(row.input).enabled&&JSON.parse(latest.input).enabled&&JSON.parse(row.input).baseRole===member.role&&!revokedAfter(db,a.tenant,v.profile,v.profileRevision),'Invalid role assignment');
   }
   const revision=(prior?.revision??0)+1;
   db.run('INSERT INTO directory_role_assignment VALUES(?,?,?,?,?,?,?,?,?)',a.tenant,v.login,revision,v.requestId,v.profile,v.profileRevision,canonical(v),a.login,now);
@@ -67,6 +70,7 @@ export function effectiveRoleProfile(db,a){
  const assigned=latestAssignment(db,a.tenant,a.login);if(!assigned||assigned.profile===null)return null;
  const row=db.rows('SELECT * FROM directory_role_profile WHERE tenant=? AND code=? AND revision=?',a.tenant,assigned.profile,assigned.profile_revision)[0];ok(row,'Missing role profile');
  const v=JSON.parse(row.input);ok(v.baseRole===a.role,'Invalid assigned base role');
+ if(revokedAfter(db,a.tenant,row.code,row.revision))return {profile:row.code,profileRevision:row.revision,assignmentRevision:assigned.revision,disabled:true,viewModules:[],operations:['state'],discounts:false,costs:false,profits:false};
  return {profile:row.code,profileRevision:row.revision,assignmentRevision:assigned.revision,viewModules:v.viewModules,operations:v.operations,discounts:v.discounts,costs:v.costs,profits:v.profits,...(v.branchCodes!==undefined?{branchCodes:v.branchCodes}:{})};
 }
 export function roleProfileCatalog(db,a,v={}){
@@ -74,5 +78,5 @@ export function roleProfileCatalog(db,a,v={}){
  const limit=v.limit??100,before=v.before??null;ok(v&&typeof v==='object'&&!Array.isArray(v)&&Object.keys(v).every(k=>['limit','before'].includes(k))&&Number.isSafeInteger(limit)&&limit>=1&&limit<=100&&(before===null||key(before)),'Invalid role catalog query');
  const rows=db.rows('SELECT p.* FROM directory_role_profile p WHERE p.tenant=? AND (? IS NULL OR p.code>?) AND p.revision=(SELECT MAX(x.revision) FROM directory_role_profile x WHERE x.tenant=p.tenant AND x.code=p.code) ORDER BY p.code LIMIT ?',a.tenant,before,before,limit+1),profiles=rows.slice(0,limit);
  const members=db.rows("SELECT login,role,active FROM directory_user WHERE tenant=? AND role<>'owner' ORDER BY login",a.tenant).map(r=>({...r,assignment:latestAssignment(db,a.tenant,r.login)??null}));
- return {profiles,members,nextBefore:rows.length>limit?profiles.at(-1).code:null};
+ return {profiles,members,available:{modules:MODULES,operations:WORKSPACE_ROUTES,branchOperations:BRANCH_SCOPE_ROUTES,baseRoles:roles},nextBefore:rows.length>limit?profiles.at(-1).code:null};
 }
