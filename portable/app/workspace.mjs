@@ -223,8 +223,11 @@ export function saveItem(db,a,v){
   db.run('INSERT INTO w_item VALUES(?,?,?,?,?,?) ON CONFLICT(tenant,code) DO UPDATE SET name=excluded.name',a.tenant,id,name,stock,whole,warehouse);audit(db,a,'item.save',id);return {code:id,name,stock:!!stock,wholeUnit:!!whole,warehouse};});
 }
 function itemRows(db,a){return db.rows('SELECT code,name,stock,whole,warehouse FROM w_item WHERE tenant=? ORDER BY code',a.tenant);}
-function authority(db,a,c){
- const items=Object.create(null);for(const r of itemRows(db,a))items[r.code]={wholeUnit:!!r.whole,stock:!!r.stock,...(r.stock?{warehouse:r.warehouse,valuationMethod:'FIFO'}:{})};
+// Resolve exactly the requested master items for bounded operational forms.
+// No policy is inferred from the caller; each row still comes from the tenant.
+function selectedItemRows(db,a,lines){const ids=[...new Set(lines.map(l=>l?.item).filter(x=>typeof x==='string'))];return ids.length?db.rows('SELECT code,name,stock,whole,warehouse FROM w_item WHERE tenant=? AND code IN ('+ids.map(()=>'?').join(',')+') ORDER BY code',a.tenant,...ids):[];}
+function authority(db,a,c,selected=null){
+ const items=Object.create(null);for(const r of selected??itemRows(db,a))items[r.code]={wholeUnit:!!r.whole,stock:!!r.stock,...(r.stock?{warehouse:r.warehouse,valuationMethod:'FIFO'}:{})};
  return {tenant:a.tenant,capabilities:['invoice:post','invoice:read','payment:post','return:post','print:preview'],currency:c.currency,taxRateBps:c.tax_bps,openFrom:c.open_from,openTo:c.open_to,accounts:ACCOUNTS,items,authorizedWarehouses:db.rows('SELECT code FROM w_warehouse WHERE tenant=?',a.tenant).map(r=>r.code)};
 }
 function posRoundingAuthority(db,a,auth){return {...auth,allowInclusiveRounding:true,resolveRoundingAccount:()=>{const r=ensureInvoiceRoundingAccount(nested(db),{tenant:a.tenant,login:a.login,capabilities:['chart:admin']});if(r.created)audit(db,a,'account.rounding',r.code);else ok(db.rows("SELECT 1 FROM w_audit WHERE tenant=? AND action='account.rounding' AND entity=?",a.tenant,r.code).length,'Unverified invoice rounding account');return r.label;}};}
@@ -243,7 +246,7 @@ function record(db,a,requestId,alloc,party,c,lines,kind){
  db.run('INSERT INTO w_meta VALUES(?,?,?,?,?,?,?,?,?)',a.tenant,alloc.id,party.code,party.kind,JSON.stringify(party),JSON.stringify(c),JSON.stringify(lines),a.login,isoNow());
  db.run('INSERT INTO w_request VALUES(?,?,?,?)',a.tenant,requestId,alloc.id,alloc.input);audit(db,a,kind,alloc.id);
 }
-export function issueInvoice(db,a,v,ownOrder=null,rental=false,pos=false){
+export function issueInvoice(db,a,v,ownOrder=null,rental=false,pos=false,{legacy=false}={}){
  actor(a);ok(exact(v,['requestId','kind','date','party','lines','discount','included','printDetails'])&&['Sales Invoice','Purchase Invoice'].includes(v.kind)&&Array.isArray(v.lines)&&v.lines.length>0&&v.lines.length<=100,'Invalid invoice input');
  const sales=v.kind==='Sales Invoice';need(a,sales?'sales':'purchasing');const date=iso(v.date),partyCode=code(v.party),requestId=code(v.requestId);if(Object.hasOwn(v,'printDetails'))validatePrintDetails(v.printDetails,date);
  ok(rental||!requestId.startsWith('rental:'),'Reserved rental request');
@@ -251,9 +254,9 @@ export function issueInvoice(db,a,v,ownOrder=null,rental=false,pos=false){
  ok(v.lines.every(r=>exact(r,['item','quantity','unitPrice','warehouse','billingUnit'])),'Invalid invoice line');
  return db.transaction(()=>{
   const c=company(db,a),party=db.rows('SELECT * FROM w_party WHERE tenant=? AND code=? AND kind=?',a.tenant,partyCode,sales?'Customer':'Supplier')[0];ok(party,'Unknown contact');
-  const auth=authority(db,a,c),items=itemRows(db,a),display=v.lines.map(l=>{const item=items.find(x=>x.code===l.item);ok(item,'Unknown item');return displayCommercialLine(l,item);});
+  const items=legacy?itemRows(db,a):selectedItemRows(db,a,v.lines),auth=authority(db,a,c,legacy?null:items),display=v.lines.map(l=>{const item=items.find(x=>x.code===l.item);ok(item,'Unknown item');return displayCommercialLine(l,item);});
   const alloc=allocate(db,a,requestId,v,sales?'SI':'PI',date,pos);
-  if(sales&&!alloc.prior)guardInvoiceWithdrawal(db,a,v.lines,ownOrder);
+  if(sales&&!alloc.prior)guardInvoiceWithdrawal(db,a,v.lines,ownOrder,legacy?itemRows(db,a):items);
   const result=postReferenceInvoice(nested(db),pos?posRoundingAuthority(db,a,auth):auth,{id:alloc.id,kind:v.kind,date,lines:v.lines.map(stripBillingUnit),discount:v.discount,included:v.included});
   record(db,a,requestId,alloc,party,c,display,'invoice.post');return result;
  });
@@ -268,23 +271,23 @@ function guardCommercialSettlement(db,a,requestId,refs,message='Use POS settleme
  if(db.rows('SELECT 1 FROM w_request WHERE tenant=? AND request=?',a.tenant,requestId).length)return;
  for(const id of refs)ok(!db.rows("SELECT 1 FROM ps_sale WHERE tenant=? AND invoice=? UNION ALL SELECT 1 FROM ps_refund WHERE tenant=? AND credit=? LIMIT 1",a.tenant,id,a.tenant,id).length,message);
 }
-export function issueReceipt(db,a,v){
+export function issueReceipt(db,a,v,{legacy=false}={}){
  need(a,'receipt');ok(exact(v,['requestId','invoice','amountMinor','date'])&&Number.isSafeInteger(v.amountMinor),'Invalid receipt');
  const date=iso(v.date),requestId=code(v.requestId),invoice=code(v.invoice);
  return db.transaction(()=>{
   const c=company(db,a),m=meta(db,a,invoice);ok(m,'Unknown invoice');guardCommercialSettlement(db,a,requestId,[invoice]);
   const alloc=allocate(db,a,requestId,v,'RC',date);
-  const result=postReferenceReceipt(nested(db),authority(db,a,c),{id:alloc.id,invoice,date,amountMinor:v.amountMinor});
+  const result=postReferenceReceipt(nested(db),authority(db,a,c,legacy?null:[]),{id:alloc.id,invoice,date,amountMinor:v.amountMinor});
   record(db,a,requestId,alloc,JSON.parse(m.party_json),JSON.parse(m.company_json),[],'receipt.post');return result;
  });
 }
-export function issueSupplierPayment(db,a,v){
+export function issueSupplierPayment(db,a,v,{legacy=false}={}){
  need(a,'supplierPayment');ok(exact(v,['requestId','invoice','amountMinor','date'])&&Number.isSafeInteger(v.amountMinor),'Invalid supplier payment');
  const date=iso(v.date),requestId=code(v.requestId),invoice=code(v.invoice);
  return db.transaction(()=>{
   const c=company(db,a),m=meta(db,a,invoice);ok(m,'Unknown invoice');
   const alloc=allocate(db,a,requestId,v,'PV',date);
-  const result=postReferenceSupplierPayment(nested(db),authority(db,a,c),{id:alloc.id,invoice,date,amountMinor:v.amountMinor});
+  const result=postReferenceSupplierPayment(nested(db),authority(db,a,c,legacy?null:[]),{id:alloc.id,invoice,date,amountMinor:v.amountMinor});
   record(db,a,requestId,alloc,JSON.parse(m.party_json),JSON.parse(m.company_json),[],'supplier.payment');return result;
  });
 }
@@ -456,10 +459,10 @@ export function issueReturn(db,a,v,pos=false){
 const TRADE_SERIES={'Quotation':'QT','Sales Order':'SO','Purchase Order':'PO'};
 function tradeNeeds(a,kind){ok(Object.hasOwn(TRADE_SERIES,kind),'Unsupported commercial document');need(a,kind==='Purchase Order'?'purchasing':'sales');}
 function tradeRow(db,a,id){return db.rows('SELECT * FROM w_trade WHERE tenant=? AND id=?',a.tenant,id)[0];}
-function tradeCalc(db,a,v,c){
+function tradeCalc(db,a,v,c,{legacy=false}={}){
  ok((allKeys(v,['requestId','kind','date','party','lines','discount','included','original'])||allKeys(v,['requestId','kind','date','party','lines','discount','included','original','printDetails']))&&Object.hasOwn(TRADE_SERIES,v.kind)&&Array.isArray(v.lines)&&v.lines.length>0&&v.lines.length<=100&&typeof v.included==='boolean','Invalid commercial document input');
  code(v.requestId);code(v.party);if(Object.hasOwn(v,'printDetails'))validatePrintDetails(v.printDetails,v.date);ok(iso(v.date)>=c.open_from&&v.date<=c.open_to,'Posting period closed');
- const items=itemRows(db,a);
+ const items=legacy?itemRows(db,a):selectedItemRows(db,a,v.lines);
  const lines=v.lines.map(l=>{ok(exact(l,['item','quantity','unitPrice','warehouse','billingUnit']),'Invalid commercial line');const item=items.find(x=>x.code===l.item);ok(item,'Unknown item');billingUnitLabel(l,item);
   if(item.stock)ok(typeof l.warehouse==='string'&&db.rows('SELECT 1 FROM w_warehouse WHERE tenant=? AND code=?',a.tenant,l.warehouse).length,'Invalid commercial warehouse');else ok(l.warehouse===undefined,'Invalid service warehouse');
   return {...l,wholeUnit:!!item.whole};
@@ -481,12 +484,12 @@ function verifyTradeOrigin(db,a,v){
  ok(v.party===p.party&&same(v.lines,p.lines)&&v.discount===p.discount&&v.included===p.included,'Original quotation values differ');
  return prior;
 }
-export function issueTrade(db,a,v){
+export function issueTrade(db,a,v,{legacy=false}={}){
  actor(a);tradeNeeds(a,v.kind);
  return db.transaction(()=>{
   const c=company(db,a),input=canonical(v),existing=db.rows('SELECT * FROM w_trade WHERE tenant=? AND request_id=?',a.tenant,code(v.requestId))[0];
   if(existing){ok(existing.request_json===input,'Document ID conflict');return {id:existing.id,replayed:true};}
-  const {calc,display}=tradeCalc(db,a,v,c),prior=verifyTradeOrigin(db,a,v),party=db.rows('SELECT * FROM w_party WHERE tenant=? AND code=? AND kind=?',a.tenant,v.party,v.kind==='Purchase Order'?'Supplier':'Customer')[0];ok(party,'Unknown contact');
+  const {calc,display}=tradeCalc(db,a,v,c,{legacy}),prior=verifyTradeOrigin(db,a,v),party=db.rows('SELECT * FROM w_party WHERE tenant=? AND code=? AND kind=?',a.tenant,v.party,v.kind==='Purchase Order'?'Supplier':'Customer')[0];ok(party,'Unknown contact');
   if(prior)ok(same(calc,JSON.parse(prior.calculation_json)),'Original quotation calculation differs');
   const id=allocateTrade(db,a,v.kind,v.date);
   db.run('INSERT INTO w_trade VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)',a.tenant,id,v.kind,v.date,v.requestId,input,prior?prior.party_json:JSON.stringify(party),prior?prior.company_json:JSON.stringify(c),prior?prior.lines_json:JSON.stringify(display),JSON.stringify(calc),v.original,a.login,isoNow());
@@ -529,7 +532,7 @@ function serviceProgressPlan(db,a,order,v,c){
  const rows=db.rows('SELECT date,result FROM w_service_progress WHERE tenant=? AND order_id=? ORDER BY rowid',a.tenant,order.id);
  ok(rows.every(r=>r.date<=v.date),'Backdated progress billing');
  const original=JSON.parse(order.request_json),snapshot=JSON.parse(order.company_json);ok(snapshot.tax_bps===c.tax_bps,'Original order tax policy differs');
- const calc=JSON.parse(order.calculation_json),shown=JSON.parse(order.lines_json),items=itemRows(db,a);
+ const calc=JSON.parse(order.calculation_json),shown=JSON.parse(order.lines_json),items=selectedItemRows(db,a,original.lines);
  const plan=planServiceProgress({kind:order.kind,lines:original.lines,calculation:calc},v.lines,rows.map(r=>JSON.parse(r.result)),id=>{const i=items.find(x=>x.code===id);return i?{stock:!!i.stock}:null;});
  const display=plan.lines.map((l,i)=>({...stripBillingUnit(shown[l.lineIndex]),quantity:'1',unitPrice:plan.invoiceLines[i].unitPrice,orderLineIndex:l.lineIndex,progressReference:v.reference,uom:'Milestone'}));
  return {plan,display};
@@ -542,7 +545,7 @@ export function issueServiceProgress(db,a,v,purchase=false){
   const c=company(db,a),alloc=allocate(db,a,v.requestId,v,purchase?'PI':'SI',v.date);
   if(alloc.prior){const row=db.rows('SELECT g.order_id,d.result FROM w_service_progress g JOIN p_doc d ON d.tenant=g.tenant AND d.id=g.invoice WHERE g.tenant=? AND g.invoice=? AND d.sealed=1',a.tenant,alloc.id)[0];ok(row?.order_id===v.order,'Document ID conflict');return {...JSON.parse(row.result),replayed:true};}
   const {plan,display}=serviceProgressPlan(db,a,order,v,c);
-  const result=postReferenceInvoice(nested(db),authority(db,a,c),{id:alloc.id,kind:purchase?'Purchase Invoice':'Sales Invoice',date:v.date,lines:plan.invoiceLines,discount:'0',included:false});
+  const result=postReferenceInvoice(nested(db),authority(db,a,c,selectedItemRows(db,a,plan.invoiceLines)),{id:alloc.id,kind:purchase?'Purchase Invoice':'Sales Invoice',date:v.date,lines:plan.invoiceLines,discount:'0',included:false});
   ok(result.calculation.netMinor===plan.netMinor&&!result.stocks?.length&&!result.stock,'Invalid service progress invoice');
   record(db,a,v.requestId,alloc,JSON.parse(order.party_json),c,display,'progress.post');
   saveServiceProgress(db,a,alloc.id,order,v,plan);return result;
@@ -579,8 +582,8 @@ function totalReserved(db,a,item,warehouse,order=null){
 function lineReserved(db,a,order,index){return reservationSum(db,a,"AND r.order_id=? AND json_extract(l.value,'$.lineIndex')=?",[order,index]);}
 function liveBalance(db,a,item,warehouse){return db.rows('SELECT seq,balance_qty,balance_value,date FROM p_stock WHERE tenant=? AND item=? AND warehouse=? ORDER BY seq DESC LIMIT 1',a.tenant,item,warehouse)[0];}
 function reservationBalance(db,a,item,warehouse){return {physical:liveBalance(db,a,item,warehouse)?.balance_qty??0,totalReserved:totalReserved(db,a,item,warehouse)};}
-function guardInvoiceWithdrawal(db,a,lines,ownOrder){
- const items=itemRows(db,a),moves=lines.flatMap(l=>{const item=items.find(x=>x.code===l.item);return item?.stock?[{item:l.item,warehouse:l.warehouse??item.warehouse,quantity:Number(l.quantity)}]:[];});
+function guardInvoiceWithdrawal(db,a,lines,ownOrder,items=selectedItemRows(db,a,lines)){
+ const moves=lines.flatMap(l=>{const item=items.find(x=>x.code===l.item);return item?.stock?[{item:l.item,warehouse:l.warehouse??item.warehouse,quantity:Number(l.quantity)}]:[];});
  assertReservedWithdrawal(moves,(i,w)=>reservationBalance(db,a,i,w),(i,w)=>ownOrder===null?0:totalReserved(db,a,i,w,ownOrder));
 }
 function guardStockWithdrawal(db,a,v){
@@ -595,7 +598,7 @@ function guardStockWithdrawal(db,a,v){
  }
 }
 function reservationOrderLines(db,a,order){
- const items=itemRows(db,a);return JSON.parse(order.request_json).lines.map(l=>{const i=items.find(x=>x.code===l.item);return {...l,stock:!!i?.stock};});
+ const lines=JSON.parse(order.request_json).lines,items=selectedItemRows(db,a,lines);return lines.map(l=>{const i=items.find(x=>x.code===l.item);return {...l,stock:!!i?.stock};});
 }
 function nextReservationId(db,a,date){
  const n=db.rows('SELECT COUNT(*) n FROM w_reservation WHERE tenant=? AND substr(date,1,4)=?',a.tenant,date.slice(0,4))[0].n+1;
@@ -1433,23 +1436,30 @@ export function workspaceSalesPagedSource(db,a,v,purchase=false,pageSize=25){
  }else{pages=Math.max(1,Math.ceil(total/pageSize));page=Math.min(v.page,pages);const start=(page-1)*pageSize,count=Math.min(pageSize,Math.max(0,total-start)),tail=total-start-count,reverse=tail<start,order=reverse?'ASC':'DESC';rows=db.rows(cte+' SELECT * FROM register WHERE '+predicate+' ORDER BY date '+order+',id '+order+' LIMIT ? OFFSET ?',...params,...filters,count,reverse?tail:start).map(map);if(reverse)rows.reverse();}
  return {...base,salesPage:{page,pages,total,rows,metrics}};
 }
-export function workspaceSalesDetailSource(db,a,v,purchase=false){
+export function workspaceSalesDetailSource(db,a,v,purchase=false,{legacy=false}={}){
  salesActor(a,purchase);const kinds=purchase?commercialPurchaseKinds:commercialSalesKinds,partyKind=purchase?'Supplier':'Customer',settleKinds=[...kinds.slice(0,4),partyKind+' Advance'].map(k=>"'"+k+"'").join(',');ok(allKeys(v,['id']),'Invalid sales detail');code(v.id);
  const base=salesBase(db,a);if(!base.company)return base;
  base.documents=docs(db,a,base.company,v.id).filter(d=>d.channel==='Commercial'&&kinds.includes(d.kind));
  ok(base.documents.length===1,'Unknown commercial sales document');
  const doc=base.documents[0];
+ if(!legacy&&scopedBranch(a))ok(branchScopeAllows(a,businessDocumentBranches(db,a,doc.id)),'Permission denied');
  const fiscalMeta=meta(db,a,doc.id),printRequest=db.rows('SELECT payload FROM w_request WHERE tenant=? AND doc=?',a.tenant,doc.id)[0],originOrder=doc.commercialReference?tradeRow(db,a,doc.commercialReference):null;
  if(fiscalMeta&&printRequest)doc.printDetails=commercialPrintData(db,a.tenant,{id:doc.id,kind:doc.kind,company:JSON.parse(fiscalMeta.company_json),party:JSON.parse(fiscalMeta.party_json),created:fiscalMeta.created,command:JSON.parse(printRequest.payload),sourceOrder:originOrder}).details;
- const links=db.rows(`SELECT DISTINCT d.id,d.kind,d.date,json_extract(m.party_json,'$.name') name,COALESCE(json_extract(d.result,'$.calculation.totalMinor'),json_extract(d.result,'$.amountMinor'),ABS(json_extract(d.result,'$.ple.amountMinor'))) total FROM p_doc d JOIN w_meta m ON m.tenant=d.tenant AND m.id=d.id WHERE d.tenant=? AND d.sealed=1 AND d.id<>? AND (d.id=? OR json_extract(d.result,'$.original')=? OR EXISTS(SELECT 1 FROM p_ple p WHERE p.tenant=d.tenant AND p.id=d.id AND p.invoice=?)) AND ${nonPOS} ORDER BY d.date DESC,d.id DESC`,a.tenant,doc.id,doc.original??'',doc.id,doc.id);
- const scoped=branchScopedReadStore(db,a);
- doc.related=links.filter(l=>permittedDocument(db,a,l.id)&&branchScopeAllows(a,businessDocumentBranches(scoped,a,l.id))).map(l=>({id:l.id,kind:l.kind,date:l.date,party:l.name,totalMinor:l.total}));
+ const linkFields=`d.id,d.kind,d.date,json_extract(m.party_json,'$.name') name,COALESCE(json_extract(d.result,'$.calculation.totalMinor'),json_extract(d.result,'$.amountMinor'),ABS(json_extract(d.result,'$.ple.amountMinor'))) total`;
+ const links=legacy?db.rows(`SELECT DISTINCT ${linkFields} FROM p_doc d JOIN w_meta m ON m.tenant=d.tenant AND m.id=d.id WHERE d.tenant=? AND d.sealed=1 AND d.id<>? AND (d.id=? OR json_extract(d.result,'$.original')=? OR EXISTS(SELECT 1 FROM p_ple p WHERE p.tenant=d.tenant AND p.id=d.id AND p.invoice=?)) AND ${nonPOS} ORDER BY d.date DESC,d.id DESC`,a.tenant,doc.id,doc.original??'',doc.id,doc.id):db.rows(`WITH refs(id) AS (SELECT id FROM p_doc WHERE tenant=? AND id=? AND sealed=1 UNION SELECT id FROM p_doc WHERE tenant=? AND sealed=1 AND json_extract(result,'$.original')=? UNION SELECT id FROM p_ple WHERE tenant=? AND invoice=?) SELECT ${linkFields} FROM refs CROSS JOIN p_doc d ON d.tenant=? AND d.id=refs.id JOIN w_meta m ON m.tenant=d.tenant AND m.id=d.id WHERE d.sealed=1 AND d.id<>? AND ${nonPOS} ORDER BY d.date DESC,d.id DESC`,a.tenant,doc.original??'',a.tenant,doc.id,a.tenant,doc.id,a.tenant,doc.id);
+ const scoped=legacy?branchScopedReadStore(db,a):db;
+ const branchAllowed=id=>(!legacy&&!scopedBranch(a))||branchScopeAllows(a,businessDocumentBranches(scoped,a,id));
+ doc.related=links.filter(l=>permittedDocument(db,a,l.id)&&branchAllowed(l.id)).map(l=>({id:l.id,kind:l.kind,date:l.date,party:l.name,totalMinor:l.total}));
  // Shared receivable settlement sources are explicitly linked to the same
  // customer. POS documents never become commercial-screen candidates.
- const permitted=id=>permittedDocument(db,a,id)&&branchScopeAllows(a,businessDocumentBranches(scoped,a,id));
+ const permitted=id=>permittedDocument(db,a,id)&&branchAllowed(id);
  if(Number.isSafeInteger(doc.outstanding)&&can(a,'return')&&(!a.roleProfile||a.roleProfile.operations.includes('credit-allocation'))){
-  const candidates=db.rows(`SELECT d.id,d.kind,d.date,COALESCE((SELECT SUM(p.amount) FROM p_ple p WHERE p.tenant=d.tenant AND p.invoice=d.id),0) outstanding FROM p_doc d JOIN w_meta m ON m.tenant=d.tenant AND m.id=d.id WHERE d.tenant=? AND d.id<>? AND d.sealed=1 AND m.party_code=? AND m.party_kind=? AND d.kind IN(${settleKinds}) AND ${nonPOS} ORDER BY d.date,d.id`,a.tenant,doc.id,doc.party.code,partyKind);
-  doc.settlementCandidates=candidates.filter(r=>permitted(r.id)&&(doc.outstanding>0?r.outstanding<0:doc.outstanding<0&&r.outstanding>0));
+  const query=`SELECT d.id,d.kind,d.date,COALESCE((SELECT SUM(p.amount) FROM p_ple p WHERE p.tenant=d.tenant AND p.invoice=d.id),0) outstanding FROM p_doc d JOIN w_meta m ON m.tenant=d.tenant AND m.id=d.id WHERE d.tenant=? AND d.id<>? AND d.sealed=1 AND m.party_code=? AND m.party_kind=? AND d.kind IN(${settleKinds}) AND ${nonPOS}`;
+  const args=[a.tenant,doc.id,doc.party.code,partyKind],opposite=r=>doc.outstanding>0?r.outstanding<0:doc.outstanding<0&&r.outstanding>0;
+  // A settled record has no allocation candidates. Never materialize or
+  // resolve branch rights for same-sign balances that cannot be selected.
+  const candidates=legacy?db.rows(query+' ORDER BY d.date,d.id',...args):doc.outstanding===0?[]:db.rows('SELECT * FROM ('+query+') WHERE outstanding '+(doc.outstanding>0?'<':'>')+' 0 ORDER BY date,id',...args);
+  doc.settlementCandidates=legacy?candidates.filter(r=>permitted(r.id)&&opposite(r)):candidates.filter(r=>opposite(r)&&permitted(r.id));
  }
  if((can(a,purchase?'supplierPayment':'receipt')||can(a,'return'))&&(!a.roleProfile||a.roleProfile.operations.some(x=>['allocated-payment','credit-refund'].includes(x))))doc.paymentAccounts=db.rows("SELECT code,name,control FROM g_account WHERE tenant=? AND active=1 AND root='Asset' AND control IN('cash','bank') ORDER BY code",a.tenant);
 
@@ -1461,13 +1471,14 @@ export function workspaceSalesTradeSource(db,a,kind,purchase=false){
  base.commercial=db.rows("SELECT t.id,t.kind,t.date,t.created,t.original,json_extract(t.party_json,'$.name') party_name,json_extract(t.party_json,'$.code') party_code,json_extract(t.calculation_json,'$.totalMinor') total,(SELECT q.id FROM w_trade q WHERE q.tenant=t.tenant AND q.original=t.id) linked_order,l.invoice_id,(SELECT COUNT(*) FROM w_fulfillment f WHERE f.tenant=t.tenant AND f.order_id=t.id) fulfillment_count,(SELECT result FROM w_service_progress g WHERE g.tenant=t.tenant AND g.order_id=t.id ORDER BY rowid DESC LIMIT 1) progress_result,EXISTS(SELECT 1 FROM json_each(t.request_json,'$.lines') li WHERE json_type(li.value,'$.warehouse')='text') has_stock,CASE WHEN t.kind IN('Sales Order','Purchase Order') AND NOT EXISTS(SELECT 1 FROM json_each(t.request_json,'$.lines') li WHERE (json_type(li.value,'$.warehouse')='text' AND (CASE WHEN t.kind='Purchase Order' AND json_extract(t.calculation_json,'$.lines['||li.key||'].netMinor')=0 THEN COALESCE((SELECT SUM(json_extract(l.value,'$.quantity')) FROM w_fulfillment f,json_each(f.result,'$.lines') l WHERE f.tenant=t.tenant AND f.order_id=t.id AND f.event='Receive' AND json_extract(l.value,'$.lineIndex')=CAST(li.key AS INTEGER)),0)-COALESCE((SELECT SUM(json_extract(l.value,'$.quantity')) FROM w_fulfillment_return f,json_each(f.result,'$.lines') l WHERE f.tenant=t.tenant AND f.order_id=t.id AND json_extract(l.value,'$.lineIndex')=CAST(li.key AS INTEGER)),0) ELSE (COALESCE((SELECT SUM(json_extract(l.value,'$.quantity')) FROM w_fulfillment f,json_each(f.result,'$.lines') l WHERE f.tenant=t.tenant AND f.order_id=t.id AND f.event='Bill' AND json_extract(l.value,'$.lineIndex')=CAST(li.key AS INTEGER)),0)-COALESCE((SELECT SUM(json_extract(l.value,'$.quantity')) FROM w_fulfillment_credit f,json_each(f.result,'$.allocations') l WHERE f.tenant=t.tenant AND f.order_id=t.id AND json_extract(l.value,'$.orderLineIndex')=CAST(li.key AS INTEGER)),0)) END)<>CAST(json_extract(li.value,'$.quantity') AS INTEGER)) OR (json_type(li.value,'$.warehouse') IS NULL AND COALESCE((SELECT SUM(json_extract(l.value,'$.netMinor')) FROM w_service_progress p,json_each(p.result,'$.lines') l WHERE p.tenant=t.tenant AND p.order_id=t.id AND json_extract(l.value,'$.lineIndex')=CAST(li.key AS INTEGER)),0)<>json_extract(t.calculation_json,'$.lines['||li.key||'].netMinor'))) THEN 1 ELSE 0 END billing_complete FROM w_trade t LEFT JOIN w_trade_link l ON l.tenant=t.tenant AND l.order_id=t.id WHERE t.tenant=? AND t.kind=? ORDER BY t.date DESC,t.id DESC",a.tenant,kind).map(r=>({id:r.id,kind:r.kind,date:r.date,created:r.created,original:r.original,linkedOrder:r.linked_order,linkedInvoice:r.invoice_id,party:{kind:purchase?'Supplier':'Customer',code:r.party_code,name:r.party_name},calculation:{totalMinor:r.total},fulfillment:[],fulfillmentCount:r.fulfillment_count,billingComplete:!!r.billing_complete||!!r.invoice_id,progressStatus:r.progress_result?(JSON.parse(r.progress_result).remaining.every(n=>n===0)?(r.has_stock?'ServiceComplete':'Complete'):'Partial'):null}));
  return base;
 }
-export function workspaceSalesTradeDetailSource(db,a,v,purchase=false){
+export function workspaceSalesTradeDetailSource(db,a,v,purchase=false,{legacy=false}={}){
  salesActor(a,purchase);ok(allKeys(v,['id','kind'])&&(purchase?['Purchase Order']:['Quotation','Sales Order']).includes(v.kind),'Invalid trade detail');code(v.id);
  const base=salesBase(db,a);if(!base.company)return base;
  const d=tradeState(db,a,v.id).find(x=>x.kind===v.kind);ok(d,'Unknown commercial sales document');
+ if(!legacy&&scopedBranch(a))ok(branchScopeAllows(a,businessDocumentBranches(db,a,d.id)),'Permission denied');
  base.commercial=[d,...[d.original,d.linkedOrder].filter(Boolean).map(id=>tradeRow(db,a,id)).filter(Boolean).map(r=>({id:r.id,kind:r.kind,date:r.date,party:JSON.parse(r.party_json),fulfillment:[]}))];
  if(d.linkedInvoice)base.documents=docs(db,a,base.company,d.linkedInvoice);
- const ids=new Set(d.lines.map(l=>l.item));base.items=itemRows(db,a).filter(r=>ids.has(r.code)).map(r=>({code:r.code,name:r.name,stock:!!r.stock,wholeUnit:!!r.whole,warehouse:r.warehouse}));
+ const ids=new Set(d.lines.map(l=>l.item));const selected=legacy?itemRows(db,a).filter(r=>ids.has(r.code)):selectedItemRows(db,a,d.lines);base.items=selected.map(r=>({code:r.code,name:r.name,stock:!!r.stock,wholeUnit:!!r.whole,warehouse:r.warehouse}));
  base.warehouses=db.rows('SELECT code,name FROM w_warehouse WHERE tenant=? ORDER BY code',a.tenant);
  base.reservations=db.rows('SELECT id,order_id,date,event,result,invoice_doc FROM w_reservation WHERE tenant=? AND order_id=? ORDER BY rowid DESC',a.tenant,d.id).map(r=>({id:r.id,order:r.order_id,date:r.date,event:r.event,invoice:r.invoice_doc,...JSON.parse(r.result)}));
  return base;

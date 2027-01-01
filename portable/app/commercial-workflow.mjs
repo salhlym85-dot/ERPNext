@@ -2,7 +2,7 @@
 // explicit quotation/order, fulfillment, progress, correction and allocation
 // relationships are followed. Payment links never pull unrelated invoices
 // from a shared receipt into this workflow.
-import {branchScopeAllows,businessDocumentBranches,branchScopedReadStore} from './branch-scope.mjs';
+import {branchScopeAllows,businessDocumentBranches,branchScopedReadStore,scopedBranch} from './branch-scope.mjs';
 import {permittedDocument} from './entitlement-policy.mjs';
 const salesKinds=new Set(['Quotation','Sales Order','Sales Invoice','Sales Return','Sales Credit Note','Sales Debit Note','Delivery Note','Delivery Return']);
 const purchaseKinds=new Set(['Purchase Order','Purchase Invoice','Purchase Return','Purchase Credit Note','Purchase Debit Note','Purchase Receipt','Purchase Receipt Return']);
@@ -12,10 +12,10 @@ const key=v=>typeof v==='string'&&/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,95}$/.test(v);
 const ok=(v,m)=>{if(!v)throw Error(m);};
 const money=v=>Number.isSafeInteger(v)?v:null;
 const cap=500;
-export function commercialWorkflow(db,a,id,purchase=false){
+export function commercialWorkflow(db,a,id,purchase=false,{legacy=false}={}){
  ok(key(id),'Invalid commercial document ID');
  const tenant=a.tenant,allowed=purchase?purchaseKinds:salesKinds,partyKind=purchase?'Supplier':'Customer',financial=['owner','accountant','viewer'].includes(a.role);
- const scoped=branchScopedReadStore(db,a),cache=new Map(),nodes=new Map(),queue=[];let limited=false;
+ const scoped=legacy?branchScopedReadStore(db,a):db,cache=new Map(),nodes=new Map(),queue=[];let limited=false;
  const trade=id=>db.rows('SELECT id,kind,date,created,actor,original,party_json,calculation_json FROM w_trade WHERE tenant=? AND id=?',tenant,id)[0];
  const doc=id=>db.rows(`SELECT d.id,d.kind,d.date,d.result,m.created,m.actor,m.party_kind,m.party_json,
   CASE WHEN EXISTS(SELECT 1 FROM ps_sale x WHERE x.tenant=d.tenant AND x.invoice=d.id) OR EXISTS(SELECT 1 FROM ps_refund x WHERE x.tenant=d.tenant AND x.credit=d.id) OR EXISTS(SELECT 1 FROM ps_payment x WHERE x.tenant=d.tenant AND x.id=d.id) OR EXISTS(SELECT 1 FROM ps_settlement x WHERE x.tenant=d.tenant AND x.document=d.id) OR EXISTS(SELECT 1 FROM ps_refund x,json_each(x.result,'$.payments') p WHERE x.tenant=d.tenant AND json_extract(p.value,'$.kind')='Credit' AND json_extract(p.value,'$.id')=d.id) THEN 1 ELSE 0 END pos
@@ -23,7 +23,7 @@ export function commercialWorkflow(db,a,id,purchase=false){
  function row(id){
   if(!key(id))return null;if(cache.has(id))return cache.get(id);
   const t=trade(id),d=t??doc(id);
-  if(!d||(!allowed.has(d.kind)&&!(financial&&paymentKinds.has(d.kind)&&d.party_kind===partyKind))||d.pos||!permittedDocument(db,a,id)||!branchScopeAllows(a,businessDocumentBranches(scoped,a,id))){cache.set(id,null);return null;}
+  if(!d||(!allowed.has(d.kind)&&!(financial&&paymentKinds.has(d.kind)&&d.party_kind===partyKind))||d.pos||!permittedDocument(db,a,id)||(legacy||scopedBranch(a))&&!branchScopeAllows(a,businessDocumentBranches(scoped,a,id))){cache.set(id,null);return null;}
   const result=t?JSON.parse(t.calculation_json):JSON.parse(d.result);
   const x={id:d.id,kind:d.kind,date:d.date,created:d.created,actor:d.actor,party:JSON.parse(d.party_json).name,
    totalMinor:money(t?result.totalMinor:result.calculation?.totalMinor??result.amountMinor??result.ple?.amountMinor),payment:paymentKinds.has(d.kind),trade:!!t,

@@ -299,7 +299,7 @@ export class OperationalWorkspace extends DurableObject{
    }
    if(['/sales-trade-list','/sales-trade-detail','/purchase-trade-list','/purchase-trade-detail'].includes(path)){
     const purchase=path.startsWith('/purchase'),list=path.endsWith('-list');const source=list?workspaceSalesTradeSource(db,actor,input?.kind,purchase):workspaceSalesTradeDetailSource(db,actor,input,purchase);
-    const scoped=projectEntitledState(db,actor,projectBranchState(db,actor,source));
+    const scoped=projectEntitledState(db,actor,projectBranchState(db,actor,source,!list));
     if(list)return js(commercialTradePage(scoped,input,purchase,readWorkspaceSettings(db,actor).effective.pageSize));
     const selected=scoped.commercial.find(d=>d.id===input.id&&d.kind===input.kind);if(!selected)return err('Permission denied',403);
     selected.workflow=commercialWorkflow(db,actor,input.id,purchase);return js(scoped);
@@ -307,7 +307,7 @@ export class OperationalWorkspace extends DurableObject{
    if(['/sales-lookup','/purchase-lookup'].includes(path))return js(this.workspaceReadCache.get(db,actor,path,input,()=>workspaceCommercialMasterLookup(db,actor,input,path==='/purchase-lookup')));
    if(['/sales-list','/sales-detail','/sales-form','/purchase-list','/purchase-detail','/purchase-form'].includes(path)){
     const purchase=path.startsWith('/purchase'),list=path.endsWith('-list'),detail=path.endsWith('-detail');if(list&&!Array.isArray(actor.roleProfile?.branchCodes)){const v=salesListInput(input,purchase),size=readWorkspaceSettings(db,actor).effective.pageSize;const produce=()=>projectEntitledState(db,actor,workspaceSalesPagedSource(db,actor,v,purchase,size)),ready=db.rows('SELECT complete FROM w_commercial_read_sync WHERE tenant=?',actor.tenant)[0]?.complete===1;return js(ready?this.workspaceReadCache.get(db,actor,path,{v,size},produce):produce());}const source=list?workspaceSalesSource(db,actor,purchase,salesListInput(input,purchase)):detail?workspaceSalesDetailSource(db,actor,input,purchase):workspaceSalesFormSource(db,actor,purchase,input??{});
-    const scoped=projectEntitledState(db,actor,projectBranchState(db,actor,source));
+    const scoped=projectEntitledState(db,actor,projectBranchState(db,actor,source,!list));
     if(list)return js(commercialSalesPage(scoped,salesListInput(input,purchase),purchase,readWorkspaceSettings(db,actor).effective.pageSize));
     if(detail){if(!scoped.documents.length)return err('Permission denied',403);scoped.documents[0].workflow=commercialWorkflow(db,actor,input.id,purchase);}
     return js(scoped);
