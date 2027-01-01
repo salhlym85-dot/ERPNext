@@ -759,3 +759,8 @@ body:not(.launcher) .content{padding-block:14px}
 .rental-calendar-scroll>.workspace-table{overflow:visible;width:max-content}.rental-calendar-scroll table{width:max-content;min-width:100%}.rental-calendar-scroll{direction:rtl}
 .rental-evidence-grid .rental-detail{margin-top:0}.rental-evidence-grid .inventory-detail-center{min-width:0}.rental-evidence-preview .document-preview-area iframe{min-height:440px}
 .rental-calendar-hint{display:none;color:#806957;font-size:12px}@media(max-width:760px){.rental-calendar-hint{display:block}}
+/* Keep the rental overview balanced instead of leaving a short second row. */
+.insights.rental-metrics{grid-template-columns:repeat(5,minmax(0,1fr))}
+@media(max-width:1050px){.insights.rental-metrics{grid-template-columns:repeat(4,minmax(0,1fr))}}
+@media(max-width:760px){.insights.rental-metrics{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(max-width:480px){.insights.rental-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}}

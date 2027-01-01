@@ -6,7 +6,7 @@ import {newReportsUI,reportQueryFor,renderReportsScreen} from './reports-screen.
 import {newDocumentsUI,documentsQueryFor,renderDocumentsScreen} from './documents-screen.mjs?v=1';
 import {newApprovalsUI,resetApprovalsUI,approvalsQueryFor,renderApprovalsScreen} from './approvals-screen.mjs?v=1';
 import {newManufacturingUI,resetManufacturingUI,manufacturingQueryFor,manufacturingDetailQuery,renderManufacturingScreen} from './manufacturing-screen.mjs?v=1';
-import {newRentalUI,resetRentalUI,rentalQueryFor,rentalDetailQuery,renderRentalScreen} from './rental-screen.mjs?v=3';
+import {newRentalUI,resetRentalUI,rentalQueryFor,rentalDetailQuery,renderRentalScreen} from './rental-screen.mjs?v=4';
 import {newAssetUI,resetAssetUI,assetQueryFor,assetDetailQuery,renderAssetScreen} from './asset-screen.mjs?v=3';
 import {newProjectUI,resetProjectUI,projectQueryFor,projectDetailQuery,renderProjectScreen} from './project-screen.mjs?v=9';
 import {preferencesPanel,settingsNavigation,branchesPanel,rolesPanel,monthlyBackupPanel,membersPanel} from './settings-screen.mjs?v=4';
