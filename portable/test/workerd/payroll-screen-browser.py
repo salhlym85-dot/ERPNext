@@ -9,9 +9,10 @@ with sync_playwright() as pw:
   f=page.locator('form').filter(has=page.locator('[name=expense]'));expect(f).to_be_visible();f.locator('[name=month]').fill(month);f.locator('[name=expense]').select_option('5201');f.locator('[name=payable]').select_option('2201');f.locator('[name=rate]').fill('25');f.get_by_role('button',name='تطبيق الإعدادات').click()
   expect(page.get_by_text('Synthetic 1',exact=True)).to_be_visible();page.locator('tr').filter(has_text='Synthetic 1').get_by_role('button',name='تخصيص').click()
   f=page.locator('form').filter(has=page.locator('[name=bonus]'));f.locator('[name=bonus]').fill('100');f.get_by_role('button',name='إضافة استقطاع').click();f=page.locator('form').filter(has=page.locator('[name=bonus]'));f.locator('[name=account]').select_option('2202');f.locator('[name=amount]').fill('10');f.locator('[name=reason]').fill('Approved synthetic withholding');f.get_by_role('button',name='حفظ التخصيص').click()
-  page.get_by_role('button',name='احتساب ومراجعة المسير').click();expect(page.get_by_role('heading',name='معاينة المسير قبل الاعتماد')).to_be_visible();expect(page.get_by_text('SAR 6,315.00',exact=True)).to_be_visible()
+  page.get_by_role('button',name='احتساب ومراجعة المسير').click();expect(page.get_by_role('heading',name='معاينة المسير قبل الاعتماد')).to_be_visible();expect(page.get_by_role('row').filter(has_text='صافي الرواتب').get_by_text('SAR 6,315.00',exact=True)).to_be_visible()
   page.get_by_role('button',name='التفاصيل',exact=True).first.click();expect(page.get_by_text('تفاصيل راتب Synthetic 1')).to_be_visible();page.get_by_role('button',name='إغلاق التفاصيل').click()
  prepare()
+ page.get_by_role('button',name='بانتظار الاعتماد',exact=True).click();expect(page.get_by_role('heading',name='مسيرات بانتظار الاعتماد')).to_be_visible();page.get_by_role('button',name='مراجعة',exact=True).click();expect(page.get_by_role('heading',name='معاينة المسير قبل الاعتماد')).to_be_visible();expect(page.get_by_text('المُعد: payowner',exact=False)).to_be_visible()
  def lost(route):
   response=route.fetch();assert response.ok;route.abort()
  page.route('**/api/payroll-execute-command',lost,times=1)
