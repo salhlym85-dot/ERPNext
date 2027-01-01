@@ -1,3 +1,4 @@
+import {financialBudgetPage} from './financial-budget.mjs';
 import {reportingState,classificationRows,cashClassification} from './reporting-policy.mjs';
 import {hasModule,moduleForDocument} from './entitlement-policy.mjs';
 // Accounting reads share the actual sealed source-document and manual GL.
@@ -31,7 +32,7 @@ export function initializeAccountingView(db){db.transaction(()=>{for(const q of 
 export function accountingInput(v,company){
  ok(v&&Object.keys(v).every(k=>['tab','from','to','account','query','page','root','report','cashScope'].includes(k)),'Invalid accounting query');
  const q={tab:v.tab??'overview',from:v.from??company.open_from,to:v.to??company.open_to,account:v.account??'',query:v.query??'',page:v.page??1,root:v.root??'',report:v.report??'trial',cashScope:v.cashScope??'current'};
- ok(['overview','chart','journals','ledger','reports','bank','fiscal','presentation'].includes(q.tab)&&iso(q.from)&&iso(q.to)&&q.from<=q.to&&(!q.account||accountKey(q.account))&&typeof q.query==='string'&&q.query.length<=120&&Number.isSafeInteger(q.page)&&q.page>=1&&q.page<=100000&&(!q.root||ROOTS.includes(q.root))&&['trial','income','position','equity','cash','vat'].includes(q.report)&&['current','comparative'].includes(q.cashScope),'Invalid accounting query');q.query=q.query.trim();return q;
+ ok(['overview','chart','journals','ledger','reports','bank','fiscal','presentation','budgets'].includes(q.tab)&&iso(q.from)&&iso(q.to)&&q.from<=q.to&&(!q.account||accountKey(q.account))&&typeof q.query==='string'&&q.query.length<=120&&Number.isSafeInteger(q.page)&&q.page>=1&&q.page<=100000&&(!q.root||ROOTS.includes(q.root))&&['trial','income','position','equity','cash','vat'].includes(q.report)&&['current','comparative'].includes(q.cashScope),'Invalid accounting query');q.query=q.query.trim();return q;
 }
 function allAccounts(db,a,q){
  const rows=db.rows(CTE+`SELECT code,label,root,control,COALESCE(SUM(CASE WHEN date<? THEN debit-credit ELSE 0 END),0) opening,
@@ -88,7 +89,9 @@ function reports(db,a,q,rows,metrics,all=false,state={policy:null,mappings:[],ca
  return {report:'cash',...meta,rows:c.cash,opening:c.opening,closing:c.closing,net:c.net,receipts:sum(c.movements.filter(r=>r.netMinor>0),r=>r.netMinor),payments:-sum(c.movements.filter(r=>r.netMinor<0),r=>r.netMinor),internalTransfers:c.movements.filter(r=>r.nonCashLines===0&&r.cashDebit===r.cashCredit).length,movements:page,cashScope:q.cashScope==='comparative'&&priorClassification?'comparative':'current',...classifiedSummary,priorCash:priorCash?{opening:priorCash.opening,closing:priorCash.closing,net:priorCash.net,categories:priorClassification.categories,openingAdjustment:priorClassification.openingAdjustment,unclassifiedCount:priorClassification.unclassifiedCount,unclassifiedReceipts:priorClassification.unclassifiedReceipts,unclassifiedPayments:priorClassification.unclassifiedPayments}:null};
 }
 export function accountingPage(db,a,company,input,all=false){
- const q=accountingInput(input,company),rows=allAccounts(db,a,q),metrics=summary(rows),restricted=new Set(db.rows('SELECT account FROM h_payroll_control WHERE tenant=? UNION SELECT account FROM h_claim_control WHERE tenant=? UNION SELECT account FROM a_asset_control WHERE tenant=?',a.tenant,a.tenant,a.tenant).map(r=>r.account)),accounts=rows.map(({code,name,root,control,active})=>({code,name,root,control,active,manualAllowed:active===1&&['ordinary','cash','bank'].includes(control)&&!restricted.has(code)}));let data;
+ const q=accountingInput(input,company);
+ if(q.tab==='budgets'){const accounts=db.rows("SELECT code,name,root,control,active FROM g_account WHERE tenant=? ORDER BY code",a.tenant);return {query:q,accounts,metrics:null,data:financialBudgetPage(db,{...a,capabilities:['budget:read',...((['owner','accountant'].includes(a.role)&&(!a.roleProfile||a.roleProfile.operations.includes('journal')))?['budget:write']:[])]},q,all)};}
+ const rows=allAccounts(db,a,q),metrics=summary(rows),restricted=new Set(db.rows('SELECT account FROM h_payroll_control WHERE tenant=? UNION SELECT account FROM h_claim_control WHERE tenant=? UNION SELECT account FROM a_asset_control WHERE tenant=?',a.tenant,a.tenant,a.tenant).map(r=>r.account)),accounts=rows.map(({code,name,root,control,active})=>({code,name,root,control,active,manualAllowed:active===1&&['ordinary','cash','bank'].includes(control)&&!restricted.has(code)}));let data;
  if(q.tab==='chart'){const filtered=rows.filter(r=>(!q.root||r.root===q.root)&&(!q.query||r.label.toLowerCase().includes(q.query.toLowerCase())));data=all?{rows:filtered,count:filtered.length,page:1,pages:1}:paginate(filtered,q.page);}
  else if(q.tab==='journals')data=journals(db,a,q,all);
  else if(q.tab==='ledger')data=accountLedger(db,a,q,rows,all);

@@ -26,7 +26,7 @@ const filters={
  rental:{range:true,search:true,statuses:['All','Booked','Dispatched','Returned','Cancelled','Billed','Unbilled','Overdue']},manufacturing:{range:true,search:true,statuses:['All','Open','In Progress','Completed','Cancelled']},pos:{range:true,search:true},'pos-shifts':{range:true,search:true,selector:'terminals'},'pos-methods':{range:true,search:true,selector:'terminals'},'stock-ledger':{range:true,selector:'warehouses',stockItem:true},
  expense:{range:true,search:true},hr:{asOf:true,search:true,statuses:['All','Active','Inactive']},attendance:{month:true},payroll:{month:true,optionalMonth:true}
 };
-export function reportFilters(r){return {...filters[r.mode],...(r.id==='journals'?{search:true}:{}),...(r.id==='stock-entries'||r.id==='stock-counts'?{range:true}:{}),...(r.tab==='aging'?{range:false,asOf:true,statuses:['All','Open','Credit','Settled']}:{}),...(r.mode==='expense'?{statuses:r.tab==='claims'?['All','Pending','Approved','Rejected','PartiallyPaid','Paid','Voided']:['All','Posted','Reversed']}:{} )};}
+export function reportFilters(r){return {...filters[r.mode],...(['journals','budgets'].includes(r.id)?{search:true}:{}),...(r.id==='stock-entries'||r.id==='stock-counts'?{range:true}:{}),...(r.tab==='aging'?{range:false,asOf:true,statuses:['All','Open','Credit','Settled']}:{}),...(r.mode==='expense'?{statuses:r.tab==='claims'?['All','Pending','Approved','Rejected','PartiallyPaid','Paid','Voided']:['All','Posted','Reversed']}:{} )};}
 function queryFor(v,r,c,dir){
  const keys=['id','from','to','query','selector','month','status','page'];ok(v&&Object.keys(v).length===keys.length+(Object.hasOwn(v,'item')?1:0)&&keys.every(k=>Object.hasOwn(v,k))&&v.id===r.id&&typeof v.query==='string'&&v.query.length<=120&&typeof v.selector==='string'&&v.selector.length<=96&&typeof v.month==='string'&&typeof v.status==='string'&&Number.isSafeInteger(v.page)&&v.page>=1&&v.page<=100000,'Invalid report query');
  ok(v.item===undefined||typeof v.item==='string'&&v.item.length<=96,'Invalid stock item');
@@ -73,7 +73,7 @@ export function unifiedReport(db,a,input,mode='preview'){
   const d=workspaceAccountingView(db,a,v,all).accounting;ok(d,'Report unavailable');const m=accountingTable(d),pg=d.data.details??d.data.movements??(d.data.pages?d.data:null);
   if(pg)set(m,pg);else{const p=pageModel(m,q,all);model=p.model;info=p.pageInfo;}
   nativeCSV=()=>accountingCSV(d);nativePrint=()=>accountingPrint(company,d);
-  model.notice='تقرير دفاتر محاسبي داخلي بالريال السعودي. لا يمثل قوائم إفصاح معتمدة أو إقرارًا ضريبيًا.';source={view:'accounting',options:v};
+  model.notice=r.id==='budgets'?'الأهداف تخطيطية؛ الفعلي من القيود المرحلة دون قيود الإقفال، حتى تاريخ التقرير.':'تقرير دفاتر محاسبي داخلي بالريال السعودي. لا يمثل قوائم إفصاح معتمدة أو إقرارًا ضريبيًا.';source={view:'accounting',options:v};
   const entries=r.tab==='journals'||r.tab==='ledger'?d.data.rows:r.report==='vat'?d.data.details.rows:r.report==='cash'?d.data.movements.rows:[];links(entries,x=>['P','G'].includes(x.source)&&x.id?link('accounting',x.source+':'+x.id):null);
  } else if(r.mode==='financial-audit'){
   const d=workspaceFinancialAudit(db,a,{from:q.from,to:q.to,query:q.query,page:q.page},all);

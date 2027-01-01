@@ -7,7 +7,7 @@ const bases={Management:'عرض إداري داخلي',IFRS18:'IFRS الكامل
 const cashStatuses={Opening:'رصيد افتتاحي',Transfer:'تحويل داخلي',Confirmed:'مصنف',Unclassified:'بانتظار التصنيف'};
 const rid=()=> 'REQ-'+crypto.randomUUID();
 const minor=x=>{const s=String(x??'').trim()||'0';if(!/^\d{1,10}(?:\.\d{1,2})?$/.test(s))throw Error('أدخل قيمة مالية صحيحة حتى منزلتين عشريتين.');const [a,b='']=s.split('.');return Number(BigInt(a)*100n+BigInt(b.padEnd(2,'0')));};
-export const newAccountingUI=()=>({tab:'overview',from:null,to:null,root:'',account:'',query:'',report:'trial',cashScope:'current',page:1,detail:null,detailStack:[],showPreview:false,editing:false,busy:false});
+export const newAccountingUI=()=>({tab:'overview',from:null,to:null,root:'',account:'',query:'',report:'trial',cashScope:'current',page:1,detail:null,detailStack:[],showPreview:false,editing:false,budgetEditing:null,budgetDirty:false,busy:false});
 export const accountingQueryFor=(ui,company)=>({tab:ui.tab,from:ui.from??company?.open_from,to:ui.to??company?.open_to,root:ui.root,account:ui.account,query:ui.query,report:ui.report,cashScope:ui.cashScope,page:ui.page});
 export function renderAccountingScreen(ctx){
  const {root,state,ui,E,add,btn,field,select,form,table,section,heading,optional,money,can,operation,api,save,draw,date,moduleAccess,pendingWrite,writeAccess,sourceAction,errors,fiscalPanel,setState}=ctx;
@@ -15,22 +15,22 @@ export function renderAccountingScreen(ctx){
  const q=view.query,d=view.data,m=view.metrics;
  ui.from=q.from;ui.to=q.to;ui.page=d.page??d.movements?.page??d.details?.page??q.page;
  const status=x=>{document.getElementById('status').textContent=x;},error=e=>status(errors[e.message]??e.message),permit=op=>writeAccess()&&operation(op);
- async function reload(patch={}){if(ui.busy||pendingWrite())return;const old={...ui};Object.assign(ui,patch);ui.busy=true;try{setState(await api('accounting-view',accountingQueryFor(ui,state.company)));ui.detail=null;ui.detailStack=[];ui.showPreview=false;draw();}catch(e){Object.assign(ui,old);error(e);}finally{ui.busy=false;}}
- function navigate(tab,patch={}){if(ui.editing&&!confirm('هل تريد مغادرة القيد غير المحفوظ؟'))return;void reload({tab,page:1,query:'',editing:false,...patch});}
- const tabs=[['overview','نظرة عامة'],['chart','دليل الحسابات'],['journals','القيود اليومية'],['ledger','دفتر الأستاذ'],['reports','التقارير المالية'],['presentation','سياسة العرض'],...(moduleAccess('bank')&&operation('bank-state')?[['bank','المطابقة البنكية']]:[]),...(can('profile')?[['fiscal','الفترات والإقفال']]:[])];
+ async function reload(patch={}){if(ui.busy||pendingWrite())return;if(ui.budgetDirty){if(!confirm('مغادرة الموازنة غير المحفوظة؟'))return;ui.budgetEditing=null;ui.budgetDirty=false;}const old={...ui};Object.assign(ui,patch);ui.busy=true;try{setState(await api('accounting-view',accountingQueryFor(ui,state.company)));ui.detail=null;ui.detailStack=[];ui.showPreview=false;draw();}catch(e){Object.assign(ui,old);error(e);}finally{ui.busy=false;}}
+ function navigate(tab,patch={}){if(ui.budgetDirty&&!confirm('مغادرة الموازنة غير المحفوظة؟'))return;ui.budgetEditing=null;ui.budgetDirty=false;if(ui.editing&&!confirm('هل تريد مغادرة القيد غير المحفوظ؟'))return;void reload({tab,page:1,query:'',editing:false,...patch});}
+ const tabs=[['overview','نظرة عامة'],['chart','دليل الحسابات'],['journals','القيود اليومية'],['ledger','دفتر الأستاذ'],['reports','التقارير المالية'],['budgets','الموازنات'],['presentation','سياسة العرض'],...(moduleAccess('bank')&&operation('bank-state')?[['bank','المطابقة البنكية']]:[]),...(can('profile')?[['fiscal','الفترات والإقفال']]:[])];
  root.append(heading('المحاسبة','القيود الفعلية والمستندات المترابطة والأرصدة المالية'));
  const nav=E('nav',null,'sales-workflow');for(const [k,l] of tabs)nav.append(btn(l,()=>navigate(k),ui.tab===k));root.append(nav);if(ui.detail&&['journals','ledger'].includes(ui.tab)){showDetail();return;}
- const metrics=E('section',null,'insights');for(const [l,v] of [['الأصول',money(m.assets)],['الالتزامات',money(m.liabilities)],['صافي نتيجة الفترة',money(m.profit)],['دفتر الأستاذ',m.balanced?'متوازن':'غير متوازن']])metrics.append(add(E('div'),E('span',l),E('strong',v)));root.append(metrics);
+ if(m){const metrics=E('section',null,'insights');for(const [l,v] of [['الأصول',money(m.assets)],['الالتزامات',money(m.liabilities)],['صافي نتيجة الفترة',money(m.profit)],['دفتر الأستاذ',m.balanced?'متوازن':'غير متوازن']])metrics.append(add(E('div'),E('span',l),E('strong',v)));root.append(metrics);}
  const filters=E('div',null,'accounting-filters'),f=[]
  if(!['bank','fiscal'].includes(ui.tab)){
   f.push(field('from','من تاريخ',q.from,'date'),field('to','إلى تاريخ',q.to,'date'));
   if(ui.tab==='chart'){const type=select('root','التصنيف',[['','جميع الحسابات'],...Object.entries(roots)],ui.root);type.querySelector('select').required=false;f.push(type);}
   if(ui.tab==='ledger'){const ac=select('account','الحساب',[['','اختر حسابًا'],...view.accounts.map(x=>[x.code,x.code+' · '+x.name])],ui.account);ac.querySelector('select').required=false;f.push(ac);}
-  if(['chart','journals','ledger'].includes(ui.tab))f.push(optional(field('query','بحث بالرمز أو المرجع أو البيان',ui.query)));
+  if(['chart','journals','ledger','budgets'].includes(ui.tab))f.push(optional(field('query','بحث بالرمز أو المرجع أو البيان',ui.query)));
   if(ui.tab==='reports'){f.push(select('report','التقرير',Object.entries(reports),ui.report));if(ui.report==='cash'&&d.comparative?.hasEvidence)f.push(select('cashScope','حركات التصنيف',[['current','الفترة الحالية'],['comparative','فترة المقارنة']],d.cashScope));}
   filters.append(form(f,v=>{if(ui.editing&&!confirm('مغادرة القيد غير المحفوظ؟'))return;reload({...v,page:1,editing:false});},'عرض'));root.append(filters);
  }
- const reportTabs=['chart','journals','ledger','reports'];
+ const reportTabs=['chart','journals','ledger','reports','budgets'];
  if(reportTabs.includes(ui.tab)&&!(ui.tab==='ledger'&&!ui.account)){
   const actions=E('div',null,'actions');if(operation('print'))actions.append(btn('معاينة وطباعة',()=>window.open('/api/accounting-print?'+new URLSearchParams(accountingQueryFor(ui,state.company)),'_blank','noopener')));
   if(['owner','accountant'].includes(state.user.role)&&operation('export'))actions.append(btn('تصدير Excel / CSV',async()=>{try{const r=await fetch('/api/accounting-export',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(accountingQueryFor(ui,state.company))});if(!r.ok)throw Error('تعذر تصدير التقرير');const u=URL.createObjectURL(await r.blob()),a=E('a');a.href=u;a.download='NEXT-accounting-'+ui.tab+'.csv';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),2000);}catch(e){error(e);}}));root.append(actions);
@@ -119,6 +119,16 @@ export function renderAccountingScreen(ctx){
   box.append(table(['البند','الفترة الحالية','المقارنة'],rows),table(['الحساب','تصنيف العرض','الفترة الحالية','المقارنة'],c.rows.map(x=>[x.label,classes[x.category]??x.category,money(x.amountMinor),money(x.comparativeMinor)])));
   if(c.unclassified.length)box.append(E('p','حسابات ذات أرصدة أو حركة تحتاج مراجعة: '+c.unclassified.join('، '),'field-note'));
   box.append(btn('إدارة سياسة العرض',()=>navigate('presentation')));root.append(box);
+ }
+ if(ui.tab==='budgets'){
+  const formFields=(r=null)=>[select('account','الحساب',view.accounts.filter(a=>a.active&&['Income','Expense'].includes(a.root)).map(a=>[a.code,a.code+' · '+a.name]),r?.account),field('from','بداية الموازنة',r?.from??q.from,'date'),field('to','نهاية الموازنة',r?.to??q.to,'date'),field('target','المبلغ المستهدف بالريال',r?(r.targetMinor/100).toFixed(2):''),select('active','الحالة',[['true','نشطة'],['false','موقوفة']],r?.active===false?'false':'true'),optional(field('note','ملاحظة',r?.note??''))];
+  const op=E('div',null,'actions'),editor=E('div',null,'budget-editor');
+  const edit=r=>{const fields=formFields(r);if(r)for(const name of ['account','from','to'])fields.find(x=>x.querySelector('[name='+name+']'))?.querySelector('[name='+name+']')?.setAttribute('readonly','');const budgetForm=form(fields,v=>{try{save('financial-budget',{requestId:rid(),budget:r?.id??null,expectedRevision:r?.revision??0,account:r?.account??v.account,from:r?.from??v.from,to:r?.to??v.to,targetMinor:minor(v.target),active:v.active==='true',note:(v.note??'').trim()},()=>{ui.budgetEditing=null;ui.budgetDirty=false;});}catch(e){error(e);}},r?'حفظ المراجعة':'إنشاء الموازنة');budgetForm.addEventListener('input',()=>{ui.budgetDirty=true;});budgetForm.addEventListener('change',()=>{ui.budgetDirty=true;});if(r){budgetForm.elements.account.disabled=true;budgetForm.elements.from.disabled=true;budgetForm.elements.to.disabled=true;}editor.replaceChildren(section(r?'تعديل الموازنة · '+r.id:'موازنة مالية جديدة',budgetForm,btn('إلغاء',()=>{if(ui.budgetDirty&&!confirm('إلغاء التعديلات غير المحفوظة؟'))return;ui.budgetEditing=null;ui.budgetDirty=false;editor.replaceChildren();})));};
+  if(d.canEdit&&permit('journal'))op.append(btn('موازنة جديدة',()=>{ui.budgetEditing='new';edit(null);},true));root.append(op,editor);
+  const rows=d.rows.map(r=>[r.id,r.label,roots[r.root],r.from,r.to,r.asOf,money(r.targetMinor),money(r.actualMinor),money(r.remainingMinor),E('span',r.active?'نشطة':'موقوفة','pill'),d.canEdit&&permit('journal')?btn('تعديل',()=>{ui.budgetEditing=r.id;edit(r);}):'—']);
+  root.append(section('الموازنات المالية',E('p','المستهدف مستقل عن القيود. الفعلي من القيود المرحلة حتى التاريخ المحدد، ولا تشمل النتيجة قيود الإقفال. الفرق للمصروفات هو المتاح؛ وللإيرادات هو المطلوب لاستكمال المستهدف.','field-note'),table(['الموازنة','الحساب','النوع','من','إلى','فعلي حتى','المستهدف','الفعلي','الفرق','الحالة',''],rows),pager(d)));
+  if(ui.budgetEditing==='new')edit(null);else if(ui.budgetEditing){const r=d.rows.find(x=>x.id===ui.budgetEditing);if(r)edit(r);}
+  return;
  }
  if(ui.tab==='presentation'){reportPolicy();return;}
  if(ui.tab==='reports'){const title=reports[d.report],notice=E('p','تقارير دفترية داخلية من القيود الفعلية. الإفصاح النظامي والتصنيفات الضريبية النهائية تحتاج مراجعة الجهة المختصة.','field-note');let rows,headers,summary=[];
