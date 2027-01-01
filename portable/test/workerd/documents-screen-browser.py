@@ -26,8 +26,9 @@ with sync_playwright() as p:
  def drill(family,key,text):
   r=find(family,key);r.get_by_role('button',name='فتح المصدر').click()
   target={'confirmations':'contacts'}.get(family,family)
-  if key=='quote': target='quotes'
+  if key=='quote': target='sales'
   expect(page.locator('.rail-item[data-view='+target+']')).to_have_attribute('aria-current','page',timeout=15000)
+  if key=='quote':expect(page.locator('[data-stage=quotes]')).to_have_attribute('aria-current','page')
   expect(page.locator('#screen')).to_have_attribute('aria-busy','false')
   expect(page.get_by_text(text,exact=False).first).to_be_visible(timeout=15000)
   register()

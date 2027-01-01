@@ -139,7 +139,7 @@ function syncNavigation(){
  const activeView=commercialParent(view)??(view==='payments'&&commercialPaymentContext?commercialPaymentContext:view);
  for(const [title,keys] of navigationGroups){
   const links=keys.filter(allow);if(!links.length)continue;
-  const group=E('div',null,'rail-group');group.append(E('h2',title,'rail-caption'));
+  const group=E('div',null,'rail-group');group.setAttribute('role','group');group.setAttribute('aria-label',title);group.append(E('span',title,'rail-caption'));
   for(const key of links){const m=modules.find(x=>x[0]===key);if(!m)continue;const link=moduleLink(m,false);if(key===activeView){link.classList.add('selected');link.setAttribute('aria-current','page');}group.append(link);}
   $('rail-links').append(group);
  }
