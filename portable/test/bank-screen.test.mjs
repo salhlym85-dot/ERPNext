@@ -1,4 +1,4 @@
-import test from 'node:test';import assert from 'node:assert/strict';import {nodeStore} from '../src/node-store.mjs';import {initializeWorkspace,saveCompany,postWorkspaceJournal,workspaceBankView,workspaceBankDetail,importWorkspaceBankBatch,allocateWorkspaceBank,releaseWorkspaceBank,workspaceExport,restoreWorkspace} from '../app/workspace.mjs';import {parseBankCSV} from '../app/web/bank-screen.mjs';
+import test from 'node:test';import assert from 'node:assert/strict';import {nodeStore} from '../src/node-store.mjs';import {initializeWorkspace,saveCompany,postWorkspaceJournal,workspaceBankView,workspaceBankDetail,importWorkspaceBankBatch,allocateWorkspaceBank,releaseWorkspaceBank,workspaceExport,restoreWorkspace} from '../app/workspace.mjs';import {parseBankCSV,bankAllocationDraft} from '../app/web/bank-screen.mjs';
 const a={tenant:'WS-00000001-0000-4000-8000-000000000000',login:'owner',role:'owner'},b={...a,tenant:'WS-00000002-0000-4000-8000-000000000000'};
 test('bank import is atomic, source-backed suggestions, partial/release parity and protected access',()=>{
  const db=nodeStore();try{
@@ -20,3 +20,5 @@ test('bank import is atomic, source-backed suggestions, partial/release parity a
  assert.deepEqual(parseBankCSV('date,direction,amount,reference,description\r\n2027-01-01,Deposit,10.25,R1,"A, B"\r\n'),[{date:'2027-01-01',direction:'Deposit',amountMinor:1025,reference:'R1',description:'A, B'}]);assert.throws(()=>parseBankCSV('date,direction,amount,reference,description\n2027-01-01,Deposit,10,R1,A\n2027-01-01,Deposit,10,R1,B'),/راجع/);
  }finally{db.close();}
 });
+
+test('bank selection across pages validates each available leg and statement total',()=>{const m=new Map([['G:JV-1:0',{value:'10.00',max:1000,reference:'JV-1'}],['G:JV-2:0',{value:'15.25',max:3000,reference:'JV-2'}]]);assert.deepEqual(bankAllocationDraft(m,3000),{total:2525,allocations:[{leg:'G:JV-1:0',amountMinor:1000},{leg:'G:JV-2:0',amountMinor:1525}]});assert.throws(()=>bankAllocationDraft(m,2500),/يتجاوز المتبقي/);m.get('G:JV-1:0').value='10.01';assert.throws(()=>bankAllocationDraft(m,4000),/يتجاوز المتاح/);m.get('G:JV-1:0').value='0';assert.throws(()=>bankAllocationDraft(m,4000),/يتجاوز المتاح/);});

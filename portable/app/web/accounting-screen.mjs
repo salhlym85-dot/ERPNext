@@ -7,7 +7,7 @@ const bases={Management:'عرض إداري داخلي',IFRS18:'IFRS الكامل
 const cashStatuses={Opening:'رصيد افتتاحي',Transfer:'تحويل داخلي',Confirmed:'مصنف',Unclassified:'بانتظار التصنيف'};
 const rid=()=> 'REQ-'+crypto.randomUUID();
 const minor=x=>{const s=String(x??'').trim()||'0';if(!/^\d{1,10}(?:\.\d{1,2})?$/.test(s))throw Error('أدخل قيمة مالية صحيحة حتى منزلتين عشريتين.');const [a,b='']=s.split('.');return Number(BigInt(a)*100n+BigInt(b.padEnd(2,'0')));};
-export const newAccountingUI=()=>({tab:'overview',from:null,to:null,root:'',account:'',query:'',report:'trial',cashScope:'current',page:1,detail:null,detailStack:[],showPreview:false,editing:false,budgetEditing:null,budgetDirty:false,busy:false});
+export const newAccountingUI=()=>({tab:'overview',from:null,to:null,root:'',account:'',query:'',report:'trial',cashScope:'current',page:1,detail:null,detailStack:[],showPreview:false,editing:false,budgetEditing:null,budgetDirty:false,bankDirty:false,bankSelected:null,bankQuery:null,bankTab:'statements',busy:false});
 export const accountingQueryFor=(ui,company)=>({tab:ui.tab,from:ui.from??company?.open_from,to:ui.to??company?.open_to,root:ui.root,account:ui.account,query:ui.query,report:ui.report,cashScope:ui.cashScope,page:ui.page});
 export function renderAccountingScreen(ctx){
  const {root,state,ui,E,add,btn,field,select,form,table,section,heading,optional,money,can,operation,api,save,draw,date,moduleAccess,pendingWrite,writeAccess,sourceAction,errors,fiscalPanel,setState}=ctx;
@@ -15,7 +15,7 @@ export function renderAccountingScreen(ctx){
  const q=view.query,d=view.data,m=view.metrics;
  ui.from=q.from;ui.to=q.to;ui.page=d.page??d.movements?.page??d.details?.page??q.page;
  const status=x=>{document.getElementById('status').textContent=x;},error=e=>status(errors[e.message]??e.message),permit=op=>writeAccess()&&operation(op);
- async function reload(patch={}){if(ui.busy||pendingWrite())return;if(ui.budgetDirty){if(!confirm('مغادرة الموازنة غير المحفوظة؟'))return;ui.budgetEditing=null;ui.budgetDirty=false;}const old={...ui};Object.assign(ui,patch);ui.busy=true;try{setState(await api('accounting-view',accountingQueryFor(ui,state.company)));ui.detail=null;ui.detailStack=[];ui.showPreview=false;draw();}catch(e){Object.assign(ui,old);error(e);}finally{ui.busy=false;}}
+ async function reload(patch={}){if(ui.busy||pendingWrite())return;if(ui.bankDirty){if(!confirm('مغادرة تخصيصات المطابقة غير المحفوظة؟'))return;ui.bankDirty=false;ui.bankSelected=null;}if(ui.budgetDirty){if(!confirm('مغادرة الموازنة غير المحفوظة؟'))return;ui.budgetEditing=null;ui.budgetDirty=false;}const old={...ui};Object.assign(ui,patch);ui.busy=true;try{setState(await api('accounting-view',accountingQueryFor(ui,state.company)));ui.detail=null;ui.detailStack=[];ui.showPreview=false;draw();}catch(e){Object.assign(ui,old);error(e);}finally{ui.busy=false;}}
  function navigate(tab,patch={}){if(ui.budgetDirty&&!confirm('مغادرة الموازنة غير المحفوظة؟'))return;ui.budgetEditing=null;ui.budgetDirty=false;if(ui.editing&&!confirm('هل تريد مغادرة القيد غير المحفوظ؟'))return;void reload({tab,page:1,query:'',editing:false,...patch});}
  const tabs=[['overview','نظرة عامة'],['chart','دليل الحسابات'],['journals','القيود اليومية'],['ledger','دفتر الأستاذ'],['reports','التقارير المالية'],['budgets','الموازنات'],['presentation','سياسة العرض'],...(moduleAccess('bank')&&operation('bank-state')?[['bank','المطابقة البنكية']]:[]),...(can('profile')?[['fiscal','الفترات والإقفال']]:[])];
  root.append(heading('المحاسبة','القيود الفعلية والمستندات المترابطة والأرصدة المالية'));

@@ -30,10 +30,29 @@ with sync_playwright() as p:
  page.get_by_role('button',name='التقارير المالية',exact=True).click();page.locator('select[name=report]').select_option('cash');page.get_by_role('button',name='عرض',exact=True).click();expect(page.get_by_role('heading',name='تصنيف التدفقات النقدية')).to_be_visible()
  rr=page.locator('tr').filter(has_text='Browser expense');rr.get_by_role('button',name='تصنيف',exact=True).click();cf=page.get_by_role('button',name='تأكيد تصنيف الحركة').locator('xpath=ancestor::form');cf.locator('input[name=OperatingP]').fill('25');cf.locator('input[name=note]').fill('Expense classification');cf.get_by_role('button',name='تأكيد تصنيف الحركة').click();expect(page.locator('tr').filter(has_text='Browser expense').get_by_text('مصنف',exact=True)).to_be_visible()
  page.get_by_role('button',name='المطابقة البنكية',exact=True).click();expect(page.get_by_role('heading',name='حركات كشف البنك')).to_be_visible()
- page.get_by_role('button',name='فتح المطابقة').first.click();expect(page.get_by_text('مطابقة مرجع ومبلغ',exact=True)).to_be_visible();candidate=page.locator('tr').filter(has_text='مطابقة مرجع ومبلغ');candidate.locator('input[type=checkbox]').check();page.get_by_role('button',name='اعتماد المطابقة').click();expect(page.locator('.workspace-panel').filter(has=page.get_by_role('heading',name='حركات كشف البنك',exact=True)).locator('tr').filter(has_text='115.00').get_by_text('مطابق',exact=True)).to_be_visible()
+ page.get_by_role('button',name='فتح المطابقة').first.click();expect(page.get_by_text('مطابقة مرجع ومبلغ',exact=True)).to_be_visible();candidate=page.locator('tr').filter(has_text='مطابقة مرجع ومبلغ');candidate.get_by_role('button',name='معاينة القيد').click();expect(page.frame_locator('.bank-preview-card iframe').locator('.next-report-letterhead')).to_be_visible();page.get_by_role('button',name='إغلاق المعاينة').click();candidate.locator('input[type=checkbox]').check();candidate.locator('input[aria-label^="مبلغ مطابقة"]').fill('999999');expect(page.get_by_role('button',name='اعتماد المطابقة')).to_be_disabled();candidate.locator('input[aria-label^="مبلغ مطابقة"]').fill('115');page.get_by_role('button',name='اعتماد المطابقة').click();expect(page.locator('.workspace-panel').filter(has=page.get_by_role('heading',name='حركات كشف البنك',exact=True)).locator('tr').filter(has_text='115.00').get_by_text('مطابق',exact=True)).to_be_visible()
+ page.get_by_role('button',name='تسوية الأرصدة',exact=True).click()
  bf=page.get_by_role('button',name='حفظ دليل رصيد البنك').locator('xpath=ancestor::form');bf.locator('input[name=openingMinor]').fill('0');bf.locator('input[name=closingMinor]').fill('115');bf.locator('input[name=reference]').fill('Browser bank evidence');bf.get_by_role('button',name='حفظ دليل رصيد البنك').click();expect(page.get_by_text('متوازن حسابيًا مع بنود معلقة',exact=True)).to_be_visible()
  with ctx.expect_page() as popup:page.get_by_role('button',name='طباعة كشف المطابقة').click()
  print_page=popup.value;print_page.wait_for_url('**/api/bank-print?*');print_page.pdf(path='/tmp/next-bank-evidence.pdf',prefer_css_page_size=True);print_page.close()
+ # Real second-page allocation: selections must survive filtering and paging, and must not post money.
+ from datetime import datetime,timezone,timedelta
+ start=str(datetime.now(timezone(timedelta(hours=3))).year)+'-01-01'
+ def post(path,body):
+  r=page.evaluate('''async ([path,body])=>{const r=await fetch('/api/'+path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});return {status:r.status,data:await r.json()}}''',[path,body]);assert r['status']==200,r;return r['data']
+ for i in range(31):
+  post('journal',{'requestId':'bank-page-journal-'+str(i),'kind':'Cash Transfer','date':start,'memo':'Bank paging candidate '+str(i),'lines':[{'account':'1105','debit':1000,'credit':0},{'account':'1102','debit':0,'credit':1000}],'original':None})
+ st=post('bank-import-batch',{'requestId':'bank-page-statement','account':'1105','rows':[{'date':start,'direction':'Deposit','reference':'PAGED-ALLOCATION','description':'Two separate ledger legs','amountMinor':2000}]})['result']['ids'][0]
+ before=post('accounting-view',{'tab':'overview'})['accounting']['metrics']
+ page.get_by_role('button',name='المطابقة البنكية',exact=True).click()
+ page.get_by_role('button',name='حركات كشف البنك',exact=True).click()
+ row=page.locator('tr').filter(has_text='PAGED-ALLOCATION');row.click();expect(page.get_by_role('heading',name='مطابقة · PAGED-ALLOCATION')).to_be_visible()
+ first=page.locator('.bank-allocation-form tr').filter(has_text='Bank paging candidate').first;first.locator('input[type=checkbox]').check()
+ page.get_by_role('button',name='التالي',exact=True).click();expect(page.get_by_text('2 / 2',exact=True)).to_be_visible();expect(page.get_by_text('التخصيصات المختارة من جميع الصفحات',exact=True)).to_be_visible()
+ second=page.locator('.bank-allocation-form tr').filter(has_text='Bank paging candidate').first;second.locator('input[type=checkbox]').check();expect(page.get_by_role('button',name='اعتماد المطابقة')).to_be_enabled();page.get_by_role('button',name='اعتماد المطابقة').click()
+ expect(page.locator('tr').filter(has_text='PAGED-ALLOCATION').get_by_text('مطابق',exact=True)).to_be_visible()
+ d=post('bank-detail',{'id':st});assert d['statement']['remainingMinor']==0;assert len(__import__('json').loads(d['events'][0]['result'])['allocations'])==2
+ after=post('accounting-view',{'tab':'overview'})['accounting']['metrics'];assert before==after
  page.evaluate('scrollTo(0,0)');page.screenshot(path='/tmp/next-accounting-desktop.png',full_page=True)
  page.set_viewport_size({'width':390,'height':844});page.evaluate('scrollTo(0,0)');assert page.evaluate('document.documentElement.scrollWidth<=innerWidth');page.screenshot(path='/tmp/next-accounting-mobile.png',full_page=True)
  assert not errors,errors;b.close();print('CHROMIUM PASS: chart creation, real manual journal, detail print, ledger and income report, policy mapping, cash split, bank match and balance evidence, responsive layout')
