@@ -27,7 +27,8 @@ export function homeProjection(state,input={},now=Date.now()){
  if(financial&&permit('assets')&&!Array.isArray(profile?.branchCodes)&&profile?.profits!==false&&state.assetHome)cards.push({view:'assets',label:'الأصول الثابتة النشطة',count:state.assetHome.active,catalog:true});
  if(financial&&permit('rental')&&!Array.isArray(profile?.branchCodes)&&state.rentalHome)cards.push({view:'rental',label:'عقود التأجير النشطة',count:state.rentalHome.active,catalog:true});
  if(financial&&permit('manufacturing')&&!Array.isArray(profile?.branchCodes)&&state.manufacturingHome)cards.push({view:'manufacturing',label:'أوامر الإنتاج النشطة',count:state.manufacturingHome.active,catalog:true});
+ if(state.approvalsHome)cards.push({view:'approvals',label:'بانتظار الموافقة',count:state.approvalsHome.count,catalog:true});
  if(accounting)cards.push({view:'accounting',label:'حسابات بحركة',count:state.ledger.length,catalog:true});
- const {items,parties,warehouses,documents,commercial,ledger,stocks,chart,journals,reservations,inventoryCounts,accounts,posHome,expenseHome,hrHome,payrollHome,projectHome,assetHome,rentalHome,manufacturingHome,...base}=state;
+ const {items,parties,warehouses,documents,commercial,ledger,stocks,chart,journals,reservations,inventoryCounts,accounts,posHome,expenseHome,hrHome,payrollHome,projectHome,assetHome,rentalHome,manufacturingHome,approvalsHome,...base}=state;
  return {...base,home:{scope,from,to,cards,recent:list(filtered).slice(0,6)},items:[],parties:[],warehouses:[],documents:[],commercial:[],ledger:[],stocks:[],chart:[],journals:[],reservations:[],inventoryCounts:[],accounts:[]};
 }

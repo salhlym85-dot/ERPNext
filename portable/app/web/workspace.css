@@ -334,3 +334,5 @@ body[data-density=compact] .workspace-panel{padding-block:13px}
 .manufacturing-detail,.manufacturing-compose,.manufacturing-source{scroll-margin-top:92px;min-width:0}.manufacturing-compose .workspace-form{align-items:end}.manufacturing-detail .table-scroll,.manufacturing-source .table-scroll{max-width:100%;overflow:auto}
 .manufacturing-materials{grid-column:1/-1;display:grid;gap:8px;min-width:0}.manufacturing-material{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr) auto;align-items:end;gap:8px;padding:10px;border:1px solid #eadbcb;border-radius:10px;background:#fffaf2}
 @media(max-width:600px){.manufacturing-material{grid-template-columns:minmax(0,1fr) auto}.manufacturing-material>.project-lookup{grid-column:1/-1}}
+
+.approval-compose{scroll-margin-top:92px;min-width:0}.approval-compose .workspace-form{align-items:end}
