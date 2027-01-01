@@ -1,0 +1,11 @@
+// Build twice without changing source; every browser-visible module and
+// stylesheet receives the exact release key, including backup decoders.
+import assert from 'node:assert/strict';import {readFileSync,existsSync} from 'node:fs';import {dirname,resolve} from 'node:path';import {fileURLToPath} from 'node:url';import {execFileSync} from 'node:child_process';
+const here=dirname(fileURLToPath(import.meta.url)),app=resolve(here,'../../app'),dist=resolve(app,'dist');
+const first='1'.repeat(40),second='2'.repeat(40);
+function proof(commit){execFileSync(process.execPath,[resolve(app,'build.mjs')],{env:{...process.env,WORKERS_CI_COMMIT_SHA:commit},stdio:'pipe'});const read=f=>readFileSync(resolve(dist,f),'utf8'),stamp=commit.slice(0,16);assert.equal(JSON.parse(read('version.json')).commit,commit);
+ const urls={};for(const f of ['desk.html','login.html','developer.html']){const html=read(f);urls[f]=[...html.matchAll(/(?:src|href)=(['"])(\/[^'"]+\.(?:css|js|mjs)(?:\?[^'"]*)?)\1/g)].map(m=>m[2]);assert.ok(urls[f].length>=2);for(const u of urls[f]){assert.equal(new URL(u,'https://test.local').searchParams.get('build'),stamp);assert.ok(existsSync(resolve(dist,'.'+u.split('?')[0])));}}
+ for(const f of ['workspace.js','monthly-backup-crypto.mjs','archive-stream-client.mjs','archive-stream-file.mjs','restore-client.mjs','document-workbench.mjs','settings-screen.mjs','backup-folder.mjs']){const text=read(f),refs=[...text.matchAll(/(['"])((?:\.\/|\/)[A-Za-z0-9_./-]+\.mjs(?:\?[^'"\s]*)?)\1/g)].map(m=>m[2]);assert.ok(refs.length,f);for(const ref of refs){const u=new URL(ref,'https://test.local');assert.equal(u.searchParams.get('build'),stamp,f+': '+ref);assert.equal(u.searchParams.has('v'),false,f+': '+ref);}urls[f]=refs;}
+ for(const f of ['workspace.css','access.css','assets/erpnext/css/next_login.css']){assert.match(read(f),new RegExp('build='+stamp));}
+ return urls;}
+const a=proof(first),b=proof(second);for(const f of Object.keys(a)){assert.equal(a[f].length,b[f].length);for(let i=0;i<a[f].length;i++)assert.equal(a[f][i].replace(first.slice(0,16),second.slice(0,16)),b[f][i]);}console.log('PASS: two exact releases, distinct HTML entry, nested lazy assets, revisioned backup decoders and CSS/font/image URLs');

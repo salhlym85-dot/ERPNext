@@ -5,6 +5,7 @@ import {modules,tradeTypes,tradeStatus,overview} from './overview.mjs';
 import {decorateAction} from './action-icons.mjs';
 import {createCollaborationUI,renderCollaboration} from './collaboration-panel.mjs';
 const $=id=>document.getElementById(id),root=$('screen');
+const releaseStamp=new URL(import.meta.url).searchParams.get('build'),iconAsset=n=>'/icon'+n+'.svg'+(releaseStamp?'?build='+encodeURIComponent(releaseStamp):'');
 const E=(tag,text,cls)=>{const n=document.createElement(tag);if(text!==undefined&&text!==null)n.textContent=text;if(cls)n.className=cls;return n;};
 const add=(n,...children)=>{for(const c of children)n.append(c instanceof Node?c:document.createTextNode(String(c??'—')));return n;};
 const btn=(t,f,primary=false)=>{const b=E('button',t,'btn'+(primary?' primary':''));b.type='button';b.onclick=f;return decorateAction(b,t);};
@@ -133,7 +134,7 @@ function moduleLink([key,title,icon],launch){
  const b=E('button',null,launch?'app-icon':'rail-item');
  b.type='button';
  b.dataset.view=key;
- const img=E('img');img.alt='';img.src='/icon'+icon+'.svg';
+ const img=E('img');img.alt='';img.src=iconAsset(icon);
  const art=add(E('span',null,'orb'),img);
  return add(b,art,E('span',title,'app-title'));
 }
@@ -231,7 +232,7 @@ function home(){
  if(cards.children.length)dashboard.append(cards);
  const recent=E('div',null,'home-recent');recent.append(E('h3','أحدث المستندات'),E('p','إفتح المستند مباشرة من سجله الأصلي.'));
  if(!data.recent.length)recent.append(E('p','لا توجد مستندات في النطاق المحدد.','home-empty'));
- else for(const row of data.recent.filter(r=>allow(r.view))){const b=btn('',()=>void go(row.view,row.id));b.className='home-recent-row';const icon=E('img');icon.alt='';icon.src='/icon'+(modules.find(m=>m[0]===row.view)?.[2]??0)+'.svg';b.append(icon,add(E('span'),E('strong',row.id),E('small',row.party+' · '+(kind[row.kind]||labels[row.view]))),add(E('span',null,'recent-end'),E('strong',money(row.totalMinor)),E('small',row.date)),E('span','‹','recent-arrow'));recent.append(b);}
+ else for(const row of data.recent.filter(r=>allow(r.view))){const b=btn('',()=>void go(row.view,row.id));b.className='home-recent-row';const icon=E('img');icon.alt='';icon.src=iconAsset(modules.find(m=>m[0]===row.view)?.[2]??0);b.append(icon,add(E('span'),E('strong',row.id),E('small',row.party+' · '+(kind[row.kind]||labels[row.view]))),add(E('span',null,'recent-end'),E('strong',money(row.totalMinor)),E('small',row.date)),E('span','‹','recent-arrow'));recent.append(b);}
  dashboard.append(recent);root.append(dashboard);
 }
 function summaryStrip(){
