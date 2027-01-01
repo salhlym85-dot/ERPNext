@@ -35,7 +35,7 @@ with sync_playwright() as pw:
  form.get_by_role('button',name='حفظ المستند').click();expect(page.locator('#screen tbody tr')).to_have_count(1)
  expect(page.locator('.rail [data-rail-domain]')).to_have_count(6)
  expect(page.locator('.domain-menu:visible')).to_have_count(0)
- page.screenshot(path=str(out/'sales-register-layout.png'),full_page=True)
+ page.evaluate('scrollTo(0,0)');page.screenshot(path=str(out/'sales-register-layout.png'),full_page=True)
  row=page.locator('.commercial-register-table tbody tr').first
  original=row.get_attribute('data-record-id');row.get_by_role('button',name='معاينة',exact=True).click()
  expect(page.locator('.commercial-quick-preview iframe')).to_be_visible()

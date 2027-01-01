@@ -9,7 +9,7 @@ export function commercialListWorkspace({E,add,btn,money,operation,open,describe
   const close=btn('إغلاق المعاينة',()=>{hidden=true;printShown=false;sync();});close.classList.add('quiet-button');
   side.append(add(E('div',null,'commercial-quick-head'),E('strong','معاينة سريعة'),close),E('h3',d.id),E('p',d.type,'commercial-quick-type'));
   const fields=E('div',null,'commercial-quick-fields');for(const [k,v] of d.fields)fields.append(add(E('div'),E('small',k),E('strong',v??'—')));side.append(fields);
-  if(d.links?.length){const group=E('div',null,'commercial-quick-links');group.append(E('strong','المرتبطات'));for(const [name,value] of d.links)if(value)group.append(add(E('div'),E('small',name),E('bdi',value)));side.append(group);}
+  if(d.links?.some(([,v])=>!!v)){const group=E('div',null,'commercial-quick-links');group.append(E('strong','المرتبطات'));for(const [name,value] of d.links)if(value)group.append(add(E('div'),E('small',name),E('bdi',value)));side.append(group);}
   const actions=E('div',null,'commercial-quick-actions');actions.append(btn('فتح السجل',()=>open(row.id),true));
   if(operation('print')){actions.append(btn(printShown?'إخفاء المستند':'معاينة المستند',()=>{printShown=!printShown;paint();}));actions.append(btn('طباعة',()=>window.open('/api/print/'+encodeURIComponent(row.id),'_blank','noopener')));}
   side.append(actions);

@@ -7,14 +7,15 @@ export function mountDocumentWorkbench({root,d,panel,E,add,btn,section,table,mon
  const records=graph.records.length?graph.records:[current],selected=records.find(r=>r.id===previewId)??current;
  const wrap=E('div',null,'document-workbench');wrap.dataset.documentId=d.id;
  const header=E('div',null,'document-context');header.append(add(E('div'),E('span','مساحة المستند','document-eyebrow'),E('strong',d.id,'document-context-id')),E('span',kind[d.kind]??d.kind,'pill'));if(back)header.append(btn('المستند السابق',back));
- panel.before(wrap);wrap.append(header);
+ panel.before(wrap);
  const purchase=d.kind.startsWith('Purchase'),stages=purchase?[['أمر الشراء',['Purchase Order']],['الاستلام',['Purchase Receipt']],['الفوترة',['Purchase Invoice']],['التصحيح',['Purchase Credit Note','Purchase Debit Note','Purchase Return','Purchase Receipt Return']],['السداد',['Payment Entry','Allocated Payment','Credit Allocation','Credit Refund','Payment Reversal','Supplier Advance']]]:[['عرض السعر',['Quotation']],['أمر البيع',['Sales Order']],['التسليم',['Delivery Note']],['الفوترة',['Sales Invoice']],['التصحيح',['Sales Credit Note','Sales Debit Note','Sales Return','Delivery Return']],['التحصيل',['Payment Entry','Allocated Payment','Credit Allocation','Credit Refund','Payment Reversal','Customer Advance']]];
- const workflowBar=E('div',null,'document-progress');workflowBar.setAttribute('aria-label','مسار المستند المرتبط');wrap.append(workflowBar);
+ const workflowBar=E('div',null,'document-progress');workflowBar.setAttribute('aria-label','مسار المستند المرتبط');
  for(const [label,kinds] of stages){const matches=records.filter(r=>kinds.includes(r.kind)),found=matches.find(r=>r.id===d.id)??matches[0];const step=E('button',null,'document-progress-step');step.type='button';step.append(E('strong',label),E('small',matches.length?matches.length+' مستند':'غير مرتبط'));if(found){step.dataset.previewRecord=found.id;step.onclick=()=>selectRecord(found);}else{step.disabled=true;}workflowBar.append(step);}
- const summary=E('div',null,'document-context-fields');for(const [k,v] of [[purchase?'المورد':'العميل',d.party?.name],[ 'التاريخ',d.date],['الإجمالي',d.calculation?money(d.calculation.totalMinor):null],['المتبقي',d.outstanding===undefined||d.outstanding===null?null:money(d.outstanding)]])if(v!==null&&v!==undefined&&v!=='')summary.append(add(E('div'),E('small',k),E('strong',v)));if(summary.children.length)wrap.append(summary);
+ const terms=d.printDetails??d.command?.printDetails,summary=E('div',null,'document-context-fields');
+ for(const [k,v] of [[purchase?'المورد':'العميل',d.party?.name],['التاريخ',d.date],['عناية',terms?.attention],['مدة السداد',terms?.paymentDays===0?'فوري':terms?.paymentDays!=null?terms.paymentDays+' يوم':null],['المرجع',terms?.reference],['الإجمالي',d.calculation?money(d.calculation.totalMinor):null],['المتبقي',d.outstanding===undefined||d.outstanding===null?null:money(d.outstanding)]])if(v!==null&&v!==undefined&&v!=='')summary.append(add(E('div'),E('small',k),E('strong',v)));
 
- const grid=E('div',null,'document-split'),body=E('div',null,'document-center');body.append(panel);grid.append(body);
- const terms=d.printDetails??d.command?.printDetails;
+
+ const grid=E('div',null,'document-split'),body=E('div',null,'document-center');body.append(header,workflowBar);if(summary.children.length)body.append(summary);body.append(panel);grid.append(body);
  if(terms&&Object.values(terms).some(v=>v!==null&&v!==undefined&&v!=='')){
   const labels={validUntil:'صالح حتى',paymentDays:'مدة السداد (أيام)',attention:'عناية',reference:'المرجع',intro:'المقدمة',paymentTerms:'شروط السداد',deliveryTerms:'شروط التسليم',conditions:'الشروط والأحكام'};
   const details=E('details',null,'document-term-summary card');details.append(E('summary','البيانات التجارية والشروط'));const list=E('div',null,'document-term-list');for(const [k,l] of Object.entries(labels))if(terms[k]!==undefined&&terms[k]!==null&&terms[k]!=='')list.append(add(E('div'),E('small',l),E('p',terms[k])));details.append(list);body.append(details);

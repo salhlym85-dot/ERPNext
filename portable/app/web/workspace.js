@@ -234,7 +234,7 @@ function summaryStrip(){
   const n=E('strong',value??'—');n.dir='auto';
   section.append(add(E('div'),E('span',name),n));
  }
- root.querySelector('.pagehead')?.after(section);
+ (root.querySelector('.commercial-stages')??root.querySelector('.pagehead'))?.after(section);
 }
 async function startDraft(type,copy=null){
  if(['sales','quotes','salesOrders','purchases','purchaseOrders'].includes(view)){
@@ -273,7 +273,7 @@ function tradeList(){
  const type=tradeTypes[view],purchase=view==='purchaseOrders',q=view==='quotes';
  const canCreate=can(purchase?'purchasing':'sales')&&operation('trade');
  const action=canCreate&&!draft&&!detail?btn(q?'عرض سعر جديد':purchase?'أمر شراء جديد':'أمر بيع جديد',()=>startDraft(type),true):null;
- root.append(heading(purchase?'المشتريات':'المبيعات التجارية',q?'عروض الأسعار ومسار التحويل إلى أوامر بيع':'متابعة التنفيذ والفوترة المباشرة',action),commercialNav(purchase));root.append(E('h2',labels[view],'commercial-section-heading'));
+ root.append(heading(purchase?'المشتريات':'المبيعات التجارية',q?'عروض الأسعار ومسار التحويل إلى أوامر بيع':'متابعة التنفيذ والفوترة المباشرة',action),commercialNav(purchase));if(!detail&&!draft)root.append(E('h2',labels[view],'commercial-section-heading'));
  if(draft){invoiceForm();return;}
  if(detail){
   const d=detail,c=d.calculation;
@@ -303,7 +303,7 @@ function tradeList(){
  }
  if(tradeUI[view]){
   const target=view,u=tradeUI[target],find=E('input',null,'workspace-input'),box=E('div',null,'sales-records'),pager=E('div',null,'pagination'),notice=E('p','', 'field-note'),filters=E('div',null,'sales-filters');
-  const quick= commercialListWorkspace({E,add,btn,money,operation,open:id=>void go(target,id),describe:d=>({id:d.id,type:kind[d.kind]??d.kind,fields:[[purchase?'المورد':'العميل',d.party.name],['التاريخ',d.date],['الإجمالي',money(d.calculation.totalMinor)],['الحالة',tradeStatus(d)]],links:[['أمر البيع',d.linkedOrder],['الفاتورة',d.linkedInvoice]]})});
+  const quick= commercialListWorkspace({E,add,btn,money,operation,open:id=>void go(target,id),describe:d=>({id:d.id,type:({Quotation:'عرض سعر','Sales Order':'أمر بيع','Purchase Order':'أمر شراء'})[d.kind]??kind[d.kind]??d.kind,fields:[[purchase?'المورد':'العميل',d.party.name],['التاريخ',d.date],['الإجمالي',money(d.calculation.totalMinor)],['الحالة',tradeStatus(d)]],links:[['أمر البيع',d.linkedOrder],['الفاتورة',d.linkedInvoice]]})});
   box.append(quick.wrap);
   find.type='search';find.placeholder=purchase?'بحث برقم المستند أو المورد أو المرجع':'بحث برقم المستند أو العميل أو المرجع';find.setAttribute('aria-label',find.placeholder);find.value=u.query;
   const from=optional(field('from','من تاريخ',u.from,'date')),to=optional(field('to','إلى تاريخ',u.to,'date'));filters.append(find,from,to,btn('مسح التصفية',()=>{Object.assign(u,{query:'',from:'',to:'',page:1});find.value='';from.querySelector('input').value='';to.querySelector('input').value='';void update();}));
