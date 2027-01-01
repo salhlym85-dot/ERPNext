@@ -1,3 +1,4 @@
+import {reportingState,classificationRows,cashClassification} from './reporting-policy.mjs';
 // Accounting reads share the actual sealed source-document and manual GL.
 // All amounts are integer halalas; no client-side guessed ledger or balances.
 const ok=(v,m)=>{if(!v)throw Error(m);},ROOTS=['Asset','Liability','Equity','Income','Expense'];
@@ -27,9 +28,9 @@ export function initializeAccountingView(db){db.transaction(()=>{for(const q of 
  'CREATE INDEX IF NOT EXISTS next_journal_account ON g_line(tenant,account,id,idx)'
  ])db.run(q);});}
 export function accountingInput(v,company){
- ok(v&&Object.keys(v).every(k=>['tab','from','to','account','query','page','root','report'].includes(k)),'Invalid accounting query');
- const q={tab:v.tab??'overview',from:v.from??company.open_from,to:v.to??company.open_to,account:v.account??'',query:v.query??'',page:v.page??1,root:v.root??'',report:v.report??'trial'};
- ok(['overview','chart','journals','ledger','reports','bank','fiscal'].includes(q.tab)&&iso(q.from)&&iso(q.to)&&q.from<=q.to&&(!q.account||accountKey(q.account))&&typeof q.query==='string'&&q.query.length<=120&&Number.isSafeInteger(q.page)&&q.page>=1&&q.page<=100000&&(!q.root||ROOTS.includes(q.root))&&['trial','income','position','equity','cash','vat'].includes(q.report),'Invalid accounting query');q.query=q.query.trim();return q;
+ ok(v&&Object.keys(v).every(k=>['tab','from','to','account','query','page','root','report','cashScope'].includes(k)),'Invalid accounting query');
+ const q={tab:v.tab??'overview',from:v.from??company.open_from,to:v.to??company.open_to,account:v.account??'',query:v.query??'',page:v.page??1,root:v.root??'',report:v.report??'trial',cashScope:v.cashScope??'current'};
+ ok(['overview','chart','journals','ledger','reports','bank','fiscal','presentation'].includes(q.tab)&&iso(q.from)&&iso(q.to)&&q.from<=q.to&&(!q.account||accountKey(q.account))&&typeof q.query==='string'&&q.query.length<=120&&Number.isSafeInteger(q.page)&&q.page>=1&&q.page<=100000&&(!q.root||ROOTS.includes(q.root))&&['trial','income','position','equity','cash','vat'].includes(q.report)&&['current','comparative'].includes(q.cashScope),'Invalid accounting query');q.query=q.query.trim();return q;
 }
 function allAccounts(db,a,q){
  const rows=db.rows(CTE+`SELECT code,label,root,control,COALESCE(SUM(CASE WHEN date<? THEN debit-credit ELSE 0 END),0) opening,
@@ -44,15 +45,15 @@ function allAccounts(db,a,q){
 }
 function totals(rows){const keys=['openingDebit','openingCredit','debit','credit','endingDebit','endingCredit'];return Object.fromEntries(keys.map(k=>[k,sum(rows,r=>r[k])]));}
 function summary(rows){
- const t=totals(rows),income=sum(rows.filter(r=>r.root==='Income'),r=>r.periodResultMinor),expenses=-sum(rows.filter(r=>r.root==='Expense'),r=>r.periodResultMinor);
- const assets=sum(rows.filter(r=>r.root==='Asset'),r=>r.endingMinor),liabilities=-sum(rows.filter(r=>r.root==='Liability'),r=>r.endingMinor),postedEquity=-sum(rows.filter(r=>r.root==='Equity'),r=>r.endingMinor),unclosedProfit=-sum(rows.filter(r=>['Income','Expense'].includes(r.root)),r=>r.endingMinor),equity=safe(postedEquity+unclosedProfit);
+ const t=totals(rows),income=sum(rows.filter(r=>r.root==='Income'),r=>r.periodResultMinor),expenses=safe(0-sum(rows.filter(r=>r.root==='Expense'),r=>r.periodResultMinor));
+ const assets=sum(rows.filter(r=>r.root==='Asset'),r=>r.endingMinor),liabilities=0-sum(rows.filter(r=>r.root==='Liability'),r=>r.endingMinor),postedEquity=0-sum(rows.filter(r=>r.root==='Equity'),r=>r.endingMinor),unclosedProfit=0-sum(rows.filter(r=>['Income','Expense'].includes(r.root)),r=>r.endingMinor),equity=safe(postedEquity+unclosedProfit);
  return {...t,balanced:t.openingDebit===t.openingCredit&&t.debit===t.credit&&t.endingDebit===t.endingCredit,income,expenses,profit:safe(income-expenses),assets,liabilities,postedEquity,unclosedProfit,equity,positionDifference:safe(assets-liabilities-equity),cashMinor:sum(rows.filter(r=>['cash','bank'].includes(r.control)),r=>r.endingMinor)};
 }
 function paginate(rows,page){const pages=Math.max(1,Math.ceil(rows.length/PAGE));page=Math.min(page,pages);return {rows:rows.slice((page-1)*PAGE,page*PAGE),count:rows.length,page,pages};}
 function sqlPage(db,sql,params,page,all=false){const n=db.rows('SELECT COUNT(*) n FROM ('+sql+')',...params)[0].n,pages=Math.max(1,Math.ceil(n/PAGE));page=Math.min(page,pages);return {rows:all?db.rows(sql,...params):db.rows(sql+' LIMIT ? OFFSET ?',...params,PAGE,(page-1)*PAGE),count:n,page,pages};}
 function journals(db,a,q,all=false){
- const group=CTE+` SELECT source,id,date,created,kind,reference,memo,closing,SUM(debit) debit,SUM(credit) credit,COUNT(*) lineCount FROM ledger WHERE date>=? AND ${qmatch()} GROUP BY source,id,date,created,kind,reference,memo,closing ORDER BY date DESC,created DESC,source,id DESC`,params=[...args(a.tenant,q.to),q.from,...Array(5).fill(q.query)];
- const p=sqlPage(db,group,params,q.page,all);return {...p,rows:p.rows.map(r=>({...r,reversed:r.source==='G'&&!!db.rows('SELECT 1 FROM g_journal WHERE tenant=? AND original=? AND sealed=1',a.tenant,r.id).length}))};
+ const group=CTE+` SELECT source,id,date,created,kind,reference,memo,closing,EXISTS(SELECT 1 FROM g_journal rev WHERE rev.tenant=? AND rev.original=ledger.id AND rev.sealed=1) reversed,SUM(debit) debit,SUM(credit) credit,COUNT(*) lineCount FROM ledger WHERE date>=? AND ${qmatch()} GROUP BY source,id,date,created,kind,reference,memo,closing ORDER BY date DESC,created DESC,source,id DESC`,params=[...args(a.tenant,q.to),a.tenant,q.from,...Array(5).fill(q.query)];
+ const p=sqlPage(db,group,params,q.page,all);return {...p,rows:p.rows.map(r=>({...r,reversed:r.source==='G'&&!!r.reversed}))};
 }
 function accountLedger(db,a,q,rows,all=false){
  const ac=rows.find(r=>r.code===q.account);if(!ac)return {account:null,rows:[],count:0,page:1,pages:1};
@@ -61,22 +62,37 @@ function accountLedger(db,a,q,rows,all=false){
  const sql=CTE+`, ordered AS (SELECT *,?+SUM(debit-credit) OVER(ORDER BY date,created,source,id,idx ROWS UNBOUNDED PRECEDING) balanceMinor FROM ledger WHERE code=? AND date>=?) SELECT * FROM ordered WHERE ${qmatch()} ORDER BY date,created,source,id,idx`;
  return {...sqlPage(db,sql,[...args(a.tenant,q.to),ac.openingMinor,q.account,q.from,...Array(5).fill(q.query)],q.page,all),account:ac};
 }
-function reports(db,a,q,rows,metrics,all=false){
- if(q.report==='trial')return {report:'trial',rows,totals:totals(rows)};
- if(q.report==='income')return {report:'income',rows:rows.filter(r=>['Income','Expense'].includes(r.root)).map(r=>({...r,amountMinor:r.root==='Income'?r.periodResultMinor:-r.periodResultMinor})),income:metrics.income,expenses:metrics.expenses,profit:metrics.profit,includesClosing:false};
- if(q.report==='position')return {report:'position',rows:rows.filter(r=>['Asset','Liability','Equity'].includes(r.root)).map(r=>({...r,amountMinor:r.root==='Asset'?r.endingMinor:-r.endingMinor})),assets:metrics.assets,liabilities:metrics.liabilities,postedEquity:metrics.postedEquity,unclosedProfit:metrics.unclosedProfit,equity:metrics.equity,difference:metrics.positionDifference};
- if(q.report==='equity'){const equity=rows.filter(r=>r.root==='Equity');return {report:'equity',rows:equity,openingEquity:-sum(equity,r=>r.openingMinor),closingEquity:metrics.postedEquity,unclosedProfit:metrics.unclosedProfit,totalEquity:metrics.equity};}
- if(q.report==='vat'){const input=rows.find(r=>r.code==='1104'),output=rows.find(r=>r.code==='2102'),inputMinor=input?safe(input.debit-input.credit):0,outputMinor=output?safe(output.credit-output.debit):0;return {report:'vat',rows:rows.filter(r=>r.control==='tax'),inputMinor,outputMinor,netMinor:safe(outputMinor-inputMinor),filingVerified:false};}
- const cash=rows.filter(r=>['cash','bank'].includes(r.control)),cashSQL=CTE+` SELECT source,id,date,kind,memo,SUM(CASE WHEN control IN('cash','bank') THEN debit-credit ELSE 0 END) netMinor, SUM(CASE WHEN control IN('cash','bank') THEN debit ELSE 0 END) cashDebit, SUM(CASE WHEN control IN('cash','bank') THEN credit ELSE 0 END) cashCredit FROM ledger WHERE date>=? GROUP BY source,id,date,kind,memo HAVING cashDebit>0 OR cashCredit>0 ORDER BY date,source,id`,par=[...args(a.tenant,q.to),q.from];
- const stats=db.rows('SELECT COALESCE(SUM(netMinor),0) net,COALESCE(SUM(CASE WHEN netMinor>0 THEN netMinor ELSE 0 END),0) receipts,COALESCE(SUM(CASE WHEN netMinor<0 THEN -netMinor ELSE 0 END),0) payments,COALESCE(SUM(CASE WHEN netMinor=0 THEN 1 ELSE 0 END),0) transfers FROM ('+cashSQL+')',...par)[0],opening=sum(cash,r=>r.openingMinor),closing=sum(cash,r=>r.endingMinor);ok(safe(opening+stats.net)===closing,'Cash ledger reconciliation failed');
- return {report:'cash',rows:cash,opening,closing,net:safe(stats.net),receipts:safe(stats.receipts),payments:safe(stats.payments),internalTransfers:stats.transfers,movements:sqlPage(db,cashSQL,par,q.page,all),classificationVerified:false};
+function cashMovements(db,a,q,rows){
+ const cash=rows.filter(r=>['cash','bank'].includes(r.control)),sql=CTE+` SELECT source,id,date,kind,memo,SUM(CASE WHEN control IN('cash','bank') THEN debit-credit ELSE 0 END) netMinor,SUM(CASE WHEN control IN('cash','bank') THEN debit ELSE 0 END) cashDebit,SUM(CASE WHEN control IN('cash','bank') THEN credit ELSE 0 END) cashCredit,SUM(CASE WHEN control NOT IN('cash','bank') OR control IS NULL THEN 1 ELSE 0 END) nonCashLines FROM ledger WHERE date>=? GROUP BY source,id,date,kind,memo HAVING cashDebit>0 OR cashCredit>0 ORDER BY date,source,id`;
+ const movements=db.rows(sql,...args(a.tenant,q.to),q.from),opening=sum(cash,r=>r.openingMinor),closing=sum(cash,r=>r.endingMinor),net=sum(movements,r=>r.netMinor);ok(safe(opening+net)===closing,'Cash ledger reconciliation failed');return {cash,movements,opening,closing,net};
+}
+function reportComparative(db,a,q,state){const p=state.policy;if(!p||p.compareFrom===null)return null;const cq={...q,from:p.compareFrom,to:p.compareTo};const rows=allAccounts(db,a,cq),hasEvidence=db.rows("SELECT 1 FROM p_doc WHERE tenant=? AND sealed=1 AND date<=? UNION ALL SELECT 1 FROM g_journal WHERE tenant=? AND sealed=1 AND date<=? LIMIT 1",a.tenant,cq.to,a.tenant,cq.to).length>0;return {query:cq,rows,metrics:summary(rows),hasEvidence};}
+function reports(db,a,q,rows,metrics,all=false,state={policy:null,mappings:[],cash:[]}){
+ const comparative=reportComparative(db,a,q,state),prior=comparative?.hasEvidence?comparative.rows:null,priorM=prior?comparative.metrics:null;
+ const comparativeInfo=comparative?{from:comparative.query.from,to:comparative.query.to,hasEvidence:comparative.hasEvidence}:null;
+ const meta={presentationPolicy:state.policy,comparative:comparativeInfo,comparativeMetrics:priorM};
+
+ if(q.report==='trial')return {report:'trial',rows,totals:totals(rows),...meta};
+ if(q.report==='income')return {report:'income',...meta,classified:classificationRows(rows,state,'income',prior),rows:rows.filter(r=>['Income','Expense'].includes(r.root)).map(r=>({...r,amountMinor:r.root==='Income'?r.periodResultMinor:-r.periodResultMinor})),income:metrics.income,expenses:metrics.expenses,profit:metrics.profit,includesClosing:false};
+ if(q.report==='position')return {report:'position',...meta,classified:classificationRows(rows,state,'position',prior),rows:rows.filter(r=>['Asset','Liability','Equity'].includes(r.root)).map(r=>({...r,amountMinor:r.root==='Asset'?r.endingMinor:-r.endingMinor})),assets:metrics.assets,liabilities:metrics.liabilities,postedEquity:metrics.postedEquity,unclosedProfit:metrics.unclosedProfit,equity:metrics.equity,difference:metrics.positionDifference};
+ if(q.report==='equity'){const equity=rows.filter(r=>r.root==='Equity'),openingEquity=0-sum(equity,r=>r.openingMinor),openingUnclosed=0-sum(rows.filter(r=>['Income','Expense'].includes(r.root)),r=>r.openingMinor),openingTotal=safe(openingEquity+openingUnclosed),directEquityMovement=sum(equity,r=>r.credit-r.debit),unclosedMovement=safe(metrics.unclosedProfit-openingUnclosed),totalMovement=safe(metrics.equity-openingTotal);ok(safe(directEquityMovement+unclosedMovement)===totalMovement,'Equity movement reconciliation failed');return {report:'equity',...meta,rows:equity.map(r=>({...r,comparativeMinor:prior?0-((prior.find(x=>x.code===r.code)?.endingMinor)??0):null})),openingEquity,openingUnclosed,openingTotal,directEquityMovement,unclosedMovement,totalMovement,closingEquity:metrics.postedEquity,unclosedProfit:metrics.unclosedProfit,totalEquity:metrics.equity};}
+ if(q.report==='vat'){const input=rows.find(r=>r.code==='1104'),output=rows.find(r=>r.code==='2102'),inputMinor=input?safe(input.debit-input.credit):0,outputMinor=output?safe(output.credit-output.debit):0;
+ const sql=CTE+`, taxdocs AS (SELECT source,id,date,kind,memo,reference,SUM(CASE WHEN code='1104' THEN debit-credit ELSE 0 END) inputMinor,SUM(CASE WHEN code='2102' THEN credit-debit ELSE 0 END) outputMinor FROM ledger WHERE date>=? GROUP BY source,id,date,kind,memo,reference HAVING SUM(CASE WHEN code IN('1104','2102') THEN 1 ELSE 0 END)>0 OR (source='P' AND kind IN('Sales Invoice','Sales Return','Sales Credit Note','Sales Debit Note','Purchase Invoice','Purchase Return','Purchase Credit Note','Purchase Debit Note')))
+ SELECT t.*,json_extract(p.result,'$.calculation.netMinor') documentNetMinor,json_extract(p.result,'$.calculation.taxMinor') documentTaxMinor,json_extract(p.result,'$.calculation.totalMinor') documentTotalMinor,json_extract(p.result,'$.original') original FROM taxdocs t LEFT JOIN p_doc p ON t.source='P' AND p.tenant=? AND p.id=t.id ORDER BY t.date,t.source,t.id`,params=[...args(a.tenant,q.to),q.from,a.tenant];
+ const details=sqlPage(db,sql,params,q.page,all),sums=db.rows('SELECT COALESCE(SUM(inputMinor),0) input,COALESCE(SUM(outputMinor),0) output,COALESCE(SUM(CASE WHEN documentTaxMinor IS NOT NULL AND documentTaxMinor<>inputMinor+outputMinor THEN 1 ELSE 0 END),0) sourceDifferences FROM ('+sql+')',...params)[0];ok(sums.input===inputMinor&&sums.output===outputMinor,'VAT ledger source reconciliation failed');
+ return {report:'vat',...meta,rows:rows.filter(r=>r.control==='tax'),inputMinor,outputMinor,netMinor:safe(outputMinor-inputMinor),details,sourceDifferences:sums.sourceDifferences,filingVerified:false};}
+ const c=cashMovements(db,a,q,rows),classification=cashClassification(c.movements,state),priorCash=prior?cashMovements(db,a,comparative.query,prior):null,priorClassification=priorCash?cashClassification(priorCash.movements,state):null;
+ const selected=q.cashScope==='comparative'&&priorClassification?priorClassification.rows:classification.rows;const page=all?{rows:selected,count:selected.length,page:1,pages:1}:paginate(selected,q.page);
+ const {rows:discard,...classifiedSummary}=classification;
+ return {report:'cash',...meta,rows:c.cash,opening:c.opening,closing:c.closing,net:c.net,receipts:sum(c.movements.filter(r=>r.netMinor>0),r=>r.netMinor),payments:-sum(c.movements.filter(r=>r.netMinor<0),r=>r.netMinor),internalTransfers:c.movements.filter(r=>r.nonCashLines===0&&r.cashDebit===r.cashCredit).length,movements:page,cashScope:q.cashScope==='comparative'&&priorClassification?'comparative':'current',...classifiedSummary,priorCash:priorCash?{opening:priorCash.opening,closing:priorCash.closing,net:priorCash.net,categories:priorClassification.categories,openingAdjustment:priorClassification.openingAdjustment,unclassifiedCount:priorClassification.unclassifiedCount,unclassifiedReceipts:priorClassification.unclassifiedReceipts,unclassifiedPayments:priorClassification.unclassifiedPayments}:null};
 }
 export function accountingPage(db,a,company,input,all=false){
  const q=accountingInput(input,company),rows=allAccounts(db,a,q),metrics=summary(rows),restricted=new Set(db.rows('SELECT account FROM h_payroll_control WHERE tenant=? UNION SELECT account FROM h_claim_control WHERE tenant=? UNION SELECT account FROM a_asset_control WHERE tenant=?',a.tenant,a.tenant,a.tenant).map(r=>r.account)),accounts=rows.map(({code,name,root,control,active})=>({code,name,root,control,active,manualAllowed:active===1&&['ordinary','cash','bank'].includes(control)&&!restricted.has(code)}));let data;
  if(q.tab==='chart'){const filtered=rows.filter(r=>(!q.root||r.root===q.root)&&(!q.query||r.label.toLowerCase().includes(q.query.toLowerCase())));data=all?{rows:filtered,count:filtered.length,page:1,pages:1}:paginate(filtered,q.page);}
  else if(q.tab==='journals')data=journals(db,a,q,all);
  else if(q.tab==='ledger')data=accountLedger(db,a,q,rows,all);
- else if(q.tab==='reports')data=reports(db,a,q,rows,metrics,all);
+ else if(q.tab==='reports')data=reports(db,a,q,rows,metrics,all,reportingState(db,a,q.from,q.to));
+ else if(q.tab==='presentation'){const r=reportingState(db,a,q.from,q.to);data={policy:r.policy,mappings:r.mappings,cashRevisionCount:r.cash.length};}
  else data={rows:rows.filter(r=>r.debit||r.credit||r.openingMinor).slice(0,10),recent:journals(db,a,{...q,query:'',page:1}).rows.slice(0,5)};
  return {query:q,accounts,metrics,data};
 }

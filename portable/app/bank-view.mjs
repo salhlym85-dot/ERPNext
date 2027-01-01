@@ -1,3 +1,4 @@
+import {bankBalanceView} from './bank-balance.mjs';
 // Bank records are imported evidence, not accounting postings. Suggestions
 // rank real unallocated ledger legs; the user explicitly approves amounts.
 const ok=(v,m)=>{if(!v)throw Error(m);},iso=v=>typeof v==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(v)&&Number.isFinite(Date.parse(v))&&new Date(Date.parse(v)).toISOString().slice(0,10)===v;
@@ -14,7 +15,7 @@ export function bankDirectory(db,a,company,v,all=false){
  const sp=[...params(a),q.account,q.from,q.to],stat=activeSQL+' SELECT * FROM statements WHERE account=? AND date>=? AND date<=?',leg=activeSQL+' SELECT * FROM legs WHERE account=? AND date>=? AND date<=? AND remainingMinor>0';
  const summary=db.rows('SELECT COUNT(*) count,COALESCE(SUM(CASE WHEN status=\'Reconciled\' THEN 1 ELSE 0 END),0) reconciled,COALESCE(SUM(remainingMinor),0) remainingMinor FROM ('+stat+')',...sp)[0],unmatched=db.rows('SELECT COUNT(*) unmatchedLegs,COALESCE(SUM(remainingMinor),0) unmatchedLegMinor FROM ('+leg+')',...sp)[0];
  const filter=" AND (?='All' OR status=?) AND (?='' OR instr(lower(reference),lower(?))>0 OR instr(lower(description),lower(?))>0 OR instr(lower(id),lower(?))>0)";
- return {accounts,query:q,summary:{...summary,...unmatched},statements:boundedPage(db,stat+filter+' ORDER BY date DESC,id DESC',[...sp,q.status,q.status,...Array(4).fill(q.query)],q.page,all),legs:boundedPage(db,leg+' ORDER BY date DESC,leg DESC',sp,q.legPage,all)};
+ return {accounts,query:q,balance:bankBalanceView(db,a,q.account,q.from,q.to),summary:{...summary,...unmatched},statements:boundedPage(db,stat+filter+' ORDER BY date DESC,id DESC',[...sp,q.status,q.status,...Array(4).fill(q.query)],q.page,all),legs:boundedPage(db,leg+' ORDER BY date DESC,leg DESC',sp,q.legPage,all)};
 }
 export function bankStatementDetail(db,a,v){
  ok(v&&Object.keys(v).every(k=>['id','query','page'].includes(k))&&typeof v.id==='string'&&/^BT-\d{8}$/.test(v.id)&&typeof(v.query??'')==='string'&&(v.query??'').length<=120&&Number.isSafeInteger(v.page??1)&&(v.page??1)>0,'Invalid bank detail');

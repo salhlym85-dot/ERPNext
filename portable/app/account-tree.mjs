@@ -28,6 +28,9 @@ export function reviseAccountGroup(db,a,v,created=new Date().toISOString()){
   const state=accountTreeState(db,a),by=new Map(state.groups.map(g=>[g.group_id,g])),parent=v.parent?by.get(v.parent):null;
   ok(!v.parent||parent?.active===1&&parent.root===v.root,'Invalid account group parent');
   const path=new Set(v.group?[v.group]:[]);let p=parent;while(p){ok(!path.has(p.group_id)&&path.size<12,'Account group hierarchy cycle or depth');path.add(p.group_id);p=p.parent?by.get(p.parent):null;}
+  if(!v.group)ok(path.size<12,'Account group hierarchy cycle or depth');
+  // Moving a group moves its entire subtree, not just its own depth.
+  if(v.group){let frontier=[v.group],depth=0;const visited=new Set();while(frontier.length){ok(path.size+depth<=12,'Account group hierarchy cycle or depth');for(const id of frontier){ok(!visited.has(id),'Account group hierarchy cycle or depth');visited.add(id);}frontier=state.groups.filter(g=>frontier.includes(g.parent)).map(g=>g.group_id);depth++;}}
   ok(!state.groups.some(g=>g.group_id!==v.group&&g.root===v.root&&g.parent===v.parent&&g.name===v.name&&g.active===1&&v.active),'Duplicate account group name');
   if(!v.active)ok(!state.groups.some(g=>g.parent===v.group&&g.active===1)&&!state.assignments.some(x=>x.group_id===v.group),'Move child groups and accounts before deactivating');
   const id=next(db,a,'g_group_event','GRV-'),group=v.group??'GR-'+id.slice(4);
