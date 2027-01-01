@@ -14,12 +14,13 @@ export function homeProjection(state,input={},now=Date.now()){
  const docs=[...state.documents,...state.commercial].filter(d=>{const v=kinds[d.kind];return d.channel!=='POS'&&v&&(v==='purchases'||v==='purchaseOrders'?purchases:sales);});
  const list=rows=>rows.sort((a,b)=>String(b.created).localeCompare(String(a.created))||b.id.localeCompare(a.id)).map(r=>({id:r.id,kind:r.kind,date:r.date,party:r.party.name??'',totalMinor:r.totalMinor,view:kinds[r.kind]}));
  if(input.query!==undefined){const q=normalize(input.query);if(q.length<2)throw Error('Invalid home query');const results=list(docs.filter(r=>normalize([r.id,r.party.name,r.kind,r.date].join(' ')).includes(q))),projects=[...(state.manufacturingSearch??[]),...(state.rentalSearch??[]),...(state.assetSearch??[]),...(state.projectSearch??[])].filter(r=>normalize([r.id,r.party.name,r.date].join(' ')).includes(q)).map(r=>({...r,party:r.party.name}));return {results:[...projects,...results].slice(0,12)};}
+ const compact=state.homeCompact?.scope===scope?state.homeCompact:null;
  const filtered=docs.filter(r=>(!from||r.date>=from)&&(!to||r.date<=to)),salesInvoices=filtered.filter(r=>r.kind==='Sales Invoice'),purchaseInvoices=filtered.filter(r=>r.kind==='Purchase Invoice');
  const cards=[];const pos=permit('pos')&&(['owner','accountant','sales'].includes(state.user.role)),posTotals=(state.posHome??[]).filter(d=>(!from||d.date>=from)&&(!to||d.date<=to));if(pos)cards.push({view:'pos',label:'مبيعات نقطة البيع',count:posTotals.reduce((n,r)=>n+r.count,0),amountMinor:safeSum(posTotals.map(x=>({totalMinor:x.amountMinor})))});
- if(sales){cards.push({view:'sales',label:'فواتير المبيعات',count:salesInvoices.length,amountMinor:safeSum(salesInvoices)});cards.push({view:'quotes',label:'عروض غير محوّلة',count:filtered.filter(r=>r.kind==='Quotation'&&!r.linkedOrder).length});}
- if(purchases)cards.push({view:'purchases',label:'فواتير المشتريات',count:purchaseInvoices.length,amountMinor:safeSum(purchaseInvoices)});
- if(inventory)cards.push({view:'inventory',label:'الأصناف',count:state.items.length,catalog:true});
- if(contacts)cards.push({view:'contacts',label:'الجهات',count:state.parties.length,catalog:true});
+ if(sales){cards.push({view:'sales',label:'فواتير المبيعات',count:compact?compact.sales:salesInvoices.length,amountMinor:compact?compact.salesAmount:safeSum(salesInvoices)});cards.push({view:'quotes',label:'عروض غير محوّلة',count:compact?compact.quotes:filtered.filter(r=>r.kind==='Quotation'&&!r.linkedOrder).length});}
+ if(purchases)cards.push({view:'purchases',label:'فواتير المشتريات',count:compact?compact.purchases:purchaseInvoices.length,amountMinor:compact?compact.purchasesAmount:safeSum(purchaseInvoices)});
+ if(inventory)cards.push({view:'inventory',label:'الأصناف',count:compact?compact.items:state.items.length,catalog:true});
+ if(contacts)cards.push({view:'contacts',label:'الجهات',count:compact?compact.parties:state.parties.length,catalog:true});
  if(permit('hr')&&!Array.isArray(profile?.branchCodes)&&state.hrHome)cards.push({view:'hr',label:'الموظفون على رأس العمل',count:state.hrHome.active,catalog:true});
  if(financial&&permit('payroll')&&!Array.isArray(profile?.branchCodes)&&state.payrollHome?.scope===scope)cards.push({view:'payroll',label:'صافي مسيرات الرواتب',count:state.payrollHome.count,amountMinor:state.payrollHome.amountMinor});
  if(financial&&permit('expenses')&&!Array.isArray(profile?.branchCodes)&&state.expenseHome?.scope===scope)cards.push({view:'expenses',label:state.expenseHome.claimsVisible?'صافي المصروفات':'صافي المصروفات المباشرة',amountMinor:state.expenseHome.amountMinor});
@@ -29,6 +30,6 @@ export function homeProjection(state,input={},now=Date.now()){
  if(financial&&permit('manufacturing')&&!Array.isArray(profile?.branchCodes)&&state.manufacturingHome)cards.push({view:'manufacturing',label:'أوامر الإنتاج النشطة',count:state.manufacturingHome.active,catalog:true});
  if(state.approvalsHome)cards.push({view:'approvals',label:'بانتظار الموافقة',count:state.approvalsHome.count,catalog:true});
  if(accounting)cards.push({view:'accounting',label:'حسابات بحركة',count:state.ledger.length,catalog:true});
- const {items,parties,warehouses,documents,commercial,ledger,stocks,chart,journals,reservations,inventoryCounts,accounts,posHome,expenseHome,hrHome,payrollHome,projectHome,assetHome,rentalHome,manufacturingHome,approvalsHome,...base}=state;
+ const {items,parties,warehouses,documents,commercial,ledger,stocks,chart,journals,reservations,inventoryCounts,accounts,posHome,expenseHome,hrHome,payrollHome,projectHome,assetHome,rentalHome,manufacturingHome,approvalsHome,homeCompact,...base}=state;
  return {...base,home:{scope,from,to,cards,recent:list(filtered).slice(0,6)},items:[],parties:[],warehouses:[],documents:[],commercial:[],ledger:[],stocks:[],chart:[],journals:[],reservations:[],inventoryCounts:[],accounts:[]};
 }
