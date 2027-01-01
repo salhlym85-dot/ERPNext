@@ -25,7 +25,7 @@ with sync_playwright() as p:
  page.get_by_role('button',name='معاينة المستند',exact=True).click();f=page.frame_locator('.inventory-preview-card iframe');expect(f.get_by_role('heading',name='محضر جرد وتسوية مخزنية')).to_be_visible()
  page.locator('.document-preview-toolbar').get_by_role('button',name='+',exact=True).click();expect(page.locator('.document-preview-toolbar small')).to_have_text('125%')
  page.get_by_role('button',name='توسيع',exact=True).click();expect(page.locator('.inventory-preview-card.preview-expanded')).to_be_visible();page.get_by_role('button',name='إغلاق التوسيع',exact=True).press('Escape')
- page.set_viewport_size({'width':390,'height':844});assert page.evaluate('document.documentElement.scrollWidth<=innerWidth');page.set_viewport_size({'width':1440,'height':950})
+ page.evaluate('window.scrollTo(0,0)');page.screenshot(path='/tmp/next-inventory-workbench-desktop.png');page.set_viewport_size({'width':390,'height':844});assert page.evaluate('document.documentElement.scrollWidth<=innerWidth');page.screenshot(path='/tmp/next-inventory-workbench-mobile.png');page.set_viewport_size({'width':1440,'height':950})
  page.get_by_role('button',name='إغلاق المعاينة',exact=True).click()
  with ctx.expect_page() as pop:page.get_by_role('button',name='معاينة وطباعة').click()
  cp=pop.value;cp.wait_for_load_state();expect(cp.get_by_text('محضر جرد وتسوية مخزنية',exact=False)).to_be_visible();cp.pdf(path='/tmp/next-inventory-count.pdf',prefer_css_page_size=True,print_background=True);cp.close()
