@@ -9,12 +9,12 @@ const statuses=['All','Open','Settled','Credit','Physical'];
 function sum(rows,key){let n=0;for(const r of rows){const v=r[key]??0;ok(Number.isSafeInteger(v)&&Number.isSafeInteger(n+v),'Sales total exceeds exact range');n+=v;}return n;}
 function status(r){return r.outstanding===null?'Physical':r.outstanding<0?'Credit':r.outstanding>0?'Open':'Settled';}
 export function salesListInput(v,purchase=false){
- ok(v&&Object.keys(v).length===6&&['kind','status','query','from','to','page'].every(k=>Object.hasOwn(v,k))&&(purchase?purchaseTypes:types).includes(v.kind)&&statuses.includes(v.status)&&typeof v.query==='string'&&v.query.length<=120&&typeof v.from==='string'&&typeof v.to==='string'&&(!v.from||iso(v.from))&&(!v.to||iso(v.to))&&(!v.from||!v.to||v.from<=v.to)&&Number.isSafeInteger(v.page)&&v.page>=1&&v.page<=100000,'Invalid sales list query');
+ ok(v&&Object.keys(v).length===6+(Object.hasOwn(v,'party')?1:0)&&(!Object.hasOwn(v,'party')||typeof v.party==='string'&&v.party.length<=96)&&['kind','status','query','from','to','page'].every(k=>Object.hasOwn(v,k))&&(purchase?purchaseTypes:types).includes(v.kind)&&statuses.includes(v.status)&&typeof v.query==='string'&&v.query.length<=120&&typeof v.from==='string'&&typeof v.to==='string'&&(!v.from||iso(v.from))&&(!v.to||iso(v.to))&&(!v.from||!v.to||v.from<=v.to)&&Number.isSafeInteger(v.page)&&v.page>=1&&v.page<=100000,'Invalid sales list query');
  return v;
 }
 export function commercialSalesPage(state,v,purchase=false,pageSize=25,allRows=false){
  salesListInput(v,purchase);const kinds=purchase?purchaseTypes:types,prefix=purchase?'Purchase':'Sales';
- const q=normalize(v.query),all=state.documents.filter(x=>x.channel==='Commercial'&&kinds.includes(x.kind)&&(!v.from||x.date>=v.from)&&(!v.to||x.date<=v.to));
+ const q=normalize(v.query),all=state.documents.filter(x=>x.channel==='Commercial'&&kinds.includes(x.kind)&&(!v.party||x.party.code===v.party)&&(!v.from||x.date>=v.from)&&(!v.to||x.date<=v.to));
  const groupMatch=x=>v.kind==='All'||x.kind===v.kind||v.kind==='Adjustments'&&[prefix+' Credit Note',prefix+' Debit Note',prefix+' Return'].includes(x.kind)||v.kind==='Physical'&&[purchase?'Purchase Receipt':'Delivery Note',purchase?'Purchase Receipt Return':'Delivery Return'].includes(x.kind);
  const matching=all.filter(x=>groupMatch(x)&&(v.status==='All'||status(x)===v.status)&&normalize([x.id,x.kind,x.party.name,x.party.code,x.original].join(' ')).includes(q));
  const pages=Math.max(1,Math.ceil(matching.length/pageSize)),page=Math.min(v.page,pages);

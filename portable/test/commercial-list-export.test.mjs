@@ -19,3 +19,8 @@ test('commercial workflow filters retain all and only delivery or correction doc
  assert.deepEqual(commercialSalesPage({documents},v).salesPage.rows.map(x=>x.kind),['Delivery Note','Delivery Return']);
  assert.deepEqual(commercialSalesPage({documents},{...v,kind:'Adjustments'}).salesPage.rows.map(x=>x.kind),['Sales Credit Note','Sales Debit Note','Sales Return']);
 });
+test('exact customer drilldown excludes a different customer with a similar code',()=>{
+ const common={kind:'Sales Invoice',date,channel:'Commercial',totalMinor:10000,outstanding:10000},documents=[{...common,id:'SI-C1',party:{code:'C1',name:'Customer 1'}},{...common,id:'SI-C10',party:{code:'C10',name:'Customer 10'}}];
+ const q={kind:'All',status:'All',query:'',party:'C1',from:date,to:date,page:1};
+ const data=commercialSalesPage({documents},q,false,25,true);assert.deepEqual(data.salesPage.rows.map(r=>r.id),['SI-C1']);assert.equal(data.salesPage.metrics.invoices,10000);assert.doesNotMatch(commercialListCSV(data),/Customer 10/);
+});
