@@ -1,3 +1,4 @@
+import {reportsFor,REPORT_GROUPS} from './report-catalog.mjs';
 import {documentRegister} from './document-register.mjs';
 import {manufacturingDirectoryView,manufacturingDetailView,manufacturingLookups,manufacturingSourceRecord} from './manufacturing-view.mjs';
 import {rentalDirectoryView,rentalDetailView,rentalLookups} from './rental-view.mjs';
@@ -36,7 +37,7 @@ import {initializeCollaboration,sendInternalMessage,markInternalMessage,internal
 import {initializeSettings,settingsState,saveSettings,settingsHistory} from './settings-engine.mjs';
 import {initializePOSCarts,createPOSTable,createPOSCart,revisePOSCart,checkoutPOSCart,cancelPOSCart,dispatchPOSKitchen,POSCartState,POSKitchenRecord} from './pos-cart-engine.mjs';
 import {POSScreenPage,POSHomeTotals} from './pos-view.mjs';
-import {initializePOS,createPOSTerminal,setPOSPrice,openPOSShift,postPOSSale,postPOSRefund,closePOSShift,postPOSDrawer,postPOSSettlement,POSState,POSRecord,POSRefundQuote} from './pos-engine.mjs';
+import {initializePOS,createPOSTerminal,setPOSPrice,openPOSShift,postPOSSale,postPOSRefund,closePOSShift,postPOSDrawer,postPOSSettlement,POSState,POSRecord,POSRefundQuote,POSOperationalSummary} from './pos-engine.mjs';
 import {initializePosting,postReferencePhysicalFulfillment,postReferencePhysicalReturn,postReferenceFulfillmentBilling,postReferenceFulfillmentCredit,postReferenceAllocatedPayment,postReferenceCreditAllocation,postReferenceCreditRefund,postReferenceAdvance,postReferencePaymentReversal,referenceAdvanceBalance,postReferenceInvoice,postReferencePriceNote,postReferenceReceipt,postReferenceSupplierPayment,postReferenceStockEntry,postReferenceReturn,invoiceOutstanding,referenceReturnBalance} from '../src/reference-posting.mjs';
 import {initializeAccountingView,accountingPage,accountingDetail,protectedJournalSource} from './accounting-view.mjs';
 import {initializeAccounting,ensureReceiptClearingAccount,seedAccountingChart,addAccountingAccount,postGeneralJournal,readJournal,CORE_CHART} from './accounting-engine.mjs';
@@ -954,7 +955,7 @@ export function readWorkspaceAttendance(db,a,v){const auth=workspaceHRAuthority(
 function payrollReadOperation(a,op='payroll-read'){return !scopedBranch(a)&&hasModule(a,'payroll')&&a.roleProfile?.costs!==false&&(a.role==='owner'||!!a.roleProfile&&['accountant','viewer'].includes(a.role))&&(!a.roleProfile||a.roleProfile.operations.includes('payroll-read')&&a.roleProfile.operations.includes(op));}
 function payrollWriteOperation(a,op){return payrollReadOperation(a,op)&&['owner','accountant'].includes(a.role)&&(!a.entitlement?.managed||a.entitlement.canWrite!==false);}
 function workspacePayrollAuthority(a,c,op='payroll-read',write=false){actor(a);ok(write?payrollWriteOperation(a,op):payrollReadOperation(a,op),'Permission denied');const auth=accountingAuthority(a,c);return {...auth,role:a.role,payrollApprove:payrollWriteOperation(a,'payroll-post'),capabilities:[...auth.capabilities,'hr:read','payroll:post']};}
-export function workspacePayrollView(db,a,v){workspacePayrollAuthority(a,company(db,a),'payroll-read');const base=salesBase(db,a);return {...base,payroll:{...payrollList(db,a,v),capabilities:{prepare:payrollWriteOperation(a,'payroll-preview'),post:payrollWriteOperation(a,'payroll-post'),pay:payrollWriteOperation(a,'payroll-pay'),reverse:payrollWriteOperation(a,'payroll-pay-reverse'),void:payrollWriteOperation(a,'payroll-void'),print:payrollReadOperation(a,'print')}}};}
+export function workspacePayrollView(db,a,v,all=false){workspacePayrollAuthority(a,company(db,a),'payroll-read');const base=salesBase(db,a);return {...base,payroll:{...payrollList(db,a,v,all),capabilities:{prepare:payrollWriteOperation(a,'payroll-preview'),post:payrollWriteOperation(a,'payroll-post'),pay:payrollWriteOperation(a,'payroll-pay'),reverse:payrollWriteOperation(a,'payroll-pay-reverse'),void:payrollWriteOperation(a,'payroll-void'),print:payrollReadOperation(a,'print')}}};}
 export function workspacePayrollDetail(db,a,v){return payrollDetail(db,workspacePayrollAuthority(a,company(db,a)),v);}
 export function workspacePayrollSlip(db,a,v){return payrollSlip(db,workspacePayrollAuthority(a,company(db,a)),v);}
 export function workspacePayrollRoster(db,a,v){return payrollRoster(db,workspacePayrollAuthority(a,company(db,a),'payroll-preview'),v);}
@@ -1083,6 +1084,29 @@ export function workspaceDocumentsView(db,a,v,all=false){
  const base=salesBase(db,a);if(!base.company)return base;
  const scoped=branchScopedReadStore(db,a),scope={document:id=>unscoped||branchScopeAllows(a,businessDocumentBranches(scoped,a,id)),pos:id=>unscoped||branchScopeAllows(a,posDocumentBranches(scoped,a,id)),warehouse:id=>warehouseAllowedByBranch(db,a,id)};
  return {...base,documentRegister:documentRegister(db,a,v,cap,scope,all)};
+}
+// Virtual report hub. Explicitly derives the same access grants as source
+// views; no entitlement or role is implicitly expanded by the hub.
+export function workspaceReportDirectory(db,a){
+ actor(a);const op=p=>!a.roleProfile||a.roleProfile.operations.includes(p),f=financial(a),unscoped=!scopedBranch(a),costs=a.roleProfile?.costs!==false;
+ const sales=(f||a.role==='sales')&&hasModule(a,'sales'),purchasing=(f||a.role==='purchasing')&&hasModule(a,'purchasing'),accounting=f&&unscoped&&hasModule(a,'accounting')&&costs&&a.roleProfile?.profits!==false;
+ const caps={sales,purchasing,accounting,bank:f&&unscoped&&hasModule(a,'bank')&&costs&&op('bank-state'),payments:f&&(sales||purchasing),receivables:f&&sales,payables:f&&purchasing,inventory:hasModule(a,'inventory'),projects:projectScreenVisible(a),assets:assetScreenVisible(a),rental:rentalScreenVisible(a),manufacturing:manufacturingScreenVisible(a),pos:hasModule(a,'pos')&&(can(a,'sales')||can(a,'accounting'))&&op('pos-read'),expenses:f&&unscoped&&hasModule(a,'expenses'),claims:claimOperation(a,'claim-read'),hr:hrReadOperation(a,'hr-read'),attendance:hrReadOperation(a,'hr-read')&&hrReadOperation(a,'attendance-read'),payroll:payrollReadOperation(a)};
+ const base=salesBase(db,a),items=reportsFor(caps).map(r=>({...r,canPrint:op('print'),canExport:op('export')&&(['owner','accountant'].includes(a.role)||['hr','attendance','payroll'].includes(r.module))}));
+ ok(items.length,'Permission denied');
+ if(!base.company)return base;
+ const accounts=accounting?db.rows("SELECT code,name FROM g_account WHERE tenant=? ORDER BY code",a.tenant):[],banks=caps.bank?db.rows("SELECT code,name FROM g_account WHERE tenant=? AND root='Asset' AND control='bank' AND active=1 ORDER BY code",a.tenant):[],warehouses=caps.inventory?db.rows('SELECT code,name FROM w_warehouse WHERE tenant=? ORDER BY code',a.tenant).filter(w=>warehouseAllowedByBranch(db,a,w.code)):[];
+ const stockItems=caps.inventory?db.rows('SELECT code,name FROM w_item WHERE tenant=? AND stock=1 AND whole=1 ORDER BY code',a.tenant):[],terminals=caps.pos?reportPOSTerminals(db,a):[];
+ return {...base,reportDirectory:{items,groups:REPORT_GROUPS,accounts,banks,warehouses,stockItems,terminals}};
+}
+function reportPOSTerminals(db,a){
+ const admin=can(a,'accounting');return db.rows('SELECT id,number,input FROM ps_terminal WHERE tenant=? ORDER BY number',a.tenant).filter(t=>{const x=JSON.parse(t.input);return (admin||x.operators.includes(a.login))&&warehouseAllowedByBranch(db,a,x.warehouse);}).map(t=>({code:t.id,name:t.number+' · '+JSON.parse(t.input).name}));
+}
+export function workspacePOSShiftReport(db,a,v,all=false){
+ const auth=posAuthority(a);ok(hasModule(a,'pos')&&(!a.roleProfile||a.roleProfile.operations.includes('pos-read')),'Permission denied');ok(allKeys(v,['from','to','query','terminal','page'])&&typeof v.query==='string'&&v.query.length<=120&&typeof v.terminal==='string'&&Number.isSafeInteger(v.page)&&v.page>=1&&v.page<=100000,'Invalid POS report query');
+ const from=iso(v.from),to=iso(v.to);ok(from<=to,'Invalid POS report range');const visible=reportPOSTerminals(db,a);ok(!v.terminal||visible.some(t=>t.code===v.terminal),'Permission denied');const ids=JSON.stringify(v.terminal?[v.terminal]:visible.map(t=>t.code)),operator=can(a,'accounting')?'':a.login,q=v.query.trim();
+ const base=" FROM ps_shift s JOIN ps_terminal t ON t.tenant=s.tenant AND t.id=s.terminal WHERE s.tenant=? AND s.terminal IN(SELECT value FROM json_each(?)) AND (?='' OR s.operator=?) AND s.day BETWEEN ? AND ? AND (?='' OR instr(lower(s.id),lower(?))>0 OR instr(lower(s.operator),lower(?))>0 OR instr(lower(t.number),lower(?))>0 OR instr(lower(json_extract(t.input,'$.name')),lower(?))>0)",args=[a.tenant,ids,operator,operator,from,to,q,q,q,q,q],count=db.rows('SELECT COUNT(*) n'+base,...args)[0].n,pages=Math.max(1,Math.ceil(count/30)),page=Math.min(v.page,pages);
+ const rows=db.rows("SELECT s.*,t.number terminalNumber,json_extract(t.input,'$.name') terminalName"+base+' ORDER BY s.day DESC,s.id DESC'+(all?'':' LIMIT ? OFFSET ?'),...args,...(all?[]:[30,(page-1)*30])).map(s=>{const r=POSOperationalSummary(db,auth,s);return {id:s.id,day:s.day,operator:s.operator,terminal:s.terminalNumber+' · '+s.terminalName,closed:!!r.close,summary:r.summary};});
+ const matched='WITH shifts AS (SELECT s.id'+base+') ',amounts=db.rows(matched+"SELECT COALESCE((SELECT SUM(json_extract(x.result,'$.totalMinor')) FROM ps_sale x JOIN shifts s ON s.id=x.shift WHERE x.tenant=?),0) salesMinor,COALESCE((SELECT SUM(json_extract(x.result,'$.totalMinor')) FROM ps_refund x JOIN shifts s ON s.id=x.shift WHERE x.tenant=?),0) refundsMinor",...args,a.tenant,a.tenant)[0];ok([amounts.salesMinor,amounts.refundsMinor,amounts.salesMinor-amounts.refundsMinor].every(Number.isSafeInteger),'POS report amount limit');return {rows,count,page,pages,summary:{...amounts,netSalesMinor:amounts.salesMinor-amounts.refundsMinor}};
 }
 function rentalAuthority(a){need(a,'accounting');return {...a,capabilities:['rental:post']};}
 function rentalScreenVisible(a){return financial(a)&&(can(a,'accounting')||a.role==='viewer'&&!!a.roleProfile)&&hasModule(a,'rental')&&!scopedBranch(a)&&a.roleProfile?.costs!==false&&(!a.roleProfile||a.roleProfile.operations.includes('rental-read'));}

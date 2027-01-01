@@ -27,7 +27,7 @@ with sync_playwright() as pw:
  page.locator('#screen form button[type=submit]').first.click()
  expect(page.get_by_role('heading',name='مساحة العمل',exact=True)).to_be_visible();expect(page.get_by_text('تاريخ اليوم خارج الفترة المالية المفتوحة',exact=False)).to_be_visible()
  expect(page.locator('.rail')).to_be_hidden()
- expect(page.locator('.modulegrid .orb')).to_have_count(20);expect(page.locator('.modulegrid [data-view=payroll]')).to_be_visible();expect(page.locator('.modulegrid [data-view=assets]')).to_be_visible()
+ expect(page.locator('.modulegrid .orb')).to_have_count(21);expect(page.locator('.modulegrid [data-view=payroll]')).to_be_visible();expect(page.locator('.modulegrid [data-view=assets]')).to_be_visible()
  for width in [320,360,390,768,1024,1440]:
   page.set_viewport_size({'width':width,'height':850})
   assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'),f'launcher overflow at {width}'

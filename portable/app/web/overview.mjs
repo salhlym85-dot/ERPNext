@@ -6,7 +6,7 @@ export const modules = [
  ['sales','المبيعات',0],['pos','نقطة البيع',12],['quotes','عروض الأسعار',10],['salesOrders','أوامر البيع',6],
  ['purchases','المشتريات',3],['purchaseOrders','أوامر الشراء',7],
  ['inventory','المخزون',2],['contacts','العملاء والموردون',4],['payments','المدفوعات',1],
- ['accounting','المحاسبة',9],['expenses','المصروفات',8],['hr','الموارد البشرية',5],['payroll','الرواتب',1],['projects','المشاريع',13],['assets','الأصول الثابتة',14],['rental','تأجير المعدات',15],['manufacturing','التصنيع والإنتاج',16],['approvals','الموافقات والمراجعة',17],['documents','مركز المستندات',18],['settings','الإعدادات',11]
+ ['accounting','المحاسبة',9],['expenses','المصروفات',8],['hr','الموارد البشرية',5],['payroll','الرواتب',1],['projects','المشاريع',13],['assets','الأصول الثابتة',14],['rental','تأجير المعدات',15],['manufacturing','التصنيع والإنتاج',16],['approvals','الموافقات والمراجعة',17],['documents','مركز المستندات',18],['reports','مركز التقارير',19],['settings','الإعدادات',11]
 ];
 export function tradeStatus(row){
  if(row.kind==='Quotation')return row.linkedOrder?'تم التحويل':'غير محوّل';
@@ -28,6 +28,7 @@ const total=r=>r.calculation?.totalMinor;
 export function overview(view,s,money){
  const docs=k=>s.documents.filter(d=>d.kind===k&&(view!=='sales'||d.channel!=='POS'));
  const amount=(rows,key)=>money(sum(rows,key));
+ if(view==='reports'){const items=s.reportDirectory?.items??[];return [['التقارير المتاحة',items.length],['المجموعات',new Set(items.map(r=>r.group)).size],['قابلة للطباعة',items.filter(r=>r.canPrint).length],['قابلة للتصدير',items.filter(r=>r.canExport).length]];}
  if(view==='documents'){const q=s.documentRegister;return [['المستندات المطابقة',q?.count??0],['مجموعات متاحة',q?.available?.length??0],['قابلة للطباعة',q?.printableCount??0],['ملفات قابلة للتنزيل',q?.fileCount??0]];}
  if(view==='approvals'){const q=s.approvals?.counts??{};return [['المطالبات',q.claims??0],['الإجازات',q.leave??0],['المسيرات',q.payroll??0],['الإقفال',q.fiscal??0]];}
  if(view==='manufacturing'){const q=s.manufacturing?.summary??{};return [['قوائم المواد',q.boms??0],['أوامر قيد التنفيذ',q.inProgress??0],['مكتملة',q.completed??0],['التكلفة الفعلية',money(q.productionValueMinor??0)]];}
