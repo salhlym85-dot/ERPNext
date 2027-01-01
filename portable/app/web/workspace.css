@@ -781,3 +781,9 @@ body:not(.launcher) .content{padding-block:14px}
 .settings-view>.workspace-panel[hidden]{display:none!important}.settings-navigation [aria-current=page]{background:#885133;color:#fff;border-color:#885133}.settings-nav-shell{position:sticky;top:calc(var(--bar) + 8px);z-index:9}.settings-navigation{background:#f8f0e4;box-shadow:0 5px 15px #593a2614}.settings-view>.workspace-panel{min-width:0}
 
 .settings-navigation{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));align-items:stretch;gap:8px}.settings-nav-group{background:#fffcf6b3;border:1px solid #e5d7c4;border-radius:11px;padding:7px;min-width:0}.settings-nav-group>small{display:block;color:#80664f;font-weight:700;padding:3px 5px 7px}.settings-nav-items{display:grid;gap:4px}.settings-nav-items .btn{justify-content:start;text-align:start;width:100%;min-height:32px;font-size:12px;padding:5px 8px;white-space:normal;overflow-wrap:anywhere}@media(min-width:601px) and (max-width:1050px){.settings-navigation{grid-template-columns:repeat(3,minmax(0,1fr))}}@media(max-width:600px){.settings-navigation{display:block}.settings-nav-group{display:none}.settings-navigation .settings-mobile-navigation{display:block}}
+
+/* Large commercial master pickers keep the approved form geometry. */
+.commercial-master-picker{display:grid;gap:4px;min-width:0;width:100%}
+.commercial-master-picker input,.commercial-master-picker select{min-width:0;width:100%;max-width:100%}
+.commercial-master-picker .field-note{font-size:.75rem;min-height:1em;margin:0}
+.commercial-master-picker button{justify-self:start;font-size:.78rem;padding:3px 7px}

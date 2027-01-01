@@ -1463,14 +1463,28 @@ export function workspaceSalesTradeDetailSource(db,a,v,purchase=false){
  base.reservations=db.rows('SELECT id,order_id,date,event,result,invoice_doc FROM w_reservation WHERE tenant=? AND order_id=? ORDER BY rowid DESC',a.tenant,d.id).map(r=>({id:r.id,order:r.order_id,date:r.date,event:r.event,invoice:r.invoice_doc,...JSON.parse(r.result)}));
  return base;
 }
-export function workspaceSalesFormSource(db,a,purchase=false){
- salesActor(a,purchase);const base=salesBase(db,a);if(!base.company)return base;
- base.items=itemRows(db,a).map(r=>({code:r.code,name:r.name,stock:!!r.stock,wholeUnit:!!r.whole,warehouse:r.warehouse}));
- base.parties=db.rows("SELECT code,kind,name,vat,city FROM w_party WHERE tenant=? AND kind=? ORDER BY code",a.tenant,purchase?'Supplier':'Customer');
+export function workspaceSalesFormSource(db,a,purchase=false,selection={}){
+ salesActor(a,purchase);ok(selection&&typeof selection==='object'&&!Array.isArray(selection)&&Object.keys(selection).every(k=>['items','party'].includes(k))&&(!Object.hasOwn(selection,'items')||Array.isArray(selection.items)&&selection.items.length<=100&&selection.items.every(x=>typeof x==='string'&&x.length<=96&&x.length>0))&&(!Object.hasOwn(selection,'party')||typeof selection.party==='string'&&selection.party.length<=96),'Invalid commercial form selection');
+ const base=salesBase(db,a);if(!base.company)return base;
+ const rawItems=db.rows('SELECT code,name,stock,whole,warehouse FROM w_item WHERE tenant=? ORDER BY code LIMIT 101',a.tenant),kind=purchase?'Supplier':'Customer',rawParties=db.rows('SELECT code,kind,name,vat,city FROM w_party WHERE tenant=? AND kind=? ORDER BY code LIMIT 101',a.tenant,kind),itemLookup=rawItems.length>100,partyLookup=rawParties.length>100;
+ const items=itemLookup?rawItems.slice(0,100):rawItems,parties=partyLookup?rawParties.slice(0,100):rawParties;
+ const missing=[...new Set(selection.items??[])].filter(code=>!items.some(x=>x.code===code));if(missing.length)items.push(...db.rows('SELECT code,name,stock,whole,warehouse FROM w_item WHERE tenant=? AND code IN ('+missing.map(()=>'?').join(',')+') ORDER BY code',a.tenant,...missing));
+ if(selection.party&&!parties.some(x=>x.code===selection.party))parties.push(...db.rows('SELECT code,kind,name,vat,city FROM w_party WHERE tenant=? AND kind=? AND code=?',a.tenant,kind,selection.party));
+ base.items=items.map(r=>({code:r.code,name:r.name,stock:!!r.stock,wholeUnit:!!r.whole,warehouse:r.warehouse}));base.parties=parties;
+ if(itemLookup)base.itemLookup=true;if(partyLookup)base.partyLookup=true;
  base.warehouses=db.rows('SELECT code,name FROM w_warehouse WHERE tenant=? ORDER BY code',a.tenant);
  base.salesBranches=branchDirectory(db,{...a,capabilities:['branch:read']}).branches.filter(b=>b.active&&branchScopeAllows(a,[b.code])).map(b=>({code:b.code,name:b.nameAr||b.nameEn}));
  const printed=companyPrintProfile(db,a.tenant);base.printDefaults=printed?{quoteValidityDays:printed.quoteValidityDays,quotation:printed.quotation,salesOrder:printed.salesOrder,purchaseOrder:printed.purchaseOrder,invoice:printed.invoice}:null;
  return base;
+}
+export function workspaceCommercialMasterLookup(db,a,v,purchase=false){
+ salesActor(a,purchase);ok(allKeys(v,['type','query','page'])&&['item','party'].includes(v.type)&&typeof v.query==='string'&&v.query.length<=120&&Number.isSafeInteger(v.page)&&v.page>=1&&v.page<=100000,'Invalid commercial master lookup');
+ const item=v.type==='item',kind=purchase?'Supplier':'Customer',params=item?[a.tenant]:[a.tenant,kind],fields=item?'code,name,stock,whole,warehouse':'code,kind,name,vat,city',from=item?' FROM w_item WHERE tenant=?':' FROM w_party WHERE tenant=? AND kind=?',raw="code||' '||name",q=normalizeSearch(v.query),size=50,sort=' ORDER BY code';
+ const map=list=>item?list.map(r=>({code:r.code,name:r.name,stock:!!r.stock,wholeUnit:!!r.whole,warehouse:scopedBranch(a)&&r.warehouse&&!warehouseAllowedByBranch(db,a,r.warehouse)?'':r.warehouse})):list;
+ let rows,total,page,pages;const unsafe=q&&db.rows('SELECT 1'+from+' AND '+sqlUnsupportedSearch(raw)+' LIMIT 1',...params).length;
+ if(unsafe){const candidates=db.rows('SELECT '+fields+from+' AND (instr('+sqlSearchKey(raw)+',?)>0 OR '+sqlUnsupportedSearch(raw)+')'+sort,...params,q).filter(r=>normalizeSearch(r.code+' '+r.name).includes(q));total=candidates.length;pages=Math.max(1,Math.ceil(total/size));page=Math.min(v.page,pages);rows=candidates.slice((page-1)*size,page*size);}
+ else{const where=from+(q?' AND instr('+sqlSearchKey(raw)+',?)>0':''),bound=q?[...params,q]:params,probe=q?db.rows('SELECT '+fields+where+sort+' LIMIT ?',...bound,size+1):null;if(probe&&probe.length<=size){total=probe.length;page=pages=1;rows=probe;}else{total=db.rows('SELECT COUNT(*) n'+where,...bound)[0].n;pages=Math.max(1,Math.ceil(total/size));page=Math.min(v.page,pages);rows=probe&&page===1?probe.slice(0,size):db.rows('SELECT '+fields+where+sort+' LIMIT ? OFFSET ?',...bound,size,(page-1)*size);}}
+ return {rows:map(rows),total,page,pages};
 }
 // Minimal records for the launcher; never hydrate invoice lines, journal
 // detail, outstanding balances, stock queues or fulfillment history here.
