@@ -303,8 +303,9 @@ function allocationMeta(db,a,v,creditMode){
  ok(m&&m.party_code===v.party&&m.party_kind===(v.direction==='Receive'?'Customer':'Supplier'),'Invalid allocation party');
  return m;
 }
-function paymentAllocationAuthority(db,a,c,v,creditMode){
- const auth=authority(db,a,c),partyOf=i=>meta(db,a,i)?.party_code;
+function paymentAllocationAuthority(db,a,c,v,creditMode,{legacy=false}={}){
+ // Allocations only resolve fiscal references, parties and authorized cash/bank accounts.
+ const auth=authority(db,a,c,legacy?null:[]),partyOf=i=>meta(db,a,i)?.party_code;
  if(creditMode)return {...auth,capabilities:[...auth.capabilities,'credit:allocate'],partyOf};
  const ac=db.rows('SELECT * FROM g_account WHERE tenant=? AND code=?',a.tenant,v.account)[0];
  ok(ac&&ac.active===1&&ac.root==='Asset'&&['cash','bank'].includes(ac.control),'Invalid authorized payment account');
@@ -313,13 +314,13 @@ function paymentAllocationAuthority(db,a,c,v,creditMode){
 function paymentAllocationCommand(id,v,creditMode){
  return {id,date:v.date,direction:v.direction,party:v.party,allocations:v.allocations,...(creditMode?{credit:v.credit}:{amountMinor:v.amountMinor})};
 }
-function issueAllocation(db,a,v,creditMode,pos=false){
+function issueAllocation(db,a,v,creditMode,pos=false,{legacy=false}={}){
  paymentAllocationInput(v,creditMode);need(a,creditMode?'return':v.direction==='Receive'?'receipt':'supplierPayment');
  ok(pos||!/^pos-(pay|credit-allocate|settlement):/.test(v.requestId),'Reserved POS payment request');
  return db.transaction(()=>{
   const c=company(db,a),m=allocationMeta(db,a,v,creditMode);if(!pos)guardCommercialSettlement(db,a,v.requestId,[...v.allocations.map(x=>x.invoice),...(creditMode?[v.credit]:[])]);
   const alloc=allocate(db,a,v.requestId,v,creditMode?'CA':v.direction==='Receive'?'RC':'PV',v.date,pos);
-  const result=(creditMode?postReferenceCreditAllocation:postReferenceAllocatedPayment)(nested(db),paymentAllocationAuthority(db,a,c,v,creditMode),paymentAllocationCommand(alloc.id,v,creditMode));
+  const result=(creditMode?postReferenceCreditAllocation:postReferenceAllocatedPayment)(nested(db),paymentAllocationAuthority(db,a,c,v,creditMode,{legacy}),paymentAllocationCommand(alloc.id,v,creditMode));
   record(db,a,v.requestId,alloc,JSON.parse(m.party_json),JSON.parse(m.company_json),[],creditMode?'credit.allocate':'payment.allocate');
   return result;
  });
@@ -332,13 +333,13 @@ function refundMeta(db,a,v){
  const m=meta(db,a,v.allocations.map(x=>x.credit).sort()[0]);
  ok(m&&m.party_code===v.party&&m.party_kind===(v.direction==='Pay'?'Customer':'Supplier'),'Invalid refund party');return m;
 }
-function refundAuthority(db,a,c,v){const auth=paymentAllocationAuthority(db,a,c,v,false);return {...auth,capabilities:[...auth.capabilities,'credit:refund']};}
-export function issueCreditRefund(db,a,v,pos=false){
+function refundAuthority(db,a,c,v,options={}){const auth=paymentAllocationAuthority(db,a,c,v,false,options);return {...auth,capabilities:[...auth.capabilities,'credit:refund']};}
+export function issueCreditRefund(db,a,v,pos=false,{legacy=false}={}){
  need(a,'return');refundInput(v);ok(pos||!/^pos-(refund|settlement):/.test(v.requestId),'Reserved POS refund request');
  return db.transaction(()=>{
   if(!pos)guardCommercialSettlement(db,a,v.requestId,v.allocations.map(x=>x.credit),'Use POS refund flow for POS credits');
   const c=company(db,a),m=refundMeta(db,a,v),alloc=allocate(db,a,v.requestId,v,'RF',v.date,pos);
-  const result=postReferenceCreditRefund(nested(db),refundAuthority(db,a,c,v),paymentAllocationCommand(alloc.id,v,false));
+  const result=postReferenceCreditRefund(nested(db),refundAuthority(db,a,c,v,{legacy}),paymentAllocationCommand(alloc.id,v,false));
   record(db,a,v.requestId,alloc,JSON.parse(m.party_json),JSON.parse(m.company_json),[],'credit.refund');return result;
  });
 }
@@ -346,14 +347,14 @@ function advanceInput(v){
  ok(allKeys(v,['requestId','date','direction','party','account','amountMinor'])&&['Receive','Pay'].includes(v.direction)&&Number.isSafeInteger(v.amountMinor)&&v.amountMinor>0,'Invalid advance input');
  code(v.requestId);code(v.party);code(v.account);iso(v.date);
 }
-function advanceAuthority(db,a,c,v){const auth=paymentAllocationAuthority(db,a,c,v,false);return {...auth,capabilities:[...auth.capabilities,'advance:post']};}
+function advanceAuthority(db,a,c,v,options={}){const auth=paymentAllocationAuthority(db,a,c,v,false,options);return {...auth,capabilities:[...auth.capabilities,'advance:post']};}
 function advanceCommand(id,v){return {id,date:v.date,direction:v.direction,party:v.party,amountMinor:v.amountMinor};}
-export function issueAdvance(db,a,v){
+export function issueAdvance(db,a,v,{legacy=false}={}){
  advanceInput(v);need(a,v.direction==='Receive'?'receipt':'supplierPayment');
  return db.transaction(()=>{
   const c=company(db,a),party=db.rows('SELECT * FROM w_party WHERE tenant=? AND code=? AND kind=?',a.tenant,v.party,v.direction==='Receive'?'Customer':'Supplier')[0];ok(party,'Unknown advance contact');
   const alloc=allocate(db,a,v.requestId,v,'ADV',v.date);
-  const result=postReferenceAdvance(nested(db),advanceAuthority(db,a,c,v),advanceCommand(alloc.id,v));
+  const result=postReferenceAdvance(nested(db),advanceAuthority(db,a,c,v,{legacy}),advanceCommand(alloc.id,v));
   record(db,a,v.requestId,alloc,party,c,[],'advance.post');return result;
  });
 }
@@ -387,8 +388,8 @@ export function issuePaymentReversal(db,a,v){
   record(db,a,v.requestId,alloc,JSON.parse(m.party_json),JSON.parse(m.company_json),[],'payment.reverse');return r;
  });
 }
-export function issueAllocatedPayment(db,a,v){return issueAllocation(db,a,v,false);}
-export function issueCreditAllocation(db,a,v){return issueAllocation(db,a,v,true);}
+export function issueAllocatedPayment(db,a,v,options={}){return issueAllocation(db,a,v,false,false,options);}
+export function issueCreditAllocation(db,a,v,options={}){return issueAllocation(db,a,v,true,false,options);}
 const PRICE_NOTES=['Sales Credit Note','Sales Debit Note','Purchase Credit Note','Purchase Debit Note'];
 function priceNoteInput(v){
  ok(allKeys(v,['requestId','original','date','direction','lines','reason'])&&['Credit','Debit'].includes(v.direction)&&Array.isArray(v.lines)&&v.lines.length>0&&v.lines.length<=100&&v.lines.every(l=>allKeys(l,['originalLineIndex','netMinor'])&&Number.isInteger(l.originalLineIndex)&&l.originalLineIndex>=0&&Number.isSafeInteger(l.netMinor)&&l.netMinor>0),'Invalid price adjustment input');
