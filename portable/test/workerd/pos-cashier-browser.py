@@ -33,6 +33,6 @@ with sync_playwright() as p:
  row=page.locator('tr').filter(has_text=receipt);row.get_by_role('button',name='فتح',exact=True).click();expect(page.get_by_role('heading',name='تحصيل المبلغ الآجل')).to_be_visible()
  collect=page.get_by_role('button',name='تسجيل التحصيل');f=collect.locator('xpath=ancestor::form');expect(f.locator('input[name=amount]')).to_have_value('6.50');f.locator('select[name=method]').select_option('MADA');f.locator('input[name=reason]').fill('Browser payment');collect.click();expect(page.get_by_role('heading',name='تحصيل المبلغ الآجل')).to_have_count(0)
  page.get_by_role('button',name='الورديات والصندوق').click();expect(page.get_by_role('heading',name='مصالحة الوردية')).to_be_visible();expect(page.get_by_role('heading',name='تحصيل وصرف الأرصدة')).to_be_visible()
- page.screenshot(path='/tmp/next-pos-shifts-desktop.png',full_page=True)
- page.set_viewport_size({'width':390,'height':844});assert page.evaluate('document.documentElement.scrollWidth<=innerWidth');page.screenshot(path='/tmp/next-pos-shifts-mobile.png',full_page=True)
+ page.evaluate('scrollTo(0,0)');page.screenshot(path='/tmp/next-pos-shifts-desktop.png',full_page=True)
+ page.set_viewport_size({'width':390,'height':844});page.evaluate('scrollTo(0,0)');assert page.evaluate('document.documentElement.scrollWidth<=innerWidth');page.screenshot(path='/tmp/next-pos-shifts-mobile.png',full_page=True)
  assert not errors,errors;b.close();print('CHROMIUM PASS: cashier supervisor approval, reload draft, mixed cash+credit, refund and collection, two layouts')

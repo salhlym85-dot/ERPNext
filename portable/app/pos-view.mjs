@@ -18,7 +18,7 @@ export function POSScreenPage(db,a,query){
  const recent=db.rows('SELECT s.* FROM ps_shift s WHERE '+visible+' ORDER BY s.id DESC LIMIT 25',...args);
  const shifts=[...new Map([...active,...recent].map(s=>[s.id,s])).values()].sort((a,b)=>a.id.localeCompare(b.id));
  const shiftIds=JSON.stringify(shifts.map(s=>s.id)),activeIds=JSON.stringify(active.map(s=>s.id));
- const redact=t=>{const v=json(t.input);return {id:t.id,number:t.number,input:JSON.stringify({name:v.name,warehouse:v.warehouse,customer:v.customer,taxInclusive:v.taxInclusive,methods:v.methods.map(m=>({method:m.method,kind:m.kind}))})};};
+ const redact=t=>{const v=json(t.input);return {id:t.id,number:t.number,input:JSON.stringify({name:v.name,warehouse:v.warehouse,customer:v.customer,taxInclusive:v.taxInclusive,receiptWidthMm:v.receiptWidthMm??80,methods:v.methods.map(m=>({method:m.method,kind:m.kind}))})};};
  const redactResult=r=>{if(admin)return r;const v=json(r.result);return {...r,result:JSON.stringify({...v,payments:v.payments.map(({account,...p})=>p)})};};
  const where=visible+" AND (?='' OR instr(lower(x.id),?)>0 OR instr(lower(s.id),?)>0 OR instr(lower(x.created),?)>0 OR instr(lower(COALESCE(json_extract(x.result,'$.party'),'')),?)>0)";
  const history=(table,count)=>db.rows('SELECT '+(count?'COUNT(*) n':'x.*')+' FROM '+table+' x JOIN ps_shift s ON s.tenant=x.tenant AND s.id=x.shift WHERE '+where+(count?'':' ORDER BY x.id DESC LIMIT 25 OFFSET ?'),...historyArgs,q,q,q,q,q,...(count?[]:[offset]));

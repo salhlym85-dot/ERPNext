@@ -111,5 +111,5 @@ export function POSCartState(db,a){
 export function POSKitchenRecord(db,a,id){
  authorize(a,'pos:operate');const row=read(db,a,'ps_kitchen','id',id);if(!row)return null;
  const c=state(db,a,row.cart,{manage:true,closed:true}),s=POSCartShift(db,a,c.row.shift,true,true),v=JSON.parse(row.result),table=c.row.table_id?read(db,a,'ps_table','id',c.row.table_id):null;
- return {id:row.id,cart:row.cart,revision:row.revision,kind:row.kind,terminal:s.t.row.number,table:table?.number??'Takeaway',day:s.s.day,reason:row.kind==='Cancel'?JSON.parse(row.input).reason:null,changes:v.changes.map(x=>({...x,name:read(db,a,'w_item','code',x.item)?.name??x.item}))};
+ return {id:row.id,cart:row.cart,revision:row.revision,kind:row.kind,paperMm:s.t.input.receiptWidthMm??80,terminal:s.t.row.number,table:table?.number??'Takeaway',day:s.s.day,reason:row.kind==='Cancel'?JSON.parse(row.input).reason:null,changes:v.changes.map(x=>({...x,name:read(db,a,'w_item','code',x.item)?.name??x.item}))};
 }

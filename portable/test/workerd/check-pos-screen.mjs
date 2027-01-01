@@ -25,7 +25,7 @@ else {
  const info=JSON.parse(sale.result),next=await data('pos-screen',{page:1});assert.equal(next.pos.tables[0].occupied,false);assert.equal(next.pos.carts.length,0);assert.equal(next.pos.sales.length,1);assert.equal((await data('pos-detail',{id:info.sale})).totalMinor,1150);
 }
 // A second till isolates cashier and tests one-time supervisor verification.
-const t2=(await data('pos-terminal',{requestId:'term2',number:'T2',name:'كاشير 2',warehouse:'MAIN',customer:'WALK',taxInclusive:true,operators:['poscashier'],methods:[{method:'CASH',kind:'Cash',account:'1102'},{method:'MADA',kind:'Electronic',account:'1105'},{method:'CREDIT',kind:'Credit',account:null}]})).result;
+const t2=(await data('pos-terminal',{requestId:'term2',number:'T2',name:'كاشير 2',warehouse:'MAIN',customer:'WALK',taxInclusive:true,receiptWidthMm:58,operators:['poscashier'],methods:[{method:'CASH',kind:'Cash',account:'1102'},{method:'MADA',kind:'Electronic',account:'1105'},{method:'CREDIT',kind:'Credit',account:null}]})).result;
 await data('pos-price',{requestId:'price2',terminal:t2.id,item:'MEAL',date,priceMinor:1150});
 const t2Table=(await data('pos-table',{requestId:'table2',terminal:t2.id,number:'02',name:'طاولة 2',kitchenRequired:true})).result;
 const s2=(await data('pos-open',{requestId:'shift2',terminal:t2.id,date,openingCashMinor:0},cashier)).result;
@@ -55,6 +55,6 @@ assert.equal((await data('pos-detail',{id:receipt},cashier)).accountBalanceMinor
 const filtered=await data('pos-screen',{page:1,terminal:t2.id,query:receipt},cashier);assert.equal(filtered.pos.saleCount,1);assert.equal(filtered.pos.sales[0].id,receipt);assert.equal(filtered.pos.shifts[0].summary.expectedCashMinor,500);assert.equal(filtered.pos.shifts[0].summary.collectionMinor,650);
 assert.equal((await req('pos-detail',{id:receipt},foreign)).status,403);assert.equal((await req('pos-screen',{page:1,terminal:t2.id},foreign)).status,403);
 if(process.env.NEXT_BROWSER_PROOF==='1'){const r=await promisify(execFile)('python3',[join(here,'pos-cashier-browser.py'),String(await mf.ready).replace('0.0.0.0','127.0.0.1')],{env:{...process.env,NEXT_POS_KEY:key,NEXT_CASHIER_KEY:cashierKey},timeout:150000});console.log(r.stdout);}
-const archive=await data('export',undefined);assert.equal(archive.payload.schemaVersion,44);await data('restore',archive,foreign);assert.equal((await data('pos-detail',{id:receipt},foreign)).accountBalanceMinor,0);
+const archive=await data('export',undefined);assert.equal(archive.payload.schemaVersion,45);await data('restore',archive,foreign);assert.equal((await data('pos-detail',{id:receipt},foreign)).accountBalanceMinor,0);
 console.log('PASS: actual separate POS workspace, 100 checkout retries once, credit settlement, supervisor auth and archive restore');
 }finally{await mf?.dispose();rmSync(root,{recursive:true,force:true});}
