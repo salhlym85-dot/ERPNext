@@ -1,6 +1,6 @@
 from ui_nav import open_rail_module
 """Cross-screen visual evidence, authenticated with real isolated Worker data."""
-import os,sys,json
+import os,sys,json,re
 from pathlib import Path
 from playwright.sync_api import sync_playwright,expect
 url=sys.argv[1].rstrip('/')
@@ -25,6 +25,13 @@ with sync_playwright() as pw:
     assert f['height']<=f['baseline']+12,(name,width,f)
     assert all(c['left']>=-1 and c['right']<=width+1 and c['height']>=40 for c in f['controls']),(name,width,f)
    result['filterForms']=filters
+  if os.getenv('NEXT_TOUCH_PROOF') and width<=760:
+   buttons=page.evaluate("""()=>[...document.querySelectorAll('.wordmark,.commercial-register-table tbody button,.document-related button,.commercial-quick-preview button,.document-preview-toolbar>button,.document-preview-head>button')].filter(b=>b.getClientRects().length&&!b.disabled).map(b=>({name:b.innerText.trim()||b.getAttribute('aria-label'),width:b.getBoundingClientRect().width,height:b.getBoundingClientRect().height,toolbar:b.matches('.document-preview-toolbar>button,.document-preview-head>button')}))""")
+   assert all(b['height']>=39 and (not b['toolbar'] or (b['width']>=43 and b['height']>=43)) for b in buttons),(name,width,buttons)
+   result['touchTargets']=buttons
+   compact=page.evaluate("""()=>[...document.querySelectorAll('.commercial-register-table td .actions .btn')].filter(b=>b.getClientRects().length).map(b=>({name:b.innerText.trim(),height:b.getBoundingClientRect().height,clipped:b.scrollWidth>b.clientWidth+1}))""")
+   assert all(b['height']<=49 and not b['clipped'] for b in compact),(name,width,compact)
+   result['compactActions']=compact
   print(name,width,result['scrollWidth'],len(result['buttons']),len(result['brokenImgs']),flush=True)
  def go(v):
   page.set_viewport_size({'width':1440,'height':900})
@@ -56,9 +63,24 @@ with sync_playwright() as pw:
  expect(page.locator('.document-workbench')).to_have_attribute('data-document-id',invoice_id)
  payrow.get_by_role('button',name='فتح',exact=True).click();expect(page.get_by_role('heading',name='تفاصيل السند · '+payid,exact=True)).to_be_visible()
  go('sales');page.locator('#screen tbody tr').first.get_by_role('button',name='فتح',exact=True).click();expect(page.get_by_role('heading',name=invoice_id,exact=True)).to_be_visible()
- for w in [1440,390]:capture('sales-detail',w)
+ for w in [1440,390,320]:capture('sales-detail',w)
+ if os.getenv('NEXT_TOUCH_PROOF'):
+  # Real mobile preview actions, not only target dimensions.
+  toolbar=page.locator('.document-preview-toolbar');area=page.locator('.document-preview-area');side=page.locator('.document-preview-card')
+  toolbar.get_by_role('button',name='+',exact=True).click();expect(area).to_have_attribute('data-zoom','125')
+  toolbar.get_by_role('button',name='−',exact=True).click();expect(area).to_have_attribute('data-zoom','100')
+  toolbar.get_by_role('button',name='توسيع',exact=True).click();expect(side).to_have_class(re.compile(r'preview-expanded'))
+  capture('sales-preview-expanded',320)
+  toolbar.get_by_role('button',name='إغلاق التوسيع',exact=True).click();expect(side).not_to_have_class(re.compile(r'preview-expanded'))
+  toolbar.get_by_role('button',name='ملاءمة',exact=True).click();expect(area).to_have_attribute('data-zoom','100')
+  go('sales');page.set_viewport_size({'width':320,'height':844})
+  quick=page.locator('.commercial-quick-preview');expect(quick).to_be_visible();quick.get_by_role('button',name='إغلاق المعاينة',exact=True).click();expect(quick).to_be_hidden()
+  page.get_by_role('button',name='إظهار المعاينة',exact=True).click();expect(quick).to_be_visible()
+  quick.get_by_role('button',name='معاينة المستند',exact=True).click();expect(quick.locator('iframe')).to_be_visible()
+  quick.get_by_role('button',name='فتح السجل',exact=True).click();expect(page.get_by_role('heading',name=invoice_id,exact=True)).to_be_visible()
+  print('PASS: 320px actual preview zoom, expansion, close, reopen and linked record navigation',flush=True)
  page.set_viewport_size({'width':1440,'height':900});go('sales');page.get_by_role('button',name='فاتورة جديدة').click()
- for w in [1440,390]:capture('sales-form',w)
+ for w in [1440,390,320]:capture('sales-form',w)
  for width in [390,320]:
   page.set_viewport_size({'width':width,'height':844});line=page.locator('.invoice-line-table tbody tr').first
   for field in ['item','quantity','unitPrice','warehouse']:
