@@ -1,7 +1,7 @@
 import test from 'node:test';import assert from 'node:assert/strict';
 import {nodeStore} from '../src/node-store.mjs';
 import {createRecoveryKeyFile,readRecoveryKeyFile,encryptMonthlyArchive,decryptMonthlyArchive,answerBackupChallenge,digest} from '../app/web/monthly-backup-crypto.mjs';
-import {configureMonthlyBackup,createBackupChallenge,backupPlan,nextMonthlyTime,runMonthlyBackup,storeVaultArtifact,vaultHistory,readVaultArtifact} from '../app/monthly-backup-engine.mjs';
+import {configureMonthlyBackup,createBackupChallenge,backupPlan,nextMonthlyTime,runMonthlyBackup,storeVaultArtifact,vaultHistory,readVaultArtifact,VAULT_BUDGET} from '../app/monthly-backup-engine.mjs';
 const tenant='WS-11111111-1111-4111-8111-111111111111',a={tenant,role:'owner',login:'owner'},pass='synthetic-recovery-password-123';
 const now=Date.parse('2027-01-15T12:00:00Z'),due=Date.parse('2027-02-01T00:00:00+03:00');
 test('monthly backup uses a public key only, exact ciphertext, retry, date and safe recovery',async()=>{
@@ -29,3 +29,5 @@ test('monthly backup uses a public key only, exact ciphertext, retry, date and s
  await configureMonthlyBackup(source,a,{requestId:'pause',expectedRevision:1,enabled:false,spki:k.spki,keyId:k.keyId},due);assert.equal(nextMonthlyTime(source,tenant,due),null);assert.equal(vaultHistory(vault,tenant).artifacts.length,1);
  }finally{source.close();vault.close();}
 });
+
+test('vault capacity retains at least twelve maximum-size encrypted v2 monthly slots with safe staging headroom',()=>{const maxEncrypted=Math.ceil((32*1024*1024+65536)*4/3)+1024*1024;assert.ok(12*maxEncrypted<=VAULT_BUDGET);assert.ok(VAULT_BUDGET+2*maxEncrypted<1024*1024*1024);});

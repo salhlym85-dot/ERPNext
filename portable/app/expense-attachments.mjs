@@ -28,7 +28,7 @@ export async function prepareEvidence(v){const bytes=evidence(v);return {bytes:b
 export async function prepareExpenseAttachment(v){ok(exact(v,['requestId','kind','source','name','mime','data'])&&id(v.requestId)&&id(v.source)&&['direct','claim'].includes(v.kind),'Invalid attachment request');return {...v,...await prepareEvidence(v)};}
 export function storeExpenseAttachment(db,a,v){const prior=db.rows('SELECT * FROM e_attachment WHERE tenant=? AND request=?',a.tenant,v.requestId)[0];if(prior){ok(prior.source_kind===v.kind&&prior.source_id===v.source&&prior.name===v.name&&prior.mime===v.mime&&prior.data===v.data,'Duplicate attachment request conflict');return {row:meta(prior),replayed:true};}
  const existing=db.rows('SELECT * FROM e_attachment WHERE tenant=? AND source_kind=? AND source_id=? AND sha256=?',a.tenant,v.kind,v.source,v.sha256)[0];if(existing){ok(existing.data===v.data,'Invalid attachment digest collision');return {row:meta(existing),replayed:true};}
- const used=db.rows('SELECT used FROM w_archive_capacity WHERE tenant=?',a.tenant)[0]?.used??0;ok(used+v.data.length+4096<=BUSINESS_BUDGET-2*1024*1024,'Workspace archive capacity reserved for financial records');
+ const used=db.rows('SELECT stream_used used FROM w_archive_capacity WHERE tenant=?',a.tenant)[0]?.used??0;ok(used+v.data.length+4096<=BUSINESS_BUDGET-2*1024*1024,'Workspace archive capacity reserved for financial records');
  const newId='AT-'+crypto.randomUUID(),created=new Date().toISOString();
  db.run('INSERT INTO e_attachment VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',a.tenant,newId,v.kind,v.source,v.requestId,v.name,v.mime,v.bytes,v.sha256,v.data,a.login,created);return {row:meta(expenseAttachmentRead(db,a,newId)),replayed:false};
 }
@@ -38,9 +38,10 @@ export async function verifyExpenseArchiveAttachments(archive){
  const groups=[archive?.data?.e_attachment,archive?.data?.h_employee_attachment];if(groups.every(rows=>rows===undefined))return;
  for(let i=0;i<groups.length;i++){const rows=groups[i];if(rows===undefined)continue;ok(Array.isArray(rows)&&rows.length<=100000,'Invalid attachment archive');
  for(const r of rows){ok(r&&id(r.id)&&id(r.request)&&id(r.actor)&&(i===0?id(r.source_id)&&['direct','claim'].includes(r.source_kind):id(r.employee)&&['Identity','Contract','Certificate','Other'].includes(r.kind))&&typeof r.sha256==='string'&&/^[a-f0-9]{64}$/.test(r.sha256),'Invalid attachment archive metadata');await attachmentBytes(r);}}
- verifiedArchives.set(archive,JSON.stringify(groups));
+ // Keep immutable string references rather than serializing every large attachment again.
+ verifiedArchives.set(archive,groups.map(rows=>rows===undefined?undefined:rows.map(r=>({...r}))));
 }
 export function requireExpenseArchiveProof(archive){
  const groups=[archive?.data?.e_attachment,archive?.data?.h_employee_attachment];if(!groups.some(rows=>rows?.length))return;
- ok(verifiedArchives.get(archive)===JSON.stringify(groups),'Invalid or unverified attachment archive');
+ const proof=verifiedArchives.get(archive);ok(proof&&groups.every((rows,i)=>rows===undefined?proof[i]===undefined:Array.isArray(proof[i])&&rows.length===proof[i].length&&rows.every((r,j)=>r&&Object.keys(r).length===Object.keys(proof[i][j]).length&&Object.keys(r).every(k=>Object.hasOwn(proof[i][j],k)&&r[k]===proof[i][j][k]))),'Invalid or unverified attachment archive');
 }

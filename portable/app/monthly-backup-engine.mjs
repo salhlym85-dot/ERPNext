@@ -1,5 +1,7 @@
 import {nextFiscalPreparationTime} from './fiscal-preparation.mjs';
 import {publicBackupKey,encryptMonthlyArchive,parseMonthlyEnvelope,digest,slotOK,MONTHLY_MAX} from './web/monthly-backup-crypto.mjs';
+import {monthlyStreamHeader,STREAM_MONTHLY_FORMAT} from './web/archive-stream-crypto.mjs';
+import {decodeArchiveFrames,STREAM_REPLAY_LIMIT} from './web/archive-stream-file.mjs';
 // Backup keys and schedule metadata are operational, not part of fiscal
 // snapshots. Archived business tables are exported by the existing engine.
 // Each tenant's encrypted vault has a separate Durable Object identity.
@@ -12,7 +14,11 @@ const dayAt=ms=>new Date(ms+10800000).toISOString().slice(0,10);
 const nextMonth=m=>{const [y,n]=m.split('-').map(Number);return new Date(Date.UTC(y,n,1)).toISOString().slice(0,7);};
 const previousMonth=m=>{const [y,n]=m.split('-').map(Number);return new Date(Date.UTC(y,n-2,1)).toISOString().slice(0,7);};
 const due=m=>Date.parse(nextMonth(m)+'-01T00:00:00+03:00');
-const RETRY_MS=30*60000,VAULT_BUDGET=384*1024*1024,CHUNK=192*1024;
+// A full year of maximum-size 30 MiB business archives fits within one
+// free SQLite Durable Object, with working space for one staged copy.
+// Account-wide free quotas still apply; never delete fiscal backups.
+const RETRY_MS=30*60000,CHUNK=192*1024;
+export const VAULT_BUDGET=576*1024*1024;
 function owner(a){ok(a?.role==='owner'&&tenantOK(a.tenant),'Permission denied');}
 function initialize(db){
  db.run("CREATE TABLE IF NOT EXISTS w_monthly_backup_config(tenant TEXT NOT NULL,revision INTEGER NOT NULL,request TEXT NOT NULL,actor TEXT NOT NULL,enabled INTEGER NOT NULL CHECK(enabled IN(0,1)),spki TEXT NOT NULL,key_id TEXT NOT NULL,start_month TEXT NOT NULL,created TEXT NOT NULL,PRIMARY KEY(tenant,revision),UNIQUE(tenant,request)) STRICT");
@@ -58,9 +64,13 @@ function initializeVault(db,tenant){ok(tenantOK(tenant),'Invalid backup tenant')
  db.run('CREATE TABLE IF NOT EXISTS backup_vault_artifact(slot TEXT PRIMARY KEY,key_id TEXT NOT NULL,captured TEXT NOT NULL,bytes INTEGER NOT NULL,sha TEXT NOT NULL,parts INTEGER NOT NULL) STRICT');
  db.run('CREATE TABLE IF NOT EXISTS backup_vault_chunk(slot TEXT NOT NULL,part INTEGER NOT NULL,data TEXT NOT NULL,PRIMARY KEY(slot,part),FOREIGN KEY(slot) REFERENCES backup_vault_artifact(slot)) STRICT');
  for(const table of ['backup_vault_identity','backup_vault_artifact','backup_vault_chunk'])for(const verb of ['UPDATE','DELETE'])db.run('CREATE TRIGGER IF NOT EXISTS '+table+'_'+verb.toLowerCase()+' BEFORE '+verb+' ON '+table+" BEGIN SELECT RAISE(ABORT,'Immutable backup vault'); END");
+ db.run('CREATE TABLE IF NOT EXISTS backup_vault_stream_artifact(slot TEXT PRIMARY KEY,archive_id TEXT NOT NULL,FOREIGN KEY(slot) REFERENCES backup_vault_artifact(slot)) STRICT');
+ db.run('CREATE TABLE IF NOT EXISTS backup_vault_stream_stage(slot TEXT PRIMARY KEY,archive_id TEXT NOT NULL,lease TEXT NOT NULL,expires INTEGER NOT NULL) STRICT');
+ db.run('CREATE TABLE IF NOT EXISTS backup_vault_stream_part(slot TEXT NOT NULL,part INTEGER NOT NULL,data TEXT NOT NULL,PRIMARY KEY(slot,part),FOREIGN KEY(slot) REFERENCES backup_vault_stream_stage(slot)) STRICT');
+ for(const verb of ['UPDATE','DELETE'])db.run('CREATE TRIGGER IF NOT EXISTS backup_vault_stream_artifact_'+verb.toLowerCase()+' BEFORE '+verb+" ON backup_vault_stream_artifact BEGIN SELECT RAISE(ABORT,'Immutable backup vault'); END");
  const prior=db.rows('SELECT tenant FROM backup_vault_identity');ok(prior.length===0||prior.length===1&&prior[0].tenant===tenant,'Permission denied');if(!prior.length)db.run('INSERT INTO backup_vault_identity VALUES(?)',tenant);
 }
-export function vaultHistory(db,tenant){initializeVault(db,tenant);const artifacts=db.rows('SELECT * FROM backup_vault_artifact ORDER BY captured DESC,slot DESC'),usedBytes=artifacts.reduce((n,r)=>n+r.bytes,0);return {artifacts,usedBytes,budgetBytes:VAULT_BUDGET,warning:usedBytes>=VAULT_BUDGET*.8};}
+export function vaultHistory(db,tenant){initializeVault(db,tenant);const artifacts=db.rows("SELECT a.*,CASE WHEN s.slot IS NULL THEN 'v1' ELSE 'v2' END format FROM backup_vault_artifact a LEFT JOIN backup_vault_stream_artifact s ON s.slot=a.slot ORDER BY a.captured DESC,a.slot DESC"),usedBytes=artifacts.reduce((n,r)=>n+r.bytes,0);return {artifacts,usedBytes,budgetBytes:VAULT_BUDGET,warning:usedBytes>=VAULT_BUDGET*.8};}
 export async function storeVaultArtifact(db,tenant,raw){
  initializeVault(db,tenant);const v=parseMonthlyEnvelope(raw);ok(v.meta.tenant===tenant,'Permission denied');const sha=await digest(raw);
  return db.transaction(()=>{const prior=db.rows('SELECT * FROM backup_vault_artifact WHERE slot=?',v.meta.slot)[0];if(prior)return {...prior,replayed:true};
@@ -75,7 +85,7 @@ export async function readVaultArtifact(db,tenant,slot){
  const chunks=db.rows('SELECT part,data FROM backup_vault_chunk WHERE slot=? ORDER BY part',slot);ok(chunks.length===row.parts&&chunks.every((r,i)=>r.part===i),'Backup vault integrity failed');const raw=chunks.map(r=>r.data).join('');
  ok(raw.length===row.bytes&&await digest(raw)===row.sha,'Backup vault integrity failed');return raw;
 }
-export async function runMonthlyBackup(db,tenant,vault,exportRaw,now=Date.now(),baseline=false){
+export async function runMonthlyBackup(db,tenant,vault,exportRaw,now=Date.now(),baseline=false,exportStream=null){
  const c=config(db,tenant);if(!c?.enabled)return {state:'Disabled'};
  const slot=baseline?'baseline-'+dayAt(now):previousMonth(monthAt(now));if(!baseline&&slot<c.start_month)return {state:'NotDue'};
  const prior=db.rows('SELECT * FROM w_monthly_backup_status WHERE tenant=? AND slot=?',tenant,slot)[0];
@@ -84,7 +94,34 @@ export async function runMonthlyBackup(db,tenant,vault,exportRaw,now=Date.now(),
  const attempted=new Date(now).toISOString(),update=(state,sha,message)=>db.run('INSERT INTO w_monthly_backup_status VALUES(?,?,?,?,?,?) ON CONFLICT(tenant,slot) DO UPDATE SET state=excluded.state,attempted=excluded.attempted,sha=excluded.sha,message=excluded.message WHERE w_monthly_backup_status.state!=\'Stored\' OR excluded.state=\'Stored\'',tenant,slot,state,attempted,sha,message);
  try{
   const history=await vault.history();let artifact=history.artifacts.find(r=>r.slot===slot);
-  if(!artifact){const raw=await exportRaw(),encrypted=await encryptMonthlyArchive(raw,c.spki,{tenant,slot,capturedAt:attempted,keyId:c.key_id});artifact=await vault.store(encrypted);}
+  if(!artifact){const metadata={tenant,slot,capturedAt:attempted,keyId:c.key_id};if(exportStream){artifact=await exportStream(c.spki,metadata,vault);}else{const raw=await exportRaw(),encrypted=await encryptMonthlyArchive(raw,c.spki,metadata);artifact=await vault.store(encrypted);}}
   ok(artifact.slot===slot&&/^[a-f0-9]{64}$/.test(artifact.sha),'Backup vault integrity failed');update('Stored',artifact.sha,null);return {state:'Stored',slot,artifact};
  }catch(e){update('Failed',null,e.message==='Backup vault capacity reached'?'Backup vault capacity reached':'Backup capture could not be verified');return {state:'Failed',slot};}
+}
+
+// Streamed encrypted monthly artifacts are staged in a separate temporary
+// vault table. Only an intact ordered ciphertext sequence ending at the expected
+// terminator is atomically published. Actual AEAD verification occurs with
+// the recovery key; the vault server never has a private key.
+const STREAM_VAULT_MAX=Math.ceil((STREAM_REPLAY_LIMIT+65536)*4/3)+1024*1024;
+async function* bodyBytes(body){const r=body.getReader();try{for(;;){const p=await r.read();if(p.done)break;yield p.value;}}finally{try{await r.cancel();}catch{}r.releaseLock();}}
+const checkEncryptedFrame=(f,part)=>{ok(exact(f,['kind','index','data'])&&f.index===part-1&&['data','final'].includes(f.kind)&&typeof f.data==='string'&&f.data.length>0&&f.data.length<=Math.ceil((CHUNK+16)/3)*4&&/^[A-Za-z0-9+/]*={0,2}$/.test(f.data),'Invalid backup stream frame');if(f.kind==='final')ok(f.data.length<=172,'Invalid backup terminator');};
+const chainDigest=(prior,line)=>digest(prior+'\n'+line);
+function clearStreamStage(db,slot){db.run('DELETE FROM backup_vault_stream_part WHERE slot=?',slot);db.run('DELETE FROM backup_vault_stream_stage WHERE slot=?',slot);}
+export async function storeVaultStream(db,tenant,body,now=Date.now()){
+ initializeVault(db,tenant);ok(body&&typeof body.getReader==='function','Invalid backup stream body');const iter=decodeArchiveFrames(bodyBytes(body))[Symbol.asyncIterator]();let slot,lease,started=false;let count=0,total=0,sha='0'.repeat(64),last=false,meta;
+ try{const first=await iter.next();ok(!first.done&&exact(first.value,['kind','meta'])&&first.value.kind==='header','Missing backup stream header');monthlyStreamHeader(first.value.meta);ok(first.value.meta.meta.tenant===tenant,'Permission denied');meta=first.value.meta;slot=meta.meta.slot;lease=crypto.randomUUID();
+ const prior=db.transaction(()=>{const existing=db.rows('SELECT * FROM backup_vault_artifact WHERE slot=?',slot)[0];if(existing)return existing;for(const old of db.rows('SELECT slot,expires FROM backup_vault_stream_stage')){ok(old.expires<=now,'Backup capture already in progress');clearStreamStage(db,old.slot);}db.run('INSERT INTO backup_vault_stream_stage VALUES(?,?,?,?)',slot,meta.archiveId,lease,now+5*60000);return null;});if(prior)return {...prior,replayed:true};started=true;
+ const push=async f=>{const line=JSON.stringify(f)+'\n';sha=await chainDigest(sha,line);total+=line.length;ok(total<=STREAM_VAULT_MAX,'Invalid backup stream size');db.transaction(()=>{const q=db.rows('SELECT lease FROM backup_vault_stream_stage WHERE slot=?',slot)[0];ok(q?.lease===lease,'Backup capture lease lost');const used=db.rows('SELECT COALESCE(SUM(bytes),0) n FROM backup_vault_artifact')[0].n;ok(used+total<=VAULT_BUDGET,'Backup vault capacity reached');db.run('INSERT INTO backup_vault_stream_part VALUES(?,?,?)',slot,count,line);});count++;};
+ await push(first.value);for(;;){const next=await iter.next();if(next.done)break;ok(!last,'Unexpected backup data after terminator');checkEncryptedFrame(next.value,count);last=next.value.kind==='final';await push(next.value);}
+ ok(last&&count>=3,'Incomplete backup stream');return db.transaction(()=>{const q=db.rows('SELECT lease FROM backup_vault_stream_stage WHERE slot=?',slot)[0];ok(q?.lease===lease,'Backup capture lease lost');const used=db.rows('SELECT COALESCE(SUM(bytes),0) n FROM backup_vault_artifact')[0].n;ok(used+total<=VAULT_BUDGET,'Backup vault capacity reached');db.run('INSERT INTO backup_vault_artifact VALUES(?,?,?,?,?,?)',slot,meta.meta.keyId,meta.meta.capturedAt,total,sha,count);db.run('INSERT INTO backup_vault_stream_artifact VALUES(?,?)',slot,meta.archiveId);db.run('INSERT INTO backup_vault_chunk SELECT slot,part,data FROM backup_vault_stream_part WHERE slot=? ORDER BY part',slot);clearStreamStage(db,slot);return {...db.rows('SELECT * FROM backup_vault_artifact WHERE slot=?',slot)[0],format:'v2',replayed:false};});
+ }catch(e){if(started)db.transaction(()=>{if(db.rows('SELECT lease FROM backup_vault_stream_stage WHERE slot=?',slot)[0]?.lease===lease)clearStreamStage(db,slot);});throw e;}finally{await iter.return?.();}
+}
+export async function readVaultArtifactBody(db,tenant,slot){
+ initializeVault(db,tenant);ok(slotOK(slot),'Invalid backup slot');const row=db.rows('SELECT * FROM backup_vault_artifact WHERE slot=?',slot)[0];if(!row)return null;
+ if(!db.rows('SELECT 1 FROM backup_vault_stream_artifact WHERE slot=?',slot).length)return {body:await readVaultArtifact(db,tenant,slot),format:'v1'};
+ let sha='0'.repeat(64),size=0;const get=i=>{const p=db.rows('SELECT data FROM backup_vault_chunk WHERE slot=? AND part=?',slot,i)[0];ok(p,'Backup vault integrity failed');return p.data;};
+ // Verify the immutable chunks without buffering the complete file.
+ for(let i=0;i<row.parts;i++){const text=get(i);size+=text.length;sha=await chainDigest(sha,text);}ok(size===row.bytes&&sha===row.sha,'Backup vault integrity failed');
+ let i=0;const enc=new TextEncoder(),body=new ReadableStream({pull(controller){if(i===row.parts){controller.close();return;}try{controller.enqueue(enc.encode(get(i++)));}catch(e){controller.error(e);}}});return {body,format:'v2'};
 }

@@ -3,7 +3,7 @@
 // The caller supplies explicitly approved rates and deductions.
 import {calculatePayroll,payrollMonth} from './payroll-calculation.mjs';
 import {employeeAt,employeeDirectory} from './hr-engine.mjs';
-import {BUSINESS_BUDGET} from './archive-capacity.mjs';
+import {LEGACY_BUSINESS_BUDGET as BUSINESS_BUDGET} from './archive-capacity.mjs';
 import {postGeneralJournal,readJournal} from './accounting-engine.mjs';
 const ok=(v,m)=>{if(!v)throw Error(m);};
 const key=v=>typeof v==='string'&&/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,95}$/.test(v);
