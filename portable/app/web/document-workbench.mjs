@@ -21,7 +21,7 @@ export function mountDocumentWorkbench({root,d,panel,E,add,btn,section,table,mon
  function selectRecord(r,focus=true){
   shown=r;onPreview(r.id);previewName.textContent=r.id;toolbar.replaceChildren();frameArea.replaceChildren();
   if(operation('print')){
-   const iframe=E('iframe');iframe.title='معاينة '+r.id;iframe.setAttribute('sandbox','');iframe.src='/api/commercial-preview/'+encodeURIComponent(r.id);iframe.loading='lazy';frameArea.append(iframe);
+   const iframe=E('iframe');iframe.title='معاينة '+r.id;iframe.setAttribute('sandbox','');iframe.src='/api/commercial-preview/'+encodeURIComponent(r.id);iframe.loading='eager';frameArea.append(iframe);
    toolbar.append(btn('فتح والطباعة',()=>window.open('/api/print/'+encodeURIComponent(r.id),'_blank','noopener')));
   }else frameArea.append(E('p','المعاينة الطباعية غير متاحة وفق صلاحيات الحساب.'));
   const target=commercialRecordRoute(r.kind);
