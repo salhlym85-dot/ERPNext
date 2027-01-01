@@ -508,7 +508,7 @@ export class OperationalWorkspace extends DurableObject{
    if(path==='/trade-invoice')return result(issueAttributedWorkspaceDocument(db,actor,'trade-invoice',input));
    if(path==='/print'){
     const html=workspacePrint(db,actor,input.id);
-    return html?new Response(html,{headers:{...HEADERS,'Content-Type':'text/html; charset=utf-8','Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'"}}):notFound();
+    return html?new Response(html,{headers:{...HEADERS,'Content-Type':'text/html; charset=utf-8','Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; font-src 'self'; base-uri 'none'; frame-ancestors 'none'"}}):notFound();
    }
    if(path.startsWith('/stream-export-')||path.startsWith('/stream-restore-')){
     if(actor.role!=='owner')return err('Permission denied',403);
@@ -555,7 +555,7 @@ export default {async fetch(r,env){
  if(env.NEXT_APP_MODE!==MODE)return err('Workspace is not enabled',503);
  const path=new URL(r.url).pathname,method=r.method;
  if(path==='/api/version'&&method==='GET')return asset(env,r,'/version.json');
- if(method==='GET'&&(/^\/assets\/erpnext\/(?:css\/(?:next_login|next_login_transition|sumou_native_desk|next_internal_desk)\.css|js\/(?:next_login|next_login_transition)\.js|images\/next-theme\/[A-Za-z0-9_.-]+\.(?:svg|ttf))$/.test(path)||/^\/(?:developer\.js|inventory-screen\.mjs|pos-screen\.mjs|accounting-screen\.mjs|payment-screen\.mjs|expense-screen\.mjs|hr-screen\.mjs|payroll-screen\.mjs|settings-screen\.mjs|project-screen\.mjs|asset-screen\.mjs|rental-screen\.mjs|manufacturing-screen\.mjs|approvals-screen\.mjs|documents-screen\.mjs|reports-screen\.mjs|monthly-backup-crypto\.mjs|backup-folder\.mjs|bank-screen\.mjs|workspace\.css|workspace\.js|overview\.mjs|action-icons\.mjs|collaboration-panel\.mjs|access\.css|archive-crypto\.mjs|archive-stream-(?:client|crypto|file)\.mjs|restore-client\.mjs|submission-state\.mjs|login\.js|transition\.js|reference\.css|dunes\.svg|NotoSansArabic-(?:Regular|Bold)\.ttf|icon(?:[0-9]|10|11|12|13|14|15|16|17|18|19|20|21)\.svg)$/.test(path)))return asset(env,r,path,true);
+ if(method==='GET'&&(/^\/assets\/erpnext\/(?:css\/(?:next_login|next_login_transition|sumou_native_desk|next_internal_desk)\.css|js\/(?:next_login|next_login_transition)\.js|images\/next-theme\/[A-Za-z0-9_.-]+\.(?:svg|ttf))$/.test(path)||/^\/(?:developer\.js|quotation\.mjs|inventory-screen\.mjs|pos-screen\.mjs|accounting-screen\.mjs|payment-screen\.mjs|expense-screen\.mjs|hr-screen\.mjs|payroll-screen\.mjs|settings-screen\.mjs|project-screen\.mjs|asset-screen\.mjs|rental-screen\.mjs|manufacturing-screen\.mjs|approvals-screen\.mjs|documents-screen\.mjs|reports-screen\.mjs|monthly-backup-crypto\.mjs|backup-folder\.mjs|bank-screen\.mjs|workspace\.css|workspace\.js|overview\.mjs|action-icons\.mjs|collaboration-panel\.mjs|access\.css|archive-crypto\.mjs|archive-stream-(?:client|crypto|file)\.mjs|restore-client\.mjs|submission-state\.mjs|login\.js|transition\.js|reference\.css|dunes\.svg|NotoSansArabic-(?:Regular|Bold)\.ttf|icon(?:[0-9]|10|11|12|13|14|15|16|17|18|19|20|21)\.svg)$/.test(path)))return asset(env,r,path,true);
  const directory=env.DIRECTORY.getByName('workspace-accounts-v1'),session=sid(r);
  try{
   if(method==='POST'&&!originOK(r))return err('Invalid origin',403);
