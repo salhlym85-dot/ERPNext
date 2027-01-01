@@ -9,17 +9,17 @@ import {newManufacturingUI,resetManufacturingUI,manufacturingQueryFor,manufactur
 import {newRentalUI,resetRentalUI,rentalQueryFor,rentalDetailQuery,renderRentalScreen} from './rental-screen.mjs?v=1';
 import {newAssetUI,resetAssetUI,assetQueryFor,assetDetailQuery,renderAssetScreen} from './asset-screen.mjs?v=1';
 import {newProjectUI,resetProjectUI,projectQueryFor,projectDetailQuery,renderProjectScreen} from './project-screen.mjs?v=2';
-import {preferencesPanel,settingsNavigation,branchesPanel,rolesPanel,monthlyBackupPanel,membersPanel} from './settings-screen.mjs?v=1';
+import {preferencesPanel,settingsNavigation,branchesPanel,rolesPanel,monthlyBackupPanel,membersPanel} from './settings-screen.mjs?v=2';
 import {newPayrollUI,payrollQueryFor,renderPayrollScreen,resetPayrollUI} from './payroll-screen.mjs?v=3';
 import {newHRUI,hrQueryFor,renderHRScreen,resetHRUI} from './hr-screen.mjs?v=4';
 import {newExpenseUI,expenseQueryFor,renderExpenseScreen,resetExpenseUI} from './expense-screen.mjs?v=3';
-import {newPaymentUI,paymentQueryFor,renderPaymentScreen,clearPaymentDraft} from './payment-screen.mjs?v=3';
+import {newPaymentUI,paymentQueryFor,renderPaymentScreen,clearPaymentDraft} from './payment-screen.mjs?v=4';
 import {renderBankScreen} from './bank-screen.mjs?v=3';
 import {newAccountingUI,accountingQueryFor,renderAccountingScreen} from './accounting-screen.mjs?v=7';
 import {newPOSUI,renderPOSScreen} from "./pos-screen.mjs?v=5";
 import {renderInventoryScreen,newInventoryUI,inventoryQueryFor} from './inventory-screen.mjs?v=2';
 'use strict';
-import {submissionCoordinator,FISCAL_PATHS} from './submission-state.mjs?v=fiscal12';
+import {submissionCoordinator,FISCAL_PATHS} from './submission-state.mjs?v=fiscal13';
 import {modules,tradeTypes,tradeStatus,overview} from './overview.mjs';
 import {decorateAction} from './action-icons.mjs';
 import {createCollaborationUI,renderCollaboration} from './collaboration-panel.mjs';
@@ -528,10 +528,10 @@ function backupPanel(recover=false){
   const file=field('archive','ملف النسخة المشفرة','','file');file.querySelector('input').accept='.nextbackup,application/json';const recoveryKey=optional(field('recoveryKey','ملف مفتاح الاستعادة (للنسخة الشهرية فقط)','','file'));recoveryKey.querySelector('input').accept='.nextkey,application/json';
   return section('استعادة نسخة محفوظة',E('p','الاستعادة لمساحة جديدة فارغة فقط، ولا تستبدل أي بيانات. لن تتغير بيانات الحساب والمستخدمين، ولا يُستعاد مفتاح الدخول. يدعم النسخ المجزأة حتى 32 ميغابايت من البيانات غير المشفرة، ويمكن إعادة المحاولة دون تكرار السجلات.'),status,form([file,recoveryKey,pass],async(_,f)=>{
    if(busy)return;busy=true;const b=f.querySelector('button[type=submit]');b.disabled=true;
-   try{const {uploadRecoveryArchive,RESTORE_MAX_ENCRYPTED}=await import('/restore-client.mjs');const chosen=f.elements.archive.files[0],monthly=await import('/monthly-backup-crypto.mjs?v=60'),stream=await import('/archive-stream-client.mjs');if(!chosen)throw Error('اختر ملف النسخة');const format=await stream.streamFileFormat(chosen);status.textContent='جارٍ فك التشفير والتحقق من البيانات…';
+   try{const {uploadRecoveryArchive,RESTORE_MAX_ENCRYPTED}=await import('/restore-client.mjs');const chosen=f.elements.archive.files[0],monthly=await import('/monthly-backup-crypto.mjs?v=66'),stream=await import('/archive-stream-client.mjs');if(!chosen)throw Error('اختر ملف النسخة');const format=await stream.streamFileFormat(chosen);status.textContent='جارٍ فك التشفير والتحقق من البيانات…';
     let result;const recovery=async()=>{const k=f.elements.recoveryKey.files[0];if(!k||k.size>16384)throw Error('اختر ملف مفتاح الاستعادة المطابق للنسخة الشهرية');return await k.text();};
     if(format){const k=format==='NEXT-chunked-monthly-v2'?await recovery():undefined;result=await stream.uploadStreamArchive(chosen,format,k,passInput.value,api,(done,total,stage)=>{status.textContent=stage==='validate'?'جارٍ التحقق المحاسبي وإعادة بناء السجلات…':'جارٍ نقل البيانات والتحقق منها: '+Math.floor(done/1024)+' / '+Math.ceil(total/1024)+' كيلوبايت';});}
-    else{if(chosen.size>Math.max(RESTORE_MAX_ENCRYPTED,monthly.MONTHLY_MAX))throw Error('حجم ملف الاستعادة يتجاوز الحد الحالي');const {decryptWorkspaceArchive}=await import('/archive-crypto.mjs?v=60'),text=await chosen.text();let raw;if(JSON.parse(text).format===monthly.MONTHLY_FORMAT)raw=await monthly.decryptMonthlyArchive(text,await recovery(),passInput.value);else raw=await decryptWorkspaceArchive(text,passInput.value);result=await uploadRecoveryArchive(raw,api,(done,total)=>{status.textContent='جارٍ نقل أجزاء النسخة والتحقق منها: '+done+' / '+total;});}passInput.value='';status.textContent='تمت الاستعادة بنجاح. جارٍ تحديث الشاشة…';try{await load();}catch{nonFiscalRefresh=true;showPending();status.textContent='تمت الاستعادة بنجاح، لكن تعذر تحديث الشاشة. استخدم زر التحديث، ولا تُعد الاستيراد.';return;}view='home';message='تمت الاستعادة والتحقق من '+result.result.restored+' مستند؛ لم تتغير مساحة المصدر';draw();
+    else{if(chosen.size>Math.max(RESTORE_MAX_ENCRYPTED,monthly.MONTHLY_MAX))throw Error('حجم ملف الاستعادة يتجاوز الحد الحالي');const {decryptWorkspaceArchive}=await import('/archive-crypto.mjs?v=66'),text=await chosen.text();let raw;if(JSON.parse(text).format===monthly.MONTHLY_FORMAT)raw=await monthly.decryptMonthlyArchive(text,await recovery(),passInput.value);else raw=await decryptWorkspaceArchive(text,passInput.value);result=await uploadRecoveryArchive(raw,api,(done,total)=>{status.textContent='جارٍ نقل أجزاء النسخة والتحقق منها: '+done+' / '+total;});}passInput.value='';status.textContent='تمت الاستعادة بنجاح. جارٍ تحديث الشاشة…';try{await load();}catch{nonFiscalRefresh=true;showPending();status.textContent='تمت الاستعادة بنجاح، لكن تعذر تحديث الشاشة. استخدم زر التحديث، ولا تُعد الاستيراد.';return;}view='home';message='تمت الاستعادة والتحقق من '+result.result.restored+' مستند؛ لم تتغير مساحة المصدر';draw();
    }catch(e){status.textContent='تعذرت الاستعادة: '+e.message;}finally{passInput.value='';busy=false;b.disabled=false;}
   },'استعادة والتحقق'),btn('إلغاء جلسة استعادة معلقة',async()=>{if(busy||!confirm('إلغاء الأجزاء المرفوعة من محاولة الاستعادة فقط؟ لن تحذف هذه العملية أي بيانات أعمال.'))return;try{await api('restore-stage-abort',{});await api('stream-restore-abort',{});status.textContent='تم إلغاء جلسة الاستعادة المعلقة.';}catch(e){status.textContent='تعذر إلغاء الجلسة: '+e.message;}}));
  }
@@ -539,7 +539,7 @@ function backupPanel(recover=false){
  return section('نسخة احتياطية مشفرة',E('p','تحفظ جميع سجلات هذه المساحة دون مفاتيح الدخول. التشفير على متصفحك؛ احتفظ بعبارة الحماية والملف في مكانين آمنين. الاستعادة المرحلية إلى حساب مالك جديد فارغ متاحة للنسخ المجزأة حتى 32 ميغابايت.'),status,form([pass,repeat],async(v,f)=>{
   if(busy)return;busy=true;const b=f.querySelector('button[type=submit]');b.disabled=true;
   try{if(v.passphrase!==v.repeat)throw Error('عبارتا الحماية غير متطابقتين');status.textContent='جارٍ إعداد النسخة والتحقق…';const cap=await api('capacity');let blob;
-   if(!cap.streamRequired){const res=await fetch('/api/export');if(res.ok){const raw=await res.text(),{encryptWorkspaceArchive}=await import('/archive-crypto.mjs?v=60'),encrypted=await encryptWorkspaceArchive(raw,v.passphrase);blob=new Blob([encrypted],{type:'application/json'});}else if(res.status!==409)throw Error('تعذر تصدير البيانات');}
+   if(!cap.streamRequired){const res=await fetch('/api/export');if(res.ok){const raw=await res.text(),{encryptWorkspaceArchive}=await import('/archive-crypto.mjs?v=66'),encrypted=await encryptWorkspaceArchive(raw,v.passphrase);blob=new Blob([encrypted],{type:'application/json'});}else if(res.status!==409)throw Error('تعذر تصدير البيانات');}
    if(!blob){const {downloadStreamArchive}=await import('/archive-stream-client.mjs');blob=await downloadStreamArchive(api,v.passphrase,(done,total)=>{status.textContent='جارٍ تشفير النسخة: '+Math.floor(done/1024)+' / '+Math.ceil(total/1024)+' كيلوبايت';});}const url=URL.createObjectURL(blob);const link=E('a');link.href=url;link.download='NEXT-'+new Date().toISOString().slice(0,10)+'.nextbackup';document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),2000);status.textContent='تم إعداد النسخة المشفرة وتنزيلها. احتفظ بها وعبارة الحماية.';
   }catch(e){status.textContent='تعذر إنشاء النسخة: '+e.message;}finally{passInput.value='';repeat.querySelector('input').value='';busy=false;b.disabled=false;}
  },'تنزيل نسخة مشفرة'));
