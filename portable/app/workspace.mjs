@@ -3,7 +3,7 @@ import {validatePrintDetails,companyPrintProfile,commercialPrintData} from './co
 import {reportsFor,REPORT_GROUPS} from './report-catalog.mjs';
 import {documentRegister} from './document-register.mjs';
 import {manufacturingDirectoryView,manufacturingDetailView,manufacturingLookups,manufacturingSourceRecord} from './manufacturing-view.mjs';
-import {rentalDirectoryView,rentalDetailView,rentalLookups} from './rental-view.mjs';
+import {rentalDirectoryView,rentalDetailView,rentalLookups,rentalCalendar} from './rental-view.mjs';
 import {initializeAssetProfiles,changeAssetProfile,assetCustodianLookup} from './asset-profile.mjs';
 import {assetDirectoryView,assetDetailView,assetLookups,assetDepreciationCandidates} from './asset-view.mjs';
 import {projectDirectoryView,projectDetailView,projectTaskBoard,projectCandidates,projectLookups} from './project-view.mjs';
@@ -67,7 +67,7 @@ import {planReservation,assertReservedWithdrawal,planFullReservationConsumption}
 import {planPhysicalFulfillment,planFulfillmentBilling,planDeliveryReservationConsumption} from './fulfillment-engine.mjs';
 import {planStockCount,finishStockCount} from './stock-count-engine.mjs';
 import {calculateReferenceInvoice} from '../src/exact-invoice-calculation.mjs';
-import {applyCommercialPrintIdentity,renderReferencePrintPreview,renderReferenceDeliveryPreview,renderReferencePaymentVoucher,renderReferenceAllocationVoucher,renderReferenceAdvanceVoucher,renderReferencePaymentReversal,renderReferenceExpenseVoucher,renderReferencePayrollSlip,renderReferenceClaimVoucher,renderReferenceAssetVoucher,renderReferenceRentalRecord,renderReferenceManufacturingRecord,renderReferencePOSRecord,renderReferenceKitchenTicket,renderReferencePOSMoveTicket} from '../src/reference-print-preview.mjs';
+import {applyCommercialPrintIdentity,renderReferencePrintPreview,renderReferenceDeliveryPreview,renderReferencePaymentVoucher,renderReferenceAllocationVoucher,renderReferenceAdvanceVoucher,renderReferencePaymentReversal,renderReferenceExpenseVoucher,renderReferencePayrollSlip,renderReferenceClaimVoucher,renderReferenceAssetVoucher,renderReferenceRentalRecord,renderReferenceRentalEventReceipt,renderReferenceManufacturingRecord,renderReferencePOSRecord,renderReferenceKitchenTicket,renderReferencePOSMoveTicket} from '../src/reference-print-preview.mjs';
 const ok=(v,msg)=>{if(!v)throw Error(msg);};
 const code=v=>{ok(typeof v==='string'&&/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,95}$/.test(v),'Invalid code');return v;};
 const text=(v,max=120)=>{ok(typeof v==='string'&&v.trim().length>0&&v.trim().length<=max&&!/[\u0000-\u001f\u007f]/.test(v),'Invalid text');return v.trim();};
@@ -1139,6 +1139,7 @@ function rentalScreenVisible(a){return financial(a)&&(can(a,'accounting')||a.rol
 function rentalScreenAuth(a){actor(a);ok(rentalScreenVisible(a),'Permission denied');}
 function rentalScreenCapabilities(a){rentalScreenAuth(a);const op=p=>!a.roleProfile||a.roleProfile.operations.includes(p),write=a.entitlement?.canWrite!==false&&can(a,'accounting');return {register:write&&op('rental-unit'),book:write&&op('rental-book'),event:write&&op('rental-event'),invoice:write&&op('rental-invoice'),print:op('print'),export:['owner','accountant'].includes(a.role)&&op('export')};}
 export function workspaceRentalView(db,a,v,all=false){const cap=rentalScreenCapabilities(a),base=salesBase(db,a);if(!base.company)return base;return {...base,rental:rentalDirectoryView(db,a,v,cap,all)};}
+export function workspaceRentalCalendar(db,a,v){const cap=rentalScreenCapabilities(a),c=company(db,a);return {...rentalCalendar(db,a,v,cap),print:cap.print,export:cap.export,companyName:c.legal_name};}
 export function workspaceRentalDetail(db,a,v,all=false){const cap=rentalScreenCapabilities(a);company(db,a);return rentalDetailView(db,a,v,cap,all);}
 export function workspaceRentalLookups(db,a,v){const cap=rentalScreenCapabilities(a);company(db,a);return rentalLookups(db,a,v,cap);}
 export function workspaceRentalInvoicePreview(db,a,id){const cap=rentalScreenCapabilities(a);ok(cap.print&&typeof id==='string'&&(db.rows('SELECT 1 FROM r_invoice WHERE tenant=? AND id=?',a.tenant,id).length||db.rows("SELECT 1 FROM p_doc d JOIN r_invoice i ON i.tenant=d.tenant AND i.id=json_extract(d.result,'$.original') WHERE d.tenant=? AND d.id=? AND d.sealed=1 AND d.kind IN('Sales Return','Sales Credit Note','Sales Debit Note')",a.tenant,id).length),'Permission denied');return workspacePrint(db,a,id);}
@@ -1530,6 +1531,11 @@ export function workspacePrint(db,a,id){
  if(id.startsWith('BOM-')||id.startsWith('WO-')){
   try{manufacturingScreenAuth(a);}catch{return null;}
   const record=manufacturingRecord(db,{...a,capabilities:['manufacture:post']},id);return record?renderReferenceManufacturingRecord({...record,tenant:a.tenant},{tenant:a.tenant,capabilities:['print:preview']}):null;
+ }
+ if(id.startsWith('RE-')){
+  try{rentalScreenAuth(a);}catch{return null;}
+  const r=db.rows('SELECT * FROM r_event WHERE tenant=? AND id=?',a.tenant,id)[0];if(!r)return null;const c=db.rows('SELECT * FROM r_contract WHERE tenant=? AND id=?',a.tenant,r.contract)[0];ok(c,'Unknown rental contract');const v=JSON.parse(c.input),u=db.rows('SELECT * FROM r_unit WHERE tenant=? AND id=?',a.tenant,c.unit)[0],p=db.rows("SELECT name,vat FROM w_party WHERE tenant=? AND code=? AND kind='Customer'",a.tenant,v.customer)[0],co=db.rows('SELECT legal_name,vat FROM w_company WHERE tenant=?',a.tenant)[0],input=JSON.parse(r.input),result=JSON.parse(r.result);ok(u&&p&&co,'Invalid rental receipt evidence');
+  return renderReferenceRentalEventReceipt({tenant:a.tenant,id,contract:c.id,unit:u.id,number:u.number,name:JSON.parse(u.input).name,company:co.legal_name,companyVAT:co.vat,customer:v.customer,customerName:p.name,customerVAT:p.vat,kind:r.kind,date:input.date,from:v.from,to:v.to,actualDays:result.days},{tenant:a.tenant,capabilities:['print:preview']});
  }
  if(id.startsWith('RCN-')){
   try{rentalScreenAuth(a);}catch{return null;}

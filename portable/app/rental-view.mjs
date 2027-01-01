@@ -1,5 +1,6 @@
 // Tenant-scoped rental operational reads. Booking is an estimate; billing
 // comes only from immutable actual return evidence and the posted invoice.
+import {validateRentalBooking,rentalDays} from './rental-calculation.mjs';
 import {projectMasterRows} from './project-engine.mjs';
 const ok=(v,m)=>{if(!v)throw Error(m);};
 const key=v=>typeof v==='string'&&/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,95}$/.test(v);
@@ -35,6 +36,24 @@ export function rentalDirectoryView(db,a,v,cap,all=false){rentalListInput(v);con
  const r=v.tab==='units'?allUnits.filter(r=>match([r.id,r.number,r.name,r.asset,r.assetName,r.serviceItem],v.query)&&(v.status==='All'||r.status===v.status)):filtered.filter(r=>v.status==='All'||r.status===v.status||r.billingStatus===v.status||v.status==='Overdue'&&r.status==='Dispatched'&&r.late);
  const summary={units:allUnits.length,available:allUnits.filter(x=>x.status==='Available').length,occupied:allUnits.filter(x=>x.status==='Occupied').length,booked:filtered.filter(x=>x.status==='Booked').length,dispatched:filtered.filter(x=>x.status==='Dispatched').length,returned:filtered.filter(x=>x.status==='Returned').length,overdue:filtered.filter(x=>x.status==='Dispatched'&&x.late).length,unbilled:filtered.filter(x=>x.billingStatus==='Unbilled').length,billed:filtered.filter(x=>x.billingStatus==='Billed').length,actualMinor:sum(filtered.filter(x=>x.status==='Returned'),'actualMinor'),invoicedMinor:sum(filtered.filter(x=>x.invoice),'totalMinor'),outstandingMinor:sum(filtered.filter(x=>x.invoice),'outstandingMinor'),availableCreditMinor:sum(filtered,'availableCreditMinor'),debitOutstandingMinor:sum(filtered,'debitOutstandingMinor')};
  return {...page(r,v.page,all),summary,capabilities:cap,asOf,tab:v.tab,from:v.from,to:v.to};}
+// Availability calendar is a scoped operational projection; no financial
+// ledger or customer balance is loaded. Planned booking availability uses
+// the very same inclusive-date guard as issuance. An undelivered return
+// remains a visible physical risk even beyond the planned reservation.
+export function rentalCalendar(db,a,v,cap){
+ ok(exact(v,['from','to','query','page'])&&date(v.from)&&date(v.to)&&v.from<=v.to&&query(v.query)&&pg(v.page)&&rentalDays(v.from,v.to)<=31,'Invalid rental calendar range');
+ const from=v.from,to=v.to,asOf=today(),search=v.query.trim().toLowerCase(),sql="WITH roster AS(SELECT u.id,u.number,json_extract(u.input,'$.name') name,u.asset,json_extract(a.input,'$.date') acquired,(SELECT json_extract(e.input,'$.date') FROM a_asset_event e WHERE e.tenant=u.tenant AND e.asset=u.asset AND e.kind='Dispose' LIMIT 1) disposed FROM r_unit u LEFT JOIN a_asset a ON a.tenant=u.tenant AND a.id=u.asset WHERE u.tenant=? AND instr(lower(u.number||' '||json_extract(u.input,'$.name')||' '||COALESCE(u.asset,'')),?)>0), totals AS(SELECT COUNT(*) n FROM roster), picked AS(SELECT * FROM roster ORDER BY number,id LIMIT 20 OFFSET ?) SELECT totals.n,picked.* FROM totals LEFT JOIN picked ON 1=1";
+ const read=p=>db.rows(sql,a.tenant,search,(p-1)*20);let result=read(v.page),count=result[0].n,pages=Math.max(1,Math.ceil(count/20)),current=Math.min(v.page,pages);if(current!==v.page)result=read(current);const units=result.filter(r=>r.id),ids=units.map(r=>r.id),byUnit=new Map();
+ if(ids.length){const marks=ids.map(()=>'?').join(','),rows=db.rows("SELECT c.id,c.unit,json_extract(c.input,'$.from') start,json_extract(c.input,'$.to') end,json_extract(d.input,'$.date') dispatched,json_extract(r.input,'$.date') returned FROM r_contract c LEFT JOIN r_event d ON d.tenant=c.tenant AND d.contract=c.id AND d.kind='Dispatch' LEFT JOIN r_event r ON r.tenant=c.tenant AND r.contract=c.id AND r.kind='Return' WHERE c.tenant=? AND c.unit IN("+marks+") AND NOT EXISTS(SELECT 1 FROM r_event z WHERE z.tenant=c.tenant AND z.contract=c.id AND z.kind='Cancel') AND ((r.id IS NOT NULL AND json_extract(d.input,'$.date')<=? AND json_extract(r.input,'$.date')>=?) OR (r.id IS NULL AND json_extract(c.input,'$.from')<=? AND (json_extract(c.input,'$.to')>=? OR d.id IS NOT NULL))) ORDER BY c.id",a.tenant,...ids,to,from,to,from);
+  for(const r of rows){if(!byUnit.has(r.unit))byUnit.set(r.unit,[]);byUnit.get(r.unit).push({...r,from:r.start,to:r.end,status:r.returned?'Returned':r.dispatched?'Dispatched':'Booked'});}
+ }
+ const days=Array.from({length:rentalDays(from,to)},(_,i)=>new Date(Date.parse(from)+i*86400000).toISOString().slice(0,10));
+ const rows=units.map(u=>{const cs=byUnit.get(u.id)??[];let bookable=!u.disposed&&(!u.asset||u.acquired&&from>=u.acquired);try{validateRentalBooking(u.id,from,to,cs);}catch{bookable=false;}
+  const cells=days.map(day=>{if(u.disposed&&day>=u.disposed)return {status:'Disposed',contracts:[]};if(u.asset&&(!u.acquired||day<u.acquired))return {status:'NotAcquired',contracts:[]};const actual=cs.filter(c=>c.status==='Returned'?c.dispatched<=day&&day<=c.returned:c.status==='Dispatched'&&c.dispatched<=day&&day<=c.end),planned=cs.filter(c=>c.status!=='Returned'&&c.start<=day&&day<=c.end),outstanding=cs.filter(c=>c.status==='Dispatched'&&day>c.end&&c.dispatched<=day);
+   const links=[...new Set([...actual,...planned,...outstanding].map(c=>c.id))];return {status:outstanding.length?'AwaitReturn':actual.length?'Occupied':planned.length?'Reserved':'Available',contracts:links};});
+  return {id:u.id,number:u.number,name:u.name,asset:u.asset,bookable,awaitReturn:cs.some(c=>c.status==='Dispatched'&&c.end<asOf),cells};});
+ return {from,to,days,query:v.query,page:current,pages,count,rows,asOf,canBook:cap.book};
+}
 export function rentalDetailInput(v){ok(exact(v,['kind','id','page'])&&['unit','contract'].includes(v.kind)&&key(v.id)&&pg(v.page),'Invalid rental detail query');return v;}
 export function rentalDetailView(db,a,v,cap,all=false){rentalDetailInput(v);
  if(v.kind==='unit'){const u=units(db,a,today()).find(x=>x.id===v.id);ok(u,'Unknown rental unit');const rows=contracts(db,a).filter(x=>x.unit===v.id);if(u.status!=='Disposed')u.status=rows.some(c=>c.status==='Dispatched')?'Occupied':rows.some(c=>c.status==='Booked'&&c.start<=today()&&c.end>=today())?'Reserved':'Available';return {kind:'unit',unit:u,rows:page(rows,v.page,all),capabilities:cap};}

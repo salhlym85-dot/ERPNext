@@ -46,7 +46,7 @@ export function moduleForDocument(db,a,id){
  // authorization still checks the actual record and ownership.
  if(id.startsWith('POS-'))return 'pos';
  if(id.startsWith('BOM-')||id.startsWith('WO-'))return 'manufacturing';
- if(id.startsWith('RCN-'))return 'rental';
+ if(id.startsWith('RCN-')||id.startsWith('RE-'))return 'rental';
  if(id.startsWith('SLIP:'))return 'payroll';
  for(const [table,module] of [['a_asset','assets'],['a_asset_event','assets'],['h_claim','expenses'],['h_claim_payment','expenses'],['h_claim_payment_reversal','expenses'],['h_claim_void','expenses'],['e_expense','expenses'],['e_reversal','expenses']]){
   if(db.rows('SELECT 1 FROM '+table+' WHERE tenant=? AND id=?',a.tenant,id).length)return module;
