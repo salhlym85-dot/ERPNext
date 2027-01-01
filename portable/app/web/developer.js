@@ -4,6 +4,7 @@ async function post(route,payload){let res;try{res=await fetch('/api/'+route,{me
 function bind(f,fn){if(!f)return;f.onsubmit=async e=>{e.preventDefault();if(f.dataset.busy)return;f.dataset.busy='1';const b=f.querySelector('button[type=submit],button:not([type])');if(b)b.disabled=true;try{await fn(Object.fromEntries(new FormData(f)));}catch(e){msg(e.message);}finally{delete f.dataset.busy;if(b)b.disabled=false;}};}
 if($('developer-auth')){bind($('developer-auth'),async()=>{const k=$('developer-key');try{await post('developer/login',{key:k.value.trim()});location.replace('/developer');}finally{k.value='';}});}
 else{
+const lab=$('developer-private-lab');if(lab)lab.onclick=async()=>{if(lab.disabled)return;lab.disabled=true;msg('جارٍ تجهيز مساحة الاختبار الخاصة…');try{await post('platform/private-lab',{});location.assign('/desk');}catch(e){msg(e.message);lab.disabled=false;}};
 const modules={sales:'المبيعات',purchasing:'المشتريات',inventory:'المخزون',accounting:'المحاسبة',bank:'البنوك',expenses:'المصروفات',hr:'الموارد البشرية',payroll:'الرواتب',projects:'المشاريع',rental:'التأجير',manufacturing:'التصنيع',pos:'نقاط البيع',assets:'الأصول'};
 const names={All:'جميع الحالات',AwaitingActivation:'بانتظار التفعيل',LegacyPreview:'نسخة سابقة',Scheduled:'مجدول',Trial:'تجريبي',Active:'نشط',Expired:'منتهي',Suspended:'موقوف'};
 const el=(tag,t,cls)=>{const e=document.createElement(tag);if(t!==undefined)e.textContent=t;if(cls)e.className=cls;return e;};

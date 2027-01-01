@@ -13,6 +13,9 @@ const date=v=>typeof v==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(v)&&Number.isFinit
 export const MODULES=Object.freeze(['sales','purchasing','inventory','accounting','bank','expenses','hr','payroll','projects','rental','manufacturing','pos','assets']);
 export const HARD_MEMBER_LIMIT=30;
 const schema=[
+ "CREATE TABLE IF NOT EXISTS directory_private_lab(id INTEGER PRIMARY KEY CHECK(id=1),tenant TEXT NOT NULL UNIQUE,login TEXT NOT NULL UNIQUE,created INTEGER NOT NULL) STRICT",
+ "CREATE TRIGGER IF NOT EXISTS private_lab_immutable_update BEFORE UPDATE ON directory_private_lab BEGIN SELECT RAISE(ABORT,'Immutable private lab'); END",
+ "CREATE TRIGGER IF NOT EXISTS private_lab_immutable_delete BEFORE DELETE ON directory_private_lab BEGIN SELECT RAISE(ABORT,'Immutable private lab'); END",
  "CREATE TABLE IF NOT EXISTS platform_plan( code TEXT NOT NULL, revision INTEGER NOT NULL CHECK(revision>0), request TEXT NOT NULL UNIQUE,input TEXT NOT NULL,actor TEXT NOT NULL,created TEXT NOT NULL,PRIMARY KEY(code,revision)) STRICT",
  "CREATE TABLE IF NOT EXISTS platform_subscription(tenant TEXT NOT NULL,revision INTEGER NOT NULL CHECK(revision>0),request TEXT NOT NULL UNIQUE,plan TEXT NOT NULL,plan_revision INTEGER NOT NULL,input TEXT NOT NULL,actor TEXT NOT NULL,created TEXT NOT NULL,PRIMARY KEY(tenant,revision),FOREIGN KEY(plan,plan_revision) REFERENCES platform_plan(code,revision)) STRICT",
  ...['platform_plan','platform_subscription'].flatMap(t=>["CREATE TRIGGER IF NOT EXISTS "+t+"_update BEFORE UPDATE ON "+t+" BEGIN SELECT RAISE(ABORT,'Immutable platform history'); END","CREATE TRIGGER IF NOT EXISTS "+t+"_delete BEFORE DELETE ON "+t+" BEGIN SELECT RAISE(ABORT,'Immutable platform history'); END"]),
@@ -46,7 +49,7 @@ export function savePlatformSubscription(db,a,config,v,now=new Date().toISOStrin
  ok(exact(v,['requestId','tenant','expectedRevision','plan','planRevision','starts','ends','status','reason'])&&key(v.requestId)&&tenant(v.tenant)&&Number.isSafeInteger(v.expectedRevision)&&v.expectedRevision>=0&&key(v.plan)&&Number.isSafeInteger(v.planRevision)&&v.planRevision>0&&date(v.starts)&&date(v.ends)&&v.starts<=v.ends&&['Trial','Active','Suspended'].includes(v.status)&&label(v.reason),'Invalid subscription');
  return db.transaction(()=>{
   const old=db.rows('SELECT * FROM platform_subscription WHERE request=?',v.requestId)[0];if(old){ok(old.actor===a.login&&old.input===canonical(v),'Subscription request conflict');return {...old,replayed:true};}
-  ok(db.rows("SELECT 1 FROM directory_user WHERE tenant=? AND role='owner' AND active=1",v.tenant).length,'Unknown tenant');
+  ok(db.rows("SELECT 1 FROM directory_user WHERE tenant=? AND role='owner' AND active=1",v.tenant).length&&!db.rows('SELECT 1 FROM directory_private_lab WHERE tenant=?',v.tenant).length,'Unknown tenant');
   const p=db.rows('SELECT * FROM platform_plan WHERE code=? AND revision=?',v.plan,v.planRevision)[0];
   const current=latestSubscription(db,v.tenant);ok((current?.revision??0)===v.expectedRevision,'Subscription revision conflict');
   // An existing subscription can be suspended or renewed on its pinned
@@ -63,6 +66,7 @@ export function savePlatformSubscription(db,a,config,v,now=new Date().toISOStrin
 }
 export function workspaceEntitlement(db,t,now=new Date().toISOString()){
  ok(tenant(t)&&typeof now==='string'&&Number.isFinite(Date.parse(now))&&new Date(now).toISOString()===now,'Invalid entitlement context');initializeEntitlements(db);
+ if(db.rows('SELECT 1 FROM directory_private_lab WHERE tenant=?',t).length)return {managed:false,status:'PrivateLab',modules:[...MODULES],maxUsers:HARD_MEMBER_LIMIT,maxBranches:HARD_BRANCH_LIMIT,canWrite:true,revision:0};
  const sub=latestSubscription(db,t);
  // Existing development tenants were created before plans and must remain
  // usable. This is an explicit legacy policy, not a billable subscription.
@@ -75,7 +79,7 @@ export function workspaceEntitlement(db,t,now=new Date().toISOString()){
 export function platformCatalog(db,a,config,v){
  initializeEntitlements(db);admin(db,a,config);
  ok(exact(v,['before','limit'])&&(v.before===null||tenant(v.before))&&Number.isSafeInteger(v.limit)&&v.limit>=1&&v.limit<=100,'Invalid platform catalog query');
- const tenants=db.rows("SELECT tenant,login,created,(SELECT COUNT(*) FROM directory_user m WHERE m.tenant=u.tenant AND m.active=1) activeUsers FROM directory_user u WHERE role='owner' AND (? IS NULL OR tenant>?) ORDER BY tenant LIMIT ?",v.before,v.before,v.limit+1);
+ const tenants=db.rows("SELECT tenant,login,created,(SELECT COUNT(*) FROM directory_user m WHERE m.tenant=u.tenant AND m.active=1) activeUsers FROM directory_user u WHERE role='owner' AND NOT EXISTS(SELECT 1 FROM directory_private_lab lab WHERE lab.tenant=u.tenant) AND (? IS NULL OR tenant>?) ORDER BY tenant LIMIT ?",v.before,v.before,v.limit+1);
  const page=tenants.slice(0,v.limit);
  return {plans:db.rows('SELECT p.* FROM platform_plan p WHERE p.revision=(SELECT MAX(x.revision) FROM platform_plan x WHERE x.code=p.code) ORDER BY p.code LIMIT 100').map(p=>({revision:p.revision,...JSON.parse(p.input)})),tenants:page.map(r=>({...r,entitlement:workspaceEntitlement(db,r.tenant)})),nextBefore:tenants.length>v.limit?page.at(-1).tenant:null};
 }
@@ -95,7 +99,7 @@ const managementCTE=`WITH last_sub AS (SELECT s.* FROM platform_subscription s W
  CASE WHEN s.revision IS NULL THEN CASE WHEN ad.requires_subscription=1 THEN 'AwaitingActivation' ELSE 'LegacyPreview' END
  WHEN json_extract(s.input,'$.status')='Suspended' THEN 'Suspended' WHEN ?<json_extract(s.input,'$.starts') THEN 'Scheduled' WHEN ?>json_extract(s.input,'$.ends') THEN 'Expired' ELSE json_extract(s.input,'$.status') END status
  FROM directory_user u LEFT JOIN directory_admission ad ON ad.tenant=u.tenant LEFT JOIN last_sub s ON s.tenant=u.tenant
- LEFT JOIN platform_plan p ON p.code=s.plan AND p.revision=s.plan_revision WHERE u.role='owner')`;
+ LEFT JOIN platform_plan p ON p.code=s.plan AND p.revision=s.plan_revision WHERE u.role='owner' AND NOT EXISTS(SELECT 1 FROM directory_private_lab lab WHERE lab.tenant=u.tenant))`;
 const planCTE=`WITH latest AS (SELECT p.* FROM platform_plan p WHERE p.revision=(SELECT MAX(x.revision) FROM platform_plan x WHERE x.code=p.code))`;
 function managementPage(db,sql,args,page,size=25){
  const count=db.rows('SELECT COUNT(*) n FROM ('+sql+')',...args)[0].n,pages=Math.max(1,Math.ceil(count/size)),current=Math.min(page,pages);

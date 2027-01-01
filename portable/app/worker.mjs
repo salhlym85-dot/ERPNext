@@ -38,9 +38,10 @@ import {workspaceEntitlement,savePlatformPlan,savePlatformSubscription,platformC
 import {enforceWorkspaceEntitlement,projectEntitledState,hasModule} from './entitlement-policy.mjs';
 import {beginRestoreStage,putRestoreChunk,commitRestoreStage,abortRestoreStage,CHUNK_REQUEST_MAX} from './restore-staging.mjs';
 import {verifyArchivePayload} from './web/archive-crypto.mjs';
+import {seedPrivateLab} from './private-lab.mjs';
 import {DurableObject} from 'cloudflare:workers';
 import {durableStore} from '../src/do-store.mjs';
-import {resetPreviewAccountsOnce,provisionOwner,signInWorkspace,authenticateWorkspace,signOutWorkspace,createWorkspaceMember,listWorkspaceMembers,deactivateWorkspaceMember,resetWorkspaceMemberKey,resetPlatformOwnerKey,workspaceMemberHistory,verifyMessageRecipient,listMessageRecipients,verifyPOSSupervisor} from './directory.mjs';
+import {resetPreviewAccountsOnce,provisionOwner,openDeveloperLab,signInWorkspace,authenticateWorkspace,signOutWorkspace,createWorkspaceMember,listWorkspaceMembers,deactivateWorkspaceMember,resetWorkspaceMemberKey,resetPlatformOwnerKey,workspaceMemberHistory,verifyMessageRecipient,listMessageRecipients,verifyPOSSupervisor} from './directory.mjs';
 import {initializeWorkspace,workspaceState,workspaceHomeSource,workspaceSalesSource,workspaceSalesDetailSource,workspaceSalesTradeSource,workspaceSalesTradeDetailSource,workspaceSalesFormSource,workspaceContactSource,workspaceContactHistory,workspacePartyStatement,workspaceInventorySource,workspaceInventoryControls,workspaceStockLedger,workspaceReservationCandidates,workspaceCreateConfirmation,workspaceListConfirmations,workspaceReadConfirmation,workspaceRecordConfirmation,saveCompany,readWorkspaceFiscalPeriods,activateWorkspaceFiscalPeriod,previewWorkspaceFiscalClose,closeWorkspaceFiscalPeriod,readWorkspaceFiscalBalance,saveWarehouse,createWorkspaceBranch,reviseWorkspaceBranch,createWorkspaceBranchWarehouse,readWorkspaceBranches,reportWorkspaceBranchStock,saveParty,saveItem,issueInvoice,issueAttributedWorkspaceDocument,issueReceipt,issueSupplierPayment,issueReturn,issueWorkspacePriceNote,issueServiceProgress,issueTrade,invoiceTrade,createWorkspaceAccount,postWorkspaceJournal,issueStockEntry,issueStockCount,issueReservation,issueFulfillment,issueFulfillmentCredit,issuePhysicalReturn,issueAllocatedPayment,issueCreditAllocation,issueCreditRefund,issuePaymentReversal,issueAdvance,issueWorkspaceExpense,reverseWorkspaceExpense,readWorkspaceExpenses,workspaceExpenseView,workspaceExpenseDetail,workspaceHRView,workspaceHRDetail,workspaceHRAttendanceView,workspaceHRAttendanceHistory,workspaceHRCommandStatus,saveWorkspaceHRRecord,addWorkspaceHRFile,readWorkspaceHRFile,workspaceLeaveDirectory,workspaceLeavePolicy,saveWorkspaceLeaveCategory,saveWorkspaceLeaveQuota,submitWorkspaceLeave,decideWorkspaceLeave,revokeWorkspaceLeave,addWorkspaceExpenseAttachment,readWorkspaceExpenseAttachment,hireWorkspaceEmployee,updateWorkspaceEmployment,correctWorkspaceEmployment,setWorkspaceCompensation,correctWorkspaceCompensation,readWorkspaceHR,recordWorkspaceAttendance,batchWorkspaceAttendance,readWorkspaceAttendance,previewWorkspacePayroll,postWorkspacePayroll,payWorkspacePayroll,reverseWorkspacePayrollPayment,voidWorkspacePayroll,readWorkspacePayroll,submitWorkspaceClaim,decideWorkspaceClaim,payWorkspaceClaim,reverseWorkspaceClaimPayment,voidWorkspaceClaim,readWorkspaceClaims,registerWorkspaceAsset,depreciateWorkspaceAsset,disposeWorkspaceAsset,readWorkspaceAssets,createWorkspaceProject,reviseWorkspaceProject,reviseWorkspaceTask,workspaceProjectView,workspaceProjectDetail,workspaceProjectCandidates,workspaceProjectLookups,setWorkspaceProjectStatus,assignWorkspaceProject,releaseWorkspaceProject,reportWorkspaceProjects,createWorkspaceTask,setWorkspaceTaskStatus,recordWorkspaceTime,voidWorkspaceTime,readWorkspaceTasks,readWorkspaceTime,registerWorkspaceRentalUnit,bookWorkspaceRental,operateWorkspaceRental,readWorkspaceRentals,invoiceWorkspaceRental,createWorkspaceBOM,createWorkspaceWorkOrder,completeWorkspaceWorkOrder,cancelWorkspaceWorkOrder,readWorkspaceManufacturing,createWorkspacePOSTerminal,setWorkspacePOSPrice,openWorkspacePOSShift,postWorkspacePOSDrawer,postWorkspacePOSSettlement,closeWorkspacePOSShift,postWorkspacePOSSale,postWorkspacePOSRefund,readWorkspacePOS,workspacePOSViewSource,createWorkspacePOSTable,createWorkspacePOSCart,reviseWorkspacePOSCart,checkoutWorkspacePOSCart,cancelWorkspacePOSCart,dispatchWorkspacePOSKitchen,readWorkspacePOSCarts,workspacePOSDetail,workspacePOSRefundQuote,workspacePaymentView,workspacePaymentDetail,workspaceAccountingView,workspaceAccountingDetail,workspaceAccountGroup,workspaceAccountAssignment,workspaceReportingEvent,workspaceBankBalance,readWorkspaceSettings,saveWorkspaceSettings,readWorkspaceSettingsHistory,sendWorkspaceMessage,markWorkspaceMessage,readWorkspaceMessages,createWorkspaceNote,reviseWorkspaceNote,readWorkspaceNotes,readWorkspaceNotifications,markWorkspaceNotification,importWorkspaceBank,allocateWorkspaceBank,releaseWorkspaceBank,readWorkspaceBank,workspaceBankView,workspaceBankDetail,importWorkspaceBankBatch,workspacePrint,workspaceExport,restoreWorkspace} from './workspace.mjs';
 // Preserve already deployed preview classes without using their expiring
 // demo storage for actual workspace documents.
@@ -79,6 +80,7 @@ export class WorkspaceDirectory extends DurableObject{
     const actor={login:'platform-developer',role:'developer'},config={developer:true};
     if(path==='/developer/validate')return js({ok:true,migration});
     if(path==='/developer/owner')return js({ok:true,...await provisionOwner(db,v.input)});
+    if(path==='/developer/private-lab'){if(!v.input||Object.keys(v.input).length!==0)return err('Invalid private lab input',400);return js({ok:true,...await openDeveloperLab(db)});}
     if(path==='/developer/owner-key')return js({ok:true,...await resetPlatformOwnerKey(db,actor,v.input)});
     if(path==='/developer/catalog')return js(platformCatalog(db,actor,config,v.input));
     if(path==='/developer/management')return js(platformManagementView(db,actor,config,v.input));
@@ -92,7 +94,7 @@ export class WorkspaceDirectory extends DurableObject{
    if(path==='/logout')return js(await signOutWorkspace(db,v.session));
    const actor=await authenticateWorkspace(db,v.session,Date.now(),true);if(!actor)return err('Authentication required',401);
    const config={};
-   if(path==='/validate')return js({ok:true,actor:{...actor,entitlement:workspaceEntitlement(db,actor.tenant),platformAdmin:isPlatformAdmin(actor,config),roleProfile:effectiveRoleProfile(db,actor)}});
+   if(path==='/validate'){const entitlement=workspaceEntitlement(db,actor.tenant);if(entitlement.status==='PrivateLab'&&!await developerSession(db,this.env.NEXT_DEVELOPER_KEY,v.developerToken))return err('Authentication required',401);return js({ok:true,actor:{...actor,entitlement,platformAdmin:isPlatformAdmin(actor,config),roleProfile:effectiveRoleProfile(db,actor)}});}
    if(path.startsWith('/platform/'))return err('Permission denied',403);
    if(path==='/pos-supervisor'){const supervisor=await verifyPOSSupervisor(db,actor,v.input);return js({ok:true,supervisor:{...supervisor,entitlement:workspaceEntitlement(db,supervisor.tenant),roleProfile:effectiveRoleProfile(db,supervisor)}});}
    if(path==='/message-recipient')return js({ok:true,recipient:verifyMessageRecipient(db,actor,v.input)});
@@ -137,6 +139,7 @@ export class OperationalWorkspace extends DurableObject{
    const {actor,input,verifiedRecipient,supervisor}=await body(request,path==='/restore'?RESTORE_MAX+1024:['/restore-stage-chunk','/stream-restore-chunk'].includes(path)?CHUNK_REQUEST_MAX+16384:path==='/fiscal-close'?256*1024+16384:['/expense-attach','/hr-file-save'].includes(path)?ATTACHMENT_REQUEST_MAX+16384:['/payroll-preview','/payroll-post','/payroll-prepare','/payroll-pay','/payroll-stage-command'].includes(path)?PAYROLL_REQUEST_MAX+16384:65536);
    if(!actor||typeof actor.tenant!=='string')return err('Permission denied',403);
    initializeWorkspace(db);
+   if(path==='/private-lab-seed'){if(actor.privateLab!==true||this.ctx.id.toString()!==this.env.WORKSPACE.idFromName(actor.tenant).toString())return err('Permission denied',403);return js(seedPrivateLab(db,actor));}
    if(['/backup-plan','/backup-configure','/backup-challenge','/backup-history','/backup-run','/backup-download'].includes(path)){
     if(actor.role!=='owner')return err('Permission denied',403);
     if(['/backup-configure','/backup-challenge','/backup-run'].includes(path)&&actor.entitlement?.canWrite===false)return err('Permission denied',403);
@@ -554,6 +557,16 @@ export default {async fetch(r,env){
   if(path==='/api/developer/login'&&method==='POST'){const res=await internal(directory,'/developer/login',await body(r)),o=await res.json();return res.ok?js({ok:true},200,{'Set-Cookie':devCookie(o.token)}):js(o,res.status);}
   if(path==='/api/developer/logout'&&method==='POST'){await internal(directory,'/developer/logout',{token:developerToken});return js({ok:true},200,{'Set-Cookie':devCookie(null)});}
   if(path==='/developer'&&method==='GET'){const res=await internal(directory,'/developer/validate',{token:developerToken});return asset(env,r,res.ok?'/developer.html':'/developer-login.html');}
+  if(path==='/api/platform/private-lab'&&method==='POST'){
+   if(!developerToken)return err(session?'Permission denied':'Authentication required',session?403:401);
+   const request=await body(r);
+   const res=await internal(directory,'/developer/private-lab',{token:developerToken,input:request});
+   if(!res.ok)return res;const lab=await res.json();
+   const seeded=await internal(env.WORKSPACE.getByName(lab.actor.tenant),'/private-lab-seed',{actor:lab.actor,input:{}});
+   if(!seeded.ok)return js({ok:false,error:'Unable to prepare private lab'},seeded.status);
+   // The secret-backed developer session is still required on every workspace request.
+   return js({ok:true,privateLab:true},200,{'Set-Cookie':cookie(lab.session)});
+  }
   if(path.startsWith('/api/platform/')){
    if(!developerToken)return err(session?'Permission denied':'Authentication required',session?403:401);
    if(method!=='POST'||!['/api/platform/owner','/api/platform/owner-key','/api/platform/catalog','/api/platform/management','/api/platform/tenant-detail','/api/platform/plan-detail','/api/platform/plan','/api/platform/subscription'].includes(path))return notFound();
@@ -566,7 +579,7 @@ export default {async fetch(r,env){
   }
   if(path==='/api/logout'&&method==='POST'){if(session)await internal(directory,'/logout',{session});return js({ok:true},200,{'Set-Cookie':cookie(null)});}
   let actor=null;
-  if(session){const v=await internal(directory,'/validate',{session});if(v.ok)actor=(await v.json()).actor;}
+  if(session){const v=await internal(directory,'/validate',{session,developerToken});if(v.ok)actor=(await v.json()).actor;}
   if(['/','/login','/desk'].includes(path)&&method==='GET'){
    if(path==='/'||path==='/desk'&&!actor||path==='/login'&&actor)return new Response(null,{status:302,headers:{...HEADERS,Location:actor?'/desk':'/login'}});
    return asset(env,r,path==='/login'?'/login.html':'/desk.html');

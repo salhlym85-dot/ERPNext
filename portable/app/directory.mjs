@@ -63,6 +63,25 @@ async function createWorkspace(db,input,now,signIn){
  ok(!result.failure,result.failure);return result;
 }
 function approved(db,tenant,now,inTransaction=false){const r=db.rows('SELECT requires_subscription FROM directory_admission WHERE tenant=?',tenant)[0];if(!r)return false;if(!r.requires_subscription)return true;const e=workspaceEntitlement(inTransaction?{...db,transaction:op=>op()}:db,tenant,new Date(now).toISOString());return e.managed&&e.canWrite;}
+// Single persistent private developer lab. The login secret is generated and discarded;
+ // normal account login is blocked for this tenant, including any test members.
+export async function openDeveloperLab(db,now=Date.now()){
+ init(db);initializeEntitlements(db);
+ const session=token(),hash=await digest(session),discardedHash=await digest('nxk_'+token()),candidate='WS-'+crypto.randomUUID(),candidateLogin='next-lab-'+token().slice(0,18);
+ return db.transaction(()=>{
+  let lab=db.rows('SELECT tenant,login FROM directory_private_lab WHERE id=1')[0];
+  if(!lab){
+   db.run('CREATE TABLE IF NOT EXISTS directory_admission(tenant TEXT PRIMARY KEY, requires_subscription INTEGER NOT NULL CHECK(requires_subscription IN(0,1))) STRICT');
+   db.run('INSERT INTO directory_admission VALUES(?,0)',candidate);
+   db.run('INSERT INTO directory_user VALUES(?,?,?,?,1,?)',candidateLogin,candidate,'owner',discardedHash,now);
+   db.run('INSERT INTO directory_private_lab VALUES(1,?,?,?)',candidate,candidateLogin,now);
+   lab={tenant:candidate,login:candidateLogin};
+  }
+  ok(db.rows("SELECT 1 FROM directory_user WHERE tenant=? AND login=? AND role='owner' AND active=1",lab.tenant,lab.login).length,'Permission denied');
+  sessionRecord(db,lab.login,hash,now);
+  return {session,actor:{...lab,role:'owner',privateLab:true,entitlement:workspaceEntitlement({...db,transaction:fn=>fn()},lab.tenant,new Date(now).toISOString())}};
+ });
+}
 export async function signInWorkspace(db,input,now=Date.now(),enforceAdmission=false){
  init(db);if(enforceAdmission)initializeEntitlements(db);ok(input&&Object.keys(input).every(k=>['login','key'].includes(k))&&validLogin(input.login)&&validKey(input.key),'Invalid account or access key');
  const login=input.login,keyHash=await digest(input.key),session=token(),hash=await digest(session);
@@ -72,7 +91,7 @@ export async function signInWorkspace(db,input,now=Date.now(),enforceAdmission=f
   const expected=r?.key_hash??'0'.repeat(64);
   let delta=0;for(let i=0;i<64;i++)delta|=expected.charCodeAt(i)^keyHash.charCodeAt(i);
   // Commit attempt counters even on failure; do not throw inside transaction.
-  if(delta!==0||!r?.active||enforceAdmission&&!approved(db,r.tenant,now,true))return null;
+  if(delta!==0||!r?.active||enforceAdmission&&(!approved(db,r.tenant,now,true)||db.rows('SELECT 1 FROM directory_private_lab WHERE tenant=?',r.tenant).length))return null;
   sessionRecord(db,login,hash,now);
   return {...rowUser(r),session,expires:now+SESSION_TTL};
  });
@@ -152,13 +171,13 @@ export async function resetWorkspaceMemberKey(db,actor,input,reactivate=false,no
 // developer session. A fresh key is returned once, never persisted in plaintext.
 // Retrying a lost response acknowledges the change without disclosing a key.
 export async function resetPlatformOwnerKey(db,actor,input,now=Date.now()){
- init(db);const keys=['tenant','login','requestId','expectedRevision','reason'];
+ init(db);initializeEntitlements(db);const keys=['tenant','login','requestId','expectedRevision','reason'];
  ok(actor?.role==='developer'&&actor.login==='platform-developer'&&input&&Object.keys(input).length===keys.length&&keys.every(k=>Object.hasOwn(input,k))&&/^WS-[a-f0-9-]{36}$/.test(input.tenant)&&validLogin(input.login)&&typeof input.requestId==='string'&&/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,95}$/.test(input.requestId)&&Number.isSafeInteger(input.expectedRevision)&&input.expectedRevision>=0&&typeof input.reason==='string'&&input.reason.trim().length>=3&&input.reason.length<=120&&!/[\u0000-\u001f\u007f]/.test(input.reason),'Permission denied');
  const key='nxk_'+token(),hash=await digest(key),reason=input.reason.trim();
  return db.transaction(()=>{
   const old=db.rows('SELECT * FROM directory_owner_key_event WHERE request=?',input.requestId)[0];
   if(old){ok(old.tenant===input.tenant&&old.login===input.login&&old.reason===reason&&old.revision===input.expectedRevision+1,'Owner key request conflict');return {tenant:old.tenant,login:old.login,revision:old.revision,replayed:true,key:null};}
-  const owner=db.rows("SELECT 1 FROM directory_user WHERE tenant=? AND login=? AND role='owner' AND active=1",input.tenant,input.login)[0];ok(owner,'Unknown owner');
+  const owner=db.rows("SELECT 1 FROM directory_user WHERE tenant=? AND login=? AND role='owner' AND active=1",input.tenant,input.login)[0];ok(owner&&!db.rows('SELECT 1 FROM directory_private_lab WHERE tenant=?',input.tenant).length,'Unknown owner');
   const revision=db.rows('SELECT COALESCE(MAX(revision),0) n FROM directory_owner_key_event WHERE tenant=?',input.tenant)[0].n;ok(revision===input.expectedRevision,'Owner key revision conflict');
   ok(reserve(db,'developer-owner-key-'+input.tenant,now,3),'Owner key recovery limit reached');
   db.run("UPDATE directory_user SET key_hash=? WHERE tenant=? AND login=? AND role='owner'",hash,input.tenant,input.login);
