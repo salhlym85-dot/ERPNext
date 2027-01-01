@@ -62,7 +62,7 @@ function history(db,a,id,cap){
  }}
  // Audit sequence, not wall-clock ties or incomparable document prefixes,
  // is the authoritative order of business events.
- const seq=new Map(db.rows("SELECT entity,seq FROM w_audit WHERE tenant=? AND action IN('project.create','project.revise','project.status','project.milestone','project.assign','project.release','task.create','task.revise','task.status','task.dependency','time.record','time.void')",a.tenant).map(r=>[r.entity,r.seq]));
+ const seq=new Map(db.rows("SELECT entity,seq FROM w_audit WHERE tenant=? AND action IN('project.create','project.revise','project.status','project.milestone','project.assign','project.release','task.create','task.revise','task.status','task.dependency','time.record','time.void') AND entity IN(SELECT value FROM json_each(?))",a.tenant,JSON.stringify(events.map(e=>e.id))).map(r=>[r.entity,r.seq]));
  return events.map(r=>{const sequence=seq.get(r.id);ok(Number.isSafeInteger(sequence),'Missing project audit event');return {...r,sequence};}).sort((x,y)=>y.sequence-x.sequence).map(({input,...r})=>{if(!cap.costs){const {budgetMinor,...details}=r.details;if(r.kind==='revision')delete details.reason;return {...r,details};}return r;});
 }
 function financialDetail(db,a,p,report,v){

@@ -104,6 +104,7 @@ const s=[
  'CREATE TABLE IF NOT EXISTS w_audit(tenant TEXT NOT NULL,seq INTEGER NOT NULL,actor TEXT NOT NULL,action TEXT NOT NULL,entity TEXT NOT NULL,created TEXT NOT NULL,PRIMARY KEY(tenant,seq)) STRICT',
  'CREATE INDEX IF NOT EXISTS next_contact_meta_party ON w_meta(tenant,party_kind,party_code,id)',
  'CREATE INDEX IF NOT EXISTS next_audit_time ON w_audit(tenant,created,seq)',
+ 'CREATE INDEX IF NOT EXISTS next_audit_entity ON w_audit(tenant,entity,seq)',
  'CREATE TABLE IF NOT EXISTS w_trade(tenant TEXT NOT NULL,id TEXT NOT NULL,kind TEXT NOT NULL CHECK(kind IN(\'Quotation\',\'Sales Order\',\'Purchase Order\')),date TEXT NOT NULL,request_id TEXT NOT NULL,request_json TEXT NOT NULL,party_json TEXT NOT NULL,company_json TEXT NOT NULL,lines_json TEXT NOT NULL,calculation_json TEXT NOT NULL,original TEXT,actor TEXT NOT NULL,created TEXT NOT NULL,PRIMARY KEY(tenant,id),UNIQUE(tenant,request_id),UNIQUE(tenant,original),FOREIGN KEY(tenant,original) REFERENCES w_trade(tenant,id)) STRICT',
  'CREATE TABLE IF NOT EXISTS w_service_progress(tenant TEXT NOT NULL,invoice TEXT NOT NULL,order_id TEXT NOT NULL,date TEXT NOT NULL,request TEXT NOT NULL,reference TEXT NOT NULL,result TEXT NOT NULL,PRIMARY KEY(tenant,invoice),UNIQUE(tenant,request),FOREIGN KEY(tenant,invoice) REFERENCES p_doc(tenant,id),FOREIGN KEY(tenant,order_id) REFERENCES w_trade(tenant,id)) STRICT',
  'CREATE INDEX IF NOT EXISTS w_service_progress_order ON w_service_progress(tenant,order_id)',
