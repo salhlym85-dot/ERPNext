@@ -226,9 +226,9 @@ function itemRows(db,a){return db.rows('SELECT code,name,stock,whole,warehouse F
 // Resolve exactly the requested master items for bounded operational forms.
 // No policy is inferred from the caller; each row still comes from the tenant.
 function selectedItemRows(db,a,lines){const ids=[...new Set(lines.map(l=>l?.item).filter(x=>typeof x==='string'))];return ids.length?db.rows('SELECT code,name,stock,whole,warehouse FROM w_item WHERE tenant=? AND code IN ('+ids.map(()=>'?').join(',')+') ORDER BY code',a.tenant,...ids):[];}
-function authority(db,a,c,selected=null){
+function authority(db,a,c,selected=null,warehouses=null){
  const items=Object.create(null);for(const r of selected??itemRows(db,a))items[r.code]={wholeUnit:!!r.whole,stock:!!r.stock,...(r.stock?{warehouse:r.warehouse,valuationMethod:'FIFO'}:{})};
- return {tenant:a.tenant,capabilities:['invoice:post','invoice:read','payment:post','return:post','print:preview'],currency:c.currency,taxRateBps:c.tax_bps,openFrom:c.open_from,openTo:c.open_to,accounts:ACCOUNTS,items,authorizedWarehouses:db.rows('SELECT code FROM w_warehouse WHERE tenant=?',a.tenant).map(r=>r.code)};
+ return {tenant:a.tenant,capabilities:['invoice:post','invoice:read','payment:post','return:post','print:preview'],currency:c.currency,taxRateBps:c.tax_bps,openFrom:c.open_from,openTo:c.open_to,accounts:ACCOUNTS,items,authorizedWarehouses:warehouses??db.rows('SELECT code FROM w_warehouse WHERE tenant=?',a.tenant).map(r=>r.code)};
 }
 function posRoundingAuthority(db,a,auth){return {...auth,allowInclusiveRounding:true,resolveRoundingAccount:()=>{const r=ensureInvoiceRoundingAccount(nested(db),{tenant:a.tenant,login:a.login,capabilities:['chart:admin']});if(r.created)audit(db,a,'account.rounding',r.code);else ok(db.rows("SELECT 1 FROM w_audit WHERE tenant=? AND action='account.rounding' AND entity=?",a.tenant,r.code).length,'Unverified invoice rounding account');return r.label;}};}
 function meta(db,a,id){return db.rows('SELECT * FROM w_meta WHERE tenant=? AND id=?',a.tenant,id)[0];}
@@ -409,9 +409,9 @@ function priceNoteSource(db,a,v){
  ok(!db.rows('SELECT 1 FROM ps_sale WHERE tenant=? AND invoice=?',a.tenant,v.original).length,'Use dedicated POS correction workflow');
  return {m,src};
 }
-function priceNoteAuthority(db,a,c,src=null){const order=src?.kind==='Purchase Invoice'&&JSON.parse(src.payload).command.billingOrder;const auth=order?fulfillmentAuthority(db,a,c,tradeRow(db,a,order),false):authority(db,a,c);return {...auth,capabilities:[...auth.capabilities,'price-note:post']};}
+function priceNoteAuthority(db,a,c,src=null,{legacy=false}={}){const cmd=src&&JSON.parse(src.payload).command,order=src?.kind==='Purchase Invoice'&&cmd?.billingOrder;const auth=order?fulfillmentAuthority(db,a,c,tradeRow(db,a,order),false,{legacy}):authority(db,a,c,legacy||!cmd?null:selectedItemRows(db,a,Array.isArray(cmd.lines)?cmd.lines:cmd.item?[{item:cmd.item}]:[]));return {...auth,capabilities:[...auth.capabilities,'price-note:post']};}
 function priceNoteCommand(id,v){return {id,date:v.date,original:v.original,direction:v.direction,lines:v.lines,reason:v.reason};}
-export function issueWorkspacePriceNote(db,a,v){
+export function issueWorkspacePriceNote(db,a,v,{legacy=false}={}){
  need(a,'return');priceNoteInput(v);
  return db.transaction(()=>{
   const {m,src}=priceNoteSource(db,a,v);
@@ -419,7 +419,7 @@ export function issueWorkspacePriceNote(db,a,v){
   const c=company(db,a),display=priceNoteDisplay(m,v),alloc=allocate(db,a,v.requestId,v,priceNoteSeries(src.kind,v.direction),v.date);
   const policy=JSON.parse(src.payload).policy;const itemPolicies=policy.items??[policy.item];
   if(src.kind==='Purchase Invoice'&&v.lines.some(l=>itemPolicies[l.originalLineIndex]?.stock))ok(!scopedBranch(a),'Permission denied');
-  const result=postReferencePriceNote(nested(db),priceNoteAuthority(db,a,c,src),priceNoteCommand(alloc.id,v));
+  const result=postReferencePriceNote(nested(db),priceNoteAuthority(db,a,c,src,{legacy}),priceNoteCommand(alloc.id,v));
   record(db,a,v.requestId,alloc,JSON.parse(m.party_json),JSON.parse(m.company_json),display,'price-note.post');
   if(!alloc.prior&&src.kind==='Sales Invoice'){
    const link=db.rows('SELECT result FROM r_invoice WHERE tenant=? AND id=? UNION ALL SELECT result FROM r_progress WHERE tenant=? AND id=?',a.tenant,v.original,a.tenant,v.original)[0],project=link&&JSON.parse(link.result).project;
@@ -428,7 +428,7 @@ export function issueWorkspacePriceNote(db,a,v){
   return result;
  });
 }
-export function issueReturn(db,a,v,pos=false){
+export function issueReturn(db,a,v,pos=false,{legacy=false}={}){
  need(a,'return');ok(exact(v,['requestId','original','date','lines'])&&Array.isArray(v.lines)&&v.lines.length>0&&v.lines.length<=100,'Invalid return');
  const date=iso(v.date),requestId=code(v.requestId),original=code(v.original);
  return db.transaction(()=>{
@@ -441,7 +441,8 @@ export function issueReturn(db,a,v,pos=false){
   const originalRows=JSON.parse(m.lines_json),display=v.lines.slice().sort((x,y)=>x.originalLineIndex-y.originalLineIndex).map(l=>{const row=originalRows[l.originalLineIndex];ok(row,'Invalid original row');return {...row,quantity:l.quantity,originalLineIndex:l.originalLineIndex};});
   const alloc=allocate(db,a,requestId,v,src.kind==='Sales Invoice'?'CN':'DN',date,pos);
   if(src.kind==='Purchase Invoice'&&!alloc.prior)guardInvoiceWithdrawal(db,a,display.map(r=>({item:r.item,warehouse:r.warehouse,quantity:r.quantity})),null);
-  const result=postReferenceReturn(nested(db),pos?posRoundingAuthority(db,a,authority(db,a,c)):authority(db,a,c),{id:alloc.id,date,original,lines:v.lines});
+  const auth=authority(db,a,c,legacy?null:selectedItemRows(db,a,display));
+  const result=postReferenceReturn(nested(db),pos?posRoundingAuthority(db,a,auth):auth,{id:alloc.id,date,original,lines:v.lines});
   record(db,a,requestId,alloc,JSON.parse(m.party_json),JSON.parse(m.company_json),display,'return.post');
   if(!alloc.prior){
    const rental=db.rows('SELECT result FROM r_invoice WHERE tenant=? AND id=? UNION ALL SELECT result FROM r_progress WHERE tenant=? AND id=?',a.tenant,original,a.tenant,original)[0],project=rental&&JSON.parse(rental.result).project;
@@ -714,8 +715,8 @@ function fulfillmentPlan(db,a,c,order,v){
  const command={kind:sales?'Sales Invoice':'Purchase Invoice',date:v.date,order:order.id,lines:shown.map(x=>({item:x.item,warehouse:x.warehouse,quantity:x.quantity,unitPrice:x.unitPrice})),allocations,...(priceAllocation?{priceAllocation}:{})};
  return {plan,lines,shown,command,result:{lines:plan,allocations,...(priceAllocation?{priceAllocation}:{})}};
 }
-function fulfillmentAuthority(db,a,c,order,create=true){
- const auth=authority(db,a,c);
+function fulfillmentAuthority(db,a,c,order,create=true,{legacy=false}={}){
+ const auth=authority(db,a,c,legacy?null:selectedItemRows(db,a,JSON.parse(order.request_json).lines));
  if(order.kind==='Sales Order')return {...auth,capabilities:[...auth.capabilities,'fulfillment:post','fulfillment:bill','fulfillment:credit','fulfillment:physical-return']};
  let clearing;
  if(create){
@@ -732,7 +733,7 @@ function visibleFulfillmentResult(a,r){if(financial(a))return r;const {gl,stock,
 function saveFulfillment(db,a,id,order,v,p){
  db.run('INSERT INTO w_fulfillment VALUES(?,?,?,?,?,?)',a.tenant,id,order.id,v.date,v.event,canonical(p.result));
 }
-export function issueFulfillment(db,a,v){
+export function issueFulfillment(db,a,v,{legacy=false}={}){
  actor(a);ok(can(a,'sales')||can(a,'purchasing'),'Permission denied');fulfillmentInputs(v);
  return db.transaction(()=>{
   const c=company(db,a),order=fulfillmentOrder(db,a,v);tradeNeeds(a,order.kind);
@@ -742,7 +743,7 @@ export function issueFulfillment(db,a,v){
    const f=db.rows('SELECT * FROM w_fulfillment WHERE tenant=? AND doc=?',a.tenant,alloc.id)[0],d=db.rows('SELECT result,kind FROM p_doc WHERE tenant=? AND id=? AND sealed=1',a.tenant,alloc.id)[0];
    ok(f?.order_id===order.id&&f.event===v.event&&d?.kind===kind,'Document ID conflict');return visibleFulfillmentResult(a,{...JSON.parse(d.result),replayed:true});
   }
-  const p=fulfillmentPlan(db,a,c,order,v),auth=fulfillmentAuthority(db,a,c,order);
+  const p=fulfillmentPlan(db,a,c,order,v),auth=fulfillmentAuthority(db,a,c,order,true,{legacy});
   let consumed=[];
   if(v.event==='Deliver'){
    reservationDate(db,a,order,v.date);
@@ -767,7 +768,7 @@ function fulfillmentCreditInput(v){
 function saveFulfillmentCredit(db,a,id,order,v,result){
  db.run('INSERT INTO w_fulfillment_credit VALUES(?,?,?,?,?,?)',a.tenant,id,v.original,order.id,v.date,canonical({allocations:result.creditAllocations,reason:v.reason}));
 }
-export function issueFulfillmentCredit(db,a,v){
+export function issueFulfillmentCredit(db,a,v,{legacy=false}={}){
  need(a,'return');fulfillmentCreditInput(v);
  return db.transaction(()=>{
   const c=company(db,a),origin=db.rows("SELECT * FROM w_fulfillment WHERE tenant=? AND doc=? AND event='Bill'",a.tenant,v.original)[0],m=meta(db,a,v.original);
@@ -781,7 +782,7 @@ export function issueFulfillmentCredit(db,a,v){
   const last=db.rows('SELECT MAX(date) d FROM (SELECT date FROM w_fulfillment WHERE tenant=? AND order_id=? UNION ALL SELECT date FROM w_fulfillment_credit WHERE tenant=? AND order_id=? UNION ALL SELECT date FROM w_fulfillment_return WHERE tenant=? AND order_id=?)',a.tenant,order.id,a.tenant,order.id,a.tenant,order.id)[0].d;
   ok(!last||v.date>=last,'Backdated fulfillment credit');
   const originalLines=JSON.parse(m.lines_json),shown=v.lines.slice().sort((x,y)=>x.originalLineIndex-y.originalLineIndex).map(l=>{const row=originalLines[l.originalLineIndex];ok(row,'Invalid original credit line');return {...row,quantity:l.quantity,originalLineIndex:l.originalLineIndex};});
-  const result=postReferenceFulfillmentCredit(nested(db),fulfillmentAuthority(db,a,c,order,false),{id:alloc.id,date:v.date,original:v.original,lines:v.lines,reason:v.reason});
+  const result=postReferenceFulfillmentCredit(nested(db),fulfillmentAuthority(db,a,c,order,false,{legacy}),{id:alloc.id,date:v.date,original:v.original,lines:v.lines,reason:v.reason});
   record(db,a,v.requestId,alloc,JSON.parse(m.party_json),JSON.parse(m.company_json),shown,'fulfillment.credit');
   saveFulfillmentCredit(db,a,alloc.id,order,v,result);return result;
  });
@@ -800,7 +801,7 @@ function physicalReturnWitness(result,v){return {lines:result.returnLines.map(l=
 function savePhysicalReturn(db,a,id,order,v,result){
  db.run('INSERT INTO w_fulfillment_return VALUES(?,?,?,?,?,?)',a.tenant,id,v.original,order.id,v.date,canonical(physicalReturnWitness(result,v)));
 }
-export function issuePhysicalReturn(db,a,v){
+export function issuePhysicalReturn(db,a,v,{legacy=false}={}){
  need(a,'return');physicalReturnInput(v);
  return db.transaction(()=>{
   const c=company(db,a),origin=db.rows("SELECT * FROM w_fulfillment WHERE tenant=? AND doc=? AND event IN('Deliver','Receive')",a.tenant,v.original)[0],m=meta(db,a,v.original);
@@ -814,7 +815,7 @@ export function issuePhysicalReturn(db,a,v){
   // Returning supplier goods withdraws physical stock and cannot consume
   // reservations belonging to another customer's sales order.
   if(origin.event==='Receive')guardInvoiceWithdrawal(db,a,shown,null);
-  const result=postReferencePhysicalReturn(nested(db),fulfillmentAuthority(db,a,c,order,false),{id:alloc.id,date:v.date,original:v.original,lines:v.lines,reason:v.reason});
+  const result=postReferencePhysicalReturn(nested(db),fulfillmentAuthority(db,a,c,order,false,{legacy}),{id:alloc.id,date:v.date,original:v.original,lines:v.lines,reason:v.reason});
   record(db,a,v.requestId,alloc,JSON.parse(m.party_json),JSON.parse(m.company_json),shown,'fulfillment.return');
   savePhysicalReturn(db,a,alloc.id,order,v,result);return result;
  });
@@ -1937,13 +1938,13 @@ function assertPartySnapshot(r,tenant){
  ok(allKeys(r,['tenant','code','kind','name','vat','city'])&&r.tenant===tenant&&['Customer','Supplier'].includes(r.kind),'Invalid contact snapshot');
  code(r.code);text(r.name);taxId(r.vat);optional(r.city);
 }
-function insertRow(db,table,row){
- const cols=db.rows('PRAGMA table_info('+table+')').map(r=>r.name);
+function insertRow(db,table,row,validatedColumns=null){
+ const cols=validatedColumns??db.rows('PRAGMA table_info('+table+')').map(r=>r.name);
  ok(allKeys(row,cols),'Invalid archive table columns');
  db.run('INSERT INTO '+table+' ('+cols.join(',')+') VALUES ('+cols.map(()=>'?').join(',')+')',...cols.map(k=>row[k]));
 }
 const restoreAllocate=(db,a,req,v,series,date)=>allocate(db,a,req,v,series,date,true);
-export function restoreWorkspace(db,a,archive){
+export function restoreWorkspace(db,a,archive,{legacy=false}={}){
  need(a,'backup');
  ok(allKeys(archive,['format','schemaVersion','tenant','exportedAt','data'])&&archive.format==='NEXT-workspace-export-v1'&&[3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,61,62,63,64,65,66,67,68,69,70,71,72,73,74].includes(archive.schemaVersion)&&/^WS-[a-f0-9-]{36}$/.test(archive.tenant)&&validTime(archive.exportedAt)&&allKeys(archive.data,archiveRestoreTables(archive.schemaVersion)),'Invalid workspace archive');
  requireExpenseArchiveProof(archive);
@@ -1972,16 +1973,29 @@ export function restoreWorkspace(db,a,archive){
  const c=data.w_company[0];assertCompanySnapshot(c,src);
  return db.transaction(()=>{
   for(const t of RESTORE_TABLES)ok(!db.rows('SELECT 1 FROM '+t+' WHERE tenant=? LIMIT 1',a.tenant).length,'Workspace must be empty for recovery');
-  for(const t of RESTORE_TABLES){const cols=db.rows('PRAGMA table_info('+t+')').map(r=>r.name);ok(data[t].every(r=>allKeys(r,cols)),'Invalid archive table columns');}
-  beginCapacityImport(db,a);insertRow(db,'w_company',mapped(c));
-  for(const r of data.w_warehouse){code(r.code);text(r.name);insertRow(db,'w_warehouse',mapped(r));}
+  // Every row still undergoes exact column validation and database constraints.
+  // The schema is stable throughout this transaction; do not repeat PRAGMA
+  // table_info for each of tens of thousands of already-validated rows.
+  const archiveColumns=new Map();for(const t of RESTORE_TABLES){const cols=db.rows('PRAGMA table_info('+t+')').map(r=>r.name);ok(data[t].every(r=>allKeys(r,cols)),'Invalid archive table columns');if(!legacy)archiveColumns.set(t,cols);}
+  const writeRow=(table,row)=>insertRow(db,table,row,archiveColumns.get(table));
+  beginCapacityImport(db,a);writeRow('w_company',mapped(c));
+  for(const r of data.w_warehouse){code(r.code);text(r.name);writeRow('w_warehouse',mapped(r));}
   ok(data.w_warehouse.some(r=>r.code==='MAIN'),'Missing primary warehouse');
-  for(const r of data.w_party){assertPartySnapshot(r,src);insertRow(db,'w_party',mapped(r));}
+  for(const r of data.w_party){assertPartySnapshot(r,src);writeRow('w_party',mapped(r));}
   for(const r of data.w_item){
    code(r.code);text(r.name);ok([0,1].includes(r.stock)&&[0,1].includes(r.whole),'Invalid item policy');
    ok(r.stock?r.whole===1&&data.w_warehouse.some(w=>w.code===r.warehouse):r.warehouse==='','Invalid item warehouse');
-   insertRow(db,'w_item',mapped(r));
+   writeRow('w_item',mapped(r));
   }
+  // Uniqueness was enforced by the preceding tenant-local inserts. Index
+  // immutable archived masters once rather than linearly rescanning them.
+  const itemMaster=new Map(data.w_item.map(r=>[r.code,r])),partyMaster=new Set(data.w_party.map(r=>r.code+'\0'+r.kind));
+  const hasParty=party=>legacy?data.w_party.some(p=>p.code===party.code&&p.kind===party.kind):partyMaster.has(party.code+'\0'+party.kind);
+  // These policies are the rows just validated and inserted into this same
+  // isolated tenant. They cannot change during the synchronous replay.
+  const trustedItems=legacy?null:new Map(itemRows(db,a).map(r=>[r.code,r]));
+  const trustedWarehouses=legacy?null:db.rows('SELECT code FROM w_warehouse WHERE tenant=?',a.tenant).map(r=>r.code);
+  const replayItems=display=>legacy?null:[...new Set((Array.isArray(display)?display:[]).map(l=>l?.item).filter(x=>typeof x==='string'))].sort().map(id=>trustedItems.get(id)).filter(Boolean);
   const auditRows=data.w_audit.slice().sort((x,y)=>x.seq-y.seq);
   const actions=['company.create','company.update','warehouse.save','party.save','party.profile','confirmation.create','confirmation.response','item.save','invoice.post','receipt.post','supplier.payment','return.post','price-note.post','progress.post','backup.restore','trade.create','trade.invoice','account.create','account.group','account.assign','account.reporting','account.budget','payment.terms','journal.post','stock.post','stock.count','reservation.post','reservation.consume','account.clearing','account.rounding','fulfillment.post','fulfillment.bill','fulfillment.credit','fulfillment.return','payment.allocate','credit.allocate','credit.refund','advance.post','payment.reverse','bank.import','bank.allocate','bank.release','bank.balance','expense.post','expense.reverse','expense.attachment','hr.hire','hr.profile','hr.profile-correction','hr.compensation','hr.compensation-correction','hr.attendance','hr.record','hr.organization','hr.attachment','hr.leave.submit','hr.leave.decision','hr.leave.revoke','hr.leave-category','hr.leave-quota','payroll.run','payroll.approval','payroll.payment','payroll.payment-reverse','payroll.void','claim.submit','claim.decision','claim.batch','claim.payment','claim.payment-reverse','claim.void','asset.register','asset.depreciate','asset.dispose','asset.profile','project.create','project.revise','project.status','project.milestone','project.assign','project.release','task.create','task.revise','task.status','task.dependency','time.record','time.void','rental.unit','rental.book','rental.event','rental.invoice','rental.progress','manufacturing.bom','manufacturing.order','manufacturing.complete','manufacturing.cancel','pos.catalog','pos.terminal','pos.price','pos.open','pos.sale','pos.refund','pos.close','pos.table','pos.cart','pos.cart.revise','pos.cart.cancel','pos.cart.checkout','pos.kitchen','pos.drawer','pos.settlement','settings.save','message.send','message.mark','note.create','note.revise','notice.mark','notice.emit','alert.observe','branch.create','branch.revise','branch.warehouse','branch.trade','branch.document','fiscal.period'];
   ok(auditRows.length>0&&auditRows[0].action==='company.create','Invalid archive audit history');
@@ -1989,7 +2003,7 @@ export function restoreWorkspace(db,a,archive){
   restoreContactProfiles(db,a,data.w_party_profile,data.w_party,auditRows,src);
   const fiscal=validateFiscalHistory(data.w_fiscal_period,data.w_fiscal_event,auditRows,c,src);
   const periodCompany=(date,seq=null)=>{if(!fiscal.registered)return mapped(c);const p=fiscal.periodFor(date,seq);return {...mapped(c),open_from:p.open_from,open_to:p.open_to};};
-  for(const t of FISCAL_TABLES){for(const row of data[t])insertRow(db,t,mapped(row));}
+  for(const t of FISCAL_TABLES){for(const row of data[t])writeRow(t,mapped(row));}
   const events=auditRows.filter(r=>['invoice.post','receipt.post','supplier.payment','return.post','price-note.post','progress.post','stock.post','fulfillment.post','fulfillment.bill','fulfillment.credit','fulfillment.return','payment.allocate','credit.allocate','credit.refund','advance.post','payment.reverse'].includes(r.action));
   ok(events.length===data.p_doc.length&&data.w_meta.length===events.length&&data.w_request.length===events.length&&new Set(events.map(r=>r.entity)).size===events.length,'Invalid archive document history');
   const chartAuthority={...accountingAuthority(a,mapped(c)),capabilities:['chart:admin','journal:post']};
@@ -2023,7 +2037,7 @@ export function restoreWorkspace(db,a,archive){
    const v=JSON.parse(row.request_json),party=JSON.parse(row.party_json),snapshot=JSON.parse(row.company_json),display=JSON.parse(row.lines_json);
    ok(row.request_json===canonical(v)&&row.request_id===v.requestId&&row.kind===v.kind&&row.date===v.date&&row.original===v.original,'Invalid commercial request');
    assertCompanySnapshot(snapshot,src);assertPartySnapshot(party,src);
-   ok(party.code===v.party&&party.kind===(v.kind==='Purchase Order'?'Supplier':'Customer')&&data.w_party.some(p=>p.code===party.code&&p.kind===party.kind),'Invalid commercial party snapshot');
+   ok(party.code===v.party&&party.kind===(v.kind==='Purchase Order'?'Supplier':'Customer')&&hasParty(party),'Invalid commercial party snapshot');
    // Commercial records may predate a policy change before the first
    // invoice, so re-evaluate using their own historical tax/period snapshot.
    const tradePeriod=fiscal.registered&&!fiscal.beforeRegistry(e.seq)?periodCompany(v.date,e.seq):snapshot;
@@ -2032,7 +2046,7 @@ export function restoreWorkspace(db,a,archive){
    for(let i=0;i<display.length;i++){text(display[i].name);ok(same({...expected[i],name:display[i].name},display[i]),'Invalid commercial line snapshot');}
    if(prior)ok(same(JSON.parse(prior.calculation_json),calc)&&same(JSON.parse(prior.party_json),mapped(party))&&same(JSON.parse(prior.company_json),mapped(snapshot))&&same(JSON.parse(prior.lines_json),display),'Invalid converted quotation snapshot');
    ok(allocateTrade(db,a,v.kind,v.date)===row.id,'Invalid commercial number');
-   insertRow(db,'w_trade',{...mapped(row),party_json:JSON.stringify(mapped(party)),company_json:JSON.stringify(mapped(snapshot))});
+   writeRow('w_trade',{...mapped(row),party_json:JSON.stringify(mapped(party)),company_json:JSON.stringify(mapped(snapshot))});
   }
   ok(sameRows(db.rows('SELECT * FROM w_trade_seq WHERE tenant=?',a.tenant),data.w_trade_seq.map(mapped)),'Invalid commercial sequence');
   const sourceDocs=new Map(data.p_doc.map(r=>[r.id,r])),requests=new Map(data.w_request.map(r=>[r.doc,r])),metas=new Map(data.w_meta.map(r=>[r.id,r]));
@@ -2048,10 +2062,10 @@ export function restoreWorkspace(db,a,archive){
    const d=sourceDocs.get(e.entity),req=requests.get(e.entity),m=metas.get(e.entity);
    ok(d&&req&&m&&d.sealed===1&&e.actor===m.actor&&validTime(m.created),'Missing archive document metadata');
    const v=JSON.parse(req.payload);ok(req.payload===canonical(v)&&v.requestId===req.request,'Invalid archive request');
-   const party=JSON.parse(m.party_json),snapshot=JSON.parse(m.company_json),display=JSON.parse(m.lines_json),periodC=periodCompany(d.date,e.seq),auth=authority(db,a,periodC);
+   const party=JSON.parse(m.party_json),snapshot=JSON.parse(m.company_json),display=JSON.parse(m.lines_json),periodC=periodCompany(d.date,e.seq),auth=authority(db,a,periodC,replayItems(display),trustedWarehouses);
    const posRounding=archive.schemaVersion>=74&&(req.request.startsWith('pos-sale:')||req.request.startsWith('pos-credit:'))&&(JSON.parse(d.payload).roundingAccount||JSON.parse(d.payload).inclusiveReturnAllocation===true)?{...auth,allowInclusiveRounding:true,resolveRoundingAccount:()=>{const rounding=customEvents.find(x=>x.action==='account.rounding');ok(rounding&&rounding.seq<e.seq,'Invalid archived invoice rounding chronology');const row=db.rows('SELECT code,name FROM g_account WHERE tenant=? AND code=?',a.tenant,rounding.entity)[0];ok(row,'Missing archived rounding account');return row.code+' - '+row.name;}}:auth;
    if(e.action==='stock.post')ok(same(party,internalStockParty({tenant:src})),'Invalid archived internal stock party');else assertPartySnapshot(party,src);assertCompanySnapshot(snapshot,src);
-   ok(party.code===m.party_code&&party.kind===m.party_kind&&(e.action==='stock.post'||data.w_party.some(p=>p.code===party.code&&p.kind===party.kind))&&fiscal.knownSnapshot(snapshot)&&snapshot.tax_bps===c.tax_bps&&Array.isArray(display),'Invalid historical document snapshot');
+   ok(party.code===m.party_code&&party.kind===m.party_kind&&(e.action==='stock.post'||hasParty(party))&&fiscal.knownSnapshot(snapshot)&&snapshot.tax_bps===c.tax_bps&&Array.isArray(display),'Invalid historical document snapshot');
    if(['invoice.post','stock.post','advance.post'].includes(e.action))ok(snapshot.open_from===periodC.open_from&&snapshot.open_to===periodC.open_to,'Invalid fiscal issuance snapshot');
    let alloc,result;
    if(e.action==='stock.post'){
@@ -2069,7 +2083,7 @@ export function restoreWorkspace(db,a,archive){
     ok(!last||v.date>=last,'Backdated physical return');
     ok(same(physicalReturnDisplay(prior,v),display),'Invalid archived physical return lines');
     alloc=restoreAllocate(db,a,req.request,v,order.kind==='Sales Order'?'DR':'RR',iso(v.date));
-    result=postReferencePhysicalReturn(nested(db),fulfillmentAuthority(db,a,periodC,order,false),{id:alloc.id,date:v.date,original:v.original,lines:v.lines,reason:v.reason});
+    result=postReferencePhysicalReturn(nested(db),fulfillmentAuthority(db,a,periodC,order,false,{legacy}),{id:alloc.id,date:v.date,original:v.original,lines:v.lines,reason:v.reason});
     ok(row.result===canonical(physicalReturnWitness(result,v)),'Invalid archived physical return parity');
     savePhysicalReturn(db,a,alloc.id,order,v,result);
    }else if(e.action==='fulfillment.credit'){
@@ -2081,7 +2095,7 @@ export function restoreWorkspace(db,a,archive){
     const original=JSON.parse(prior.lines_json),derived=v.lines.slice().sort((x,y)=>x.originalLineIndex-y.originalLineIndex).map(l=>{const x=original[l.originalLineIndex];ok(x,'Invalid archived credit line');return {...x,quantity:l.quantity,originalLineIndex:l.originalLineIndex};});
     ok(same(derived,display),'Invalid archived credit lines');
     alloc=restoreAllocate(db,a,req.request,v,order.kind==='Sales Order'?'CN':'DN',iso(v.date));
-    result=postReferenceFulfillmentCredit(nested(db),fulfillmentAuthority(db,a,periodC,order,false),{id:alloc.id,date:v.date,original:v.original,lines:v.lines,reason:v.reason});
+    result=postReferenceFulfillmentCredit(nested(db),fulfillmentAuthority(db,a,periodC,order,false,{legacy}),{id:alloc.id,date:v.date,original:v.original,lines:v.lines,reason:v.reason});
     ok(row.result===canonical({allocations:result.creditAllocations,reason:v.reason}),'Invalid archived fulfillment credit parity');
     saveFulfillmentCredit(db,a,alloc.id,order,v,result);
    }else if(['fulfillment.post','fulfillment.bill'].includes(e.action)){
@@ -2096,14 +2110,14 @@ export function restoreWorkspace(db,a,archive){
     const clearing=customEvents.find(x=>x.action==='account.clearing');
     if(order.kind==='Purchase Order')ok(clearing&&clearing.seq<e.seq,'Invalid archived receipt clearing chronology');
     alloc=restoreAllocate(db,a,req.request,v,fulfillmentSeries(p.command.kind),v.date);
-    result=(v.event==='Bill'?postReferenceFulfillmentBilling:postReferencePhysicalFulfillment)(nested(db),fulfillmentAuthority(db,a,periodC,order,false),{id:alloc.id,...p.command});
+    result=(v.event==='Bill'?postReferenceFulfillmentBilling:postReferencePhysicalFulfillment)(nested(db),fulfillmentAuthority(db,a,periodC,order,false,{legacy}),{id:alloc.id,...p.command});
     saveFulfillment(db,a,alloc.id,order,v,p);
    }else if(e.action==='invoice.post'){
     ok((allKeys(v,['requestId','kind','date','party','lines','discount','included'])||allKeys(v,['requestId','kind','date','party','lines','discount','included','printDetails']))&&['Sales Invoice','Purchase Invoice'].includes(v.kind)&&d.kind===v.kind&&v.party===party.code&&party.kind===(v.kind==='Sales Invoice'?'Customer':'Supplier')&&Array.isArray(v.lines)&&v.lines.length>0&&v.lines.length<=100,'Invalid archive invoice');
     if(Object.hasOwn(v,'printDetails'))validatePrintDetails(v.printDetails,v.date);
     ok(display.length===v.lines.length,'Invalid archived invoice lines');
     for(let i=0;i<display.length;i++){
-     const row=v.lines[i],shown=display[i],item=data.w_item.find(x=>x.code===row.item);
+     const row=v.lines[i],shown=display[i],item=legacy?data.w_item.find(x=>x.code===row.item):itemMaster.get(row.item);
      ok(item&&exact(row,['item','quantity','unitPrice','warehouse','billingUnit'])&&same({...displayCommercialLine(row,{...item,name:shown.name})},shown),'Invalid archived invoice line snapshot');text(shown.name);
     }
     alloc=restoreAllocate(db,a,req.request,v,d.kind==='Sales Invoice'?'SI':'PI',iso(v.date));
@@ -2125,7 +2139,7 @@ export function restoreWorkspace(db,a,archive){
     ok(prior&&origin&&['Sales Invoice','Purchase Invoice'].includes(origin.kind)&&PRICE_NOTES.includes(d.kind)&&same(JSON.parse(prior.party_json),mapped(party))&&same(JSON.parse(prior.company_json),mapped(snapshot))&&same(priceNoteDisplay(prior,v),display),'Invalid archived price note source');
     ok(!data.ps_sale.some(r=>r.invoice===v.original),'Invalid archived price note source workflow');
     alloc=restoreAllocate(db,a,req.request,v,priceNoteSeries(origin.kind,v.direction),iso(v.date));
-    result=postReferencePriceNote(nested(db),priceNoteAuthority(db,a,periodC,origin),priceNoteCommand(alloc.id,v));
+    result=postReferencePriceNote(nested(db),priceNoteAuthority(db,a,periodC,origin,{legacy}),priceNoteCommand(alloc.id,v));
     ok(result.kind===d.kind,'Invalid archived note direction');
    }else if(e.action==='payment.reverse'){
     ok(archive.schemaVersion>=49&&d.kind==='Payment Reversal'&&display.length===0,'Payment reversal requires archive v49');paymentReversalInput(v);
@@ -2136,7 +2150,7 @@ export function restoreWorkspace(db,a,archive){
     result=postReferencePaymentReversal(nested(db),paymentReversalAuthority(db,a,periodC),paymentReversalCommand(alloc.id,v));
    }else if(e.action==='advance.post'){
     ok(archive.schemaVersion>=16,'Advance requires archive v16');advanceInput(v);
-    ok(d.kind===(v.direction==='Receive'?'Customer Advance':'Supplier Advance')&&display.length===0&&party.code===v.party&&party.kind===(v.direction==='Receive'?'Customer':'Supplier')&&data.w_party.some(p=>p.code===party.code&&p.kind===party.kind),'Invalid archived advance snapshot');
+    ok(d.kind===(v.direction==='Receive'?'Customer Advance':'Supplier Advance')&&display.length===0&&party.code===v.party&&party.kind===(v.direction==='Receive'?'Customer':'Supplier')&&hasParty(party),'Invalid archived advance snapshot');
     const customEvent=customEvents.find(x=>x.entity===v.account);ok(!customEvent||customEvent.seq<e.seq,'Invalid archived advance account chronology');
     alloc=restoreAllocate(db,a,req.request,v,'ADV',iso(v.date));
     result=postReferenceAdvance(nested(db),advanceAuthority(db,a,periodC,v),advanceCommand(alloc.id,v));
@@ -2169,8 +2183,8 @@ export function restoreWorkspace(db,a,archive){
     result=postReferenceReturn(nested(db),posRounding,{id:alloc.id,date:v.date,original:v.original,lines:v.lines});
    }
    ok(!alloc.prior&&alloc.id===d.id&&d.date===v.date&&result.id===d.id,'Invalid archive document number');
-   insertRow(db,'w_meta',{...mapped(m),party_json:JSON.stringify(mapped(party)),company_json:JSON.stringify(mapped(snapshot))});
-   insertRow(db,'w_request',mapped(req));
+   writeRow('w_meta',{...mapped(m),party_json:JSON.stringify(mapped(party)),company_json:JSON.stringify(mapped(snapshot))});
+   writeRow('w_request',mapped(req));
   }
   // Count movements were already replayed in source audit order. Rebuild
   // every historical count witness against the exact pre-adjustment stock
@@ -2206,13 +2220,13 @@ export function restoreWorkspace(db,a,archive){
    const result=finishStockCount(plan,receipt,issue);
    ok(row.result===canonical(result),'Invalid archived count parity');
    for(const id of links)claimed.add(id);
-   insertRow(db,'w_count',mapped(row));
+   writeRow('w_count',mapped(row));
   }
   const linkEvents=auditRows.filter(r=>r.action==='trade.invoice');ok(linkEvents.length===data.w_trade_link.length&&new Set(linkEvents.map(r=>r.entity)).size===linkEvents.length,'Invalid commercial invoice history');
   for(const l of data.w_trade_link){
    const e=linkEvents.find(x=>x.entity===l.order_id),order=tradeRow(db,a,l.order_id),req=requests.get(l.invoice_id),doc=sourceDocs.get(l.invoice_id);
    ok(e&&order&&['Sales Order','Purchase Order'].includes(order.kind)&&req&&doc&&req.request===l.request_id&&doc.date>=order.date&&req.payload===canonical(invoiceCommandForOrder(order,l.request_id,doc.date))&&same(JSON.parse(doc.result).calculation,JSON.parse(order.calculation_json))&&!db.rows('SELECT 1 FROM w_fulfillment WHERE tenant=? AND order_id=?',a.tenant,order.id).length,'Invalid archived order invoice link');
-   insertRow(db,'w_trade_link',mapped(l));
+   writeRow('w_trade_link',mapped(l));
   }
   // Reconstruct reservation history at its true source audit positions.
   // Source postings were replayed above; every historic outbound movement
@@ -2244,7 +2258,7 @@ export function restoreWorkspace(db,a,archive){
      ok(lines.length>0&&same(v.lines,lines.map(l=>({lineIndex:l.lineIndex,quantity:l.quantity}))),'Invalid archived consumed reservation quantity');
     }
     ok(nextReservationId(db,a,v.date)===row.id&&row.result===canonical({lines}),'Invalid archived reservation parity');
-    insertRow(db,'w_reservation',mapped(row));
+    writeRow('w_reservation',mapped(row));
    }else if(sourceEvents.has(e.entity)&&sourceEvents.get(e.entity).seq===e.seq){
     const moves=data.p_stock.filter(x=>x.id===e.entity).sort((x,y)=>x.line_idx-y.line_idx);
     if(!moves.some(x=>x.quantity<0))continue;
@@ -2311,7 +2325,7 @@ export function restoreWorkspace(db,a,archive){
    const original=e.action==='expense.reverse'?db.rows('SELECT * FROM e_expense WHERE tenant=? AND id=?',a.tenant,row.original)[0]:null;
    ok(e.action!=='expense.reverse'||original,'Missing archived expense original');
    verifyExpenseArchive(db,{...expenseAuthority(a,periodCompany(JSON.parse(row.input).date,posting.seq)),login:row.actor},row,e,original);
-   insertRow(db,e.action==='expense.post'?'e_expense':'e_reversal',mapped(row));
+   writeRow(e.action==='expense.post'?'e_expense':'e_reversal',mapped(row));
   }
   for(const expense of data.e_expense){const reversal=data.g_journal.find(j=>j.original===expense.id&&j.kind==='Reversal');ok(!reversal||data.e_reversal.some(r=>r.id===reversal.id&&r.original===expense.id),'Missing expense reversal evidence');}
   for(const t of EXPENSE_TABLES)ok(sameRows(db.rows('SELECT * FROM '+t+' WHERE tenant=?',a.tenant),data[t].map(mapped)),'Invalid expense archive parity '+t);
@@ -2372,7 +2386,7 @@ export function restoreWorkspace(db,a,archive){
   const recordEvents=auditRows.filter(e=>e.action==='hr.record'),fileEvents=auditRows.filter(e=>e.action==='hr.attachment');
   ok(recordEvents.length===data.h_employee_record.length&&fileEvents.length===data.h_employee_attachment.length&&new Set(recordEvents.map(e=>e.entity)).size===recordEvents.length&&new Set(fileEvents.map(e=>e.entity)).size===fileEvents.length,'Invalid private HR audit history');
   for(const e of recordEvents){const r=data.h_employee_record.find(x=>x.employee+':'+x.revision===e.entity),hire=r&&auditRows.find(x=>x.action==='hr.hire'&&x.entity===r.employee+':1');ok(r&&hire&&hire.seq<e.seq&&r.actor===e.actor&&validTime(r.created),'Invalid employee record archive chronology');const {replayed,...produced}=saveHRRecord(nested(db),{...a,login:r.actor},JSON.parse(r.input),r.created);ok(!replayed&&same(produced,mapped(r)),'Invalid employee record archive parity');}
-  for(const e of fileEvents){const r=data.h_employee_attachment.find(x=>x.id===e.entity),hire=r&&auditRows.find(x=>x.action==='hr.hire'&&x.entity===r.employee+':1');ok(r&&hire&&hire.seq<e.seq&&r.actor===e.actor&&validTime(r.created)&&/^HA-[a-f0-9-]{36}$/.test(r.id)&&/^[a-f0-9]{64}$/.test(r.sha256),'Invalid employee file archive chronology');insertRow(db,'h_employee_attachment',mapped(r));}
+  for(const e of fileEvents){const r=data.h_employee_attachment.find(x=>x.id===e.entity),hire=r&&auditRows.find(x=>x.action==='hr.hire'&&x.entity===r.employee+':1');ok(r&&hire&&hire.seq<e.seq&&r.actor===e.actor&&validTime(r.created)&&/^HA-[a-f0-9-]{36}$/.test(r.id)&&/^[a-f0-9]{64}$/.test(r.sha256),'Invalid employee file archive chronology');writeRow('h_employee_attachment',mapped(r));}
   ok(sameRows(db.rows('SELECT * FROM h_employee_record WHERE tenant=?',a.tenant),data.h_employee_record.map(mapped))&&attachmentParity(db,a.tenant,'h_employee_attachment',data.h_employee_attachment,mapped),'Invalid private HR archive parity');
   restoreLeaveEvidence(db,a,data,auditRows,src);
   for(const t of [...HR_TABLES,'h_claim_payment_reversal','h_profile_correction','h_compensation_correction','h_payroll_payment_reversal','h_payroll_approval'])ok(sameRows(db.rows('SELECT * FROM '+t+' WHERE tenant=?',a.tenant),data[t].map(mapped)),'Invalid HR archive parity '+t);
@@ -2665,9 +2679,9 @@ export function restoreWorkspace(db,a,archive){
   }
   ok(sameRows(db.rows('SELECT * FROM w_service_branch WHERE tenant=?',a.tenant),data.w_service_branch.map(mapped)),'Invalid service branch archive parity');
   const attachmentEvents=auditRows.filter(e=>e.action==='expense.attachment');ok(attachmentEvents.length===data.e_attachment.length&&new Set(attachmentEvents.map(e=>e.entity)).size===attachmentEvents.length,'Invalid attachment audit history');
-  for(const e of attachmentEvents){const r=data.e_attachment.find(x=>x.id===e.entity),source=r&&auditRows.find(x=>x.entity===r.source_id&&x.action===(r.source_kind==='direct'?'expense.post':'claim.submit'));ok(r&&source&&source.seq<e.seq&&r.actor===e.actor&&validTime(r.created)&&/^AT-[a-f0-9-]{36}$/.test(r.id)&&/^[a-f0-9]{64}$/.test(r.sha256),'Invalid attachment archive chronology');insertRow(db,'e_attachment',mapped(r));}
+  for(const e of attachmentEvents){const r=data.e_attachment.find(x=>x.id===e.entity),source=r&&auditRows.find(x=>x.entity===r.source_id&&x.action===(r.source_kind==='direct'?'expense.post':'claim.submit'));ok(r&&source&&source.seq<e.seq&&r.actor===e.actor&&validTime(r.created)&&/^AT-[a-f0-9-]{36}$/.test(r.id)&&/^[a-f0-9]{64}$/.test(r.sha256),'Invalid attachment archive chronology');writeRow('e_attachment',mapped(r));}
   ok(attachmentParity(db,a.tenant,'e_attachment',data.e_attachment,mapped),'Invalid attachment archive parity');
-  for(const r of auditRows)insertRow(db,'w_audit',mapped(r));
+  for(const r of auditRows)writeRow('w_audit',mapped(r));
   const batchEvents=auditRows.filter(e=>e.action==='claim.batch');
   ok(batchEvents.length===data.h_claim_batch.length&&new Set(batchEvents.map(e=>e.entity)).size===batchEvents.length,'Invalid claim batch archive history');
   for(const e of batchEvents){const row=data.h_claim_batch.find(x=>x.id===e.entity);ok(row&&row.actor===e.actor&&validTime(row.created)&&row.created<=e.created,'Invalid claim batch archive event');const cmd=JSON.parse(row.input);ok(Array.isArray(cmd.claims)&&cmd.claims.every(id=>auditRows.some(x=>x.seq<e.seq&&x.action==='claim.decision'&&x.entity===id&&x.actor===row.actor)),'Invalid claim batch archive chronology');restoreClaimBatch(nested(db),a,mapped(row));}

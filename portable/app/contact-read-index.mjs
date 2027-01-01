@@ -76,15 +76,20 @@ export function contactHistoryCounts(db,tenant,kind,code){
 // the payer's display label. Source PLE amounts and immutable document
 // timestamps determine every value. Recompute a posting group on source
 // insertion instead of maintaining an independent financial balance.
-const statementProjection="SELECT p.tenant,p.id,original.party_kind,original.party_code,p.account,d.date,m.created,d.kind,SUM(CASE WHEN p.amount>0 THEN p.amount ELSE 0 END),SUM(CASE WHEN p.amount<0 THEN -p.amount ELSE 0 END) FROM p_ple p JOIN p_doc d ON d.tenant=p.tenant AND d.id=p.id JOIN w_meta m ON m.tenant=d.tenant AND m.id=d.id JOIN w_meta original ON original.tenant=p.tenant AND original.id=p.invoice WHERE d.sealed=1 AND original.party_kind IN('Customer','Supplier')";
+const statementProjection="SELECT p.tenant,p.id,original.party_kind,original.party_code,p.account,d.date,m.created,d.kind,SUM(CASE WHEN p.amount>0 THEN p.amount ELSE 0 END),SUM(CASE WHEN p.amount<0 THEN -p.amount ELSE 0 END) FROM p_ple p CROSS JOIN p_doc d ON d.tenant=p.tenant AND d.id=p.id CROSS JOIN w_meta m ON m.tenant=d.tenant AND m.id=d.id CROSS JOIN w_meta original ON original.tenant=p.tenant AND original.id=p.invoice WHERE d.sealed=1 AND original.party_kind IN('Customer','Supplier')";
 const statementGroup=" GROUP BY p.tenant,p.id,original.party_kind,original.party_code,p.account,d.date,m.created,d.kind ON CONFLICT(tenant,id,party_kind,party_code,account) DO UPDATE SET date=excluded.date,created=excluded.created,kind=excluded.kind,increase=excluded.increase,decrease=excluded.decrease";
 export function initializeContactStatementIndex(db){db.transaction(()=>{
  db.run("CREATE TABLE IF NOT EXISTS w_party_ledger_read(tenant TEXT NOT NULL,id TEXT NOT NULL,party_kind TEXT NOT NULL,party_code TEXT NOT NULL,account TEXT NOT NULL,date TEXT NOT NULL,created TEXT NOT NULL,kind TEXT NOT NULL,increase INTEGER NOT NULL,decrease INTEGER NOT NULL,PRIMARY KEY(tenant,id,party_kind,party_code,account)) STRICT");
  db.run("CREATE INDEX IF NOT EXISTS next_party_ledger_read_date ON w_party_ledger_read(tenant,party_kind,party_code,account,date,created,id)");
  db.run("CREATE TABLE IF NOT EXISTS w_party_ledger_sync(tenant TEXT PRIMARY KEY,cursor TEXT NOT NULL,complete INTEGER NOT NULL CHECK(complete IN(0,1))) STRICT");
  db.run("CREATE TRIGGER IF NOT EXISTS next_party_ledger_company AFTER INSERT ON w_company BEGIN INSERT OR IGNORE INTO w_party_ledger_sync VALUES(NEW.tenant,'',1); END");
- db.run("CREATE TRIGGER IF NOT EXISTS next_party_ledger_meta AFTER INSERT ON w_meta BEGIN INSERT INTO w_party_ledger_read "+statementProjection+" AND p.tenant=NEW.tenant AND p.id=NEW.id"+statementGroup+"; INSERT INTO w_party_ledger_read "+statementProjection+" AND p.tenant=NEW.tenant AND p.id IN(SELECT id FROM p_ple WHERE tenant=NEW.tenant AND invoice=NEW.id AND id<>NEW.id)"+statementGroup+"; END");
- db.run("CREATE TRIGGER IF NOT EXISTS next_party_ledger_ple AFTER INSERT ON p_ple WHEN EXISTS(SELECT 1 FROM w_meta m WHERE m.tenant=NEW.tenant AND m.id=NEW.id) BEGIN INSERT INTO w_party_ledger_read "+statementProjection+" AND p.tenant=NEW.tenant AND p.id=NEW.id"+statementGroup+"; END");
+ // The former planner could start with all metadata for the same party
+ // before resolving the one posting, causing quadratic reads during replay.
+ // Fix the join order in this rebuildable projection only. Keep the same
+ // source predicates, GROUP BY and immutable fiscal / ledger constraints.
+ const install=(name,sql)=>{const installed=db.rows("SELECT sql FROM sqlite_master WHERE type='trigger' AND name=?",name)[0]?.sql,old=sql.replaceAll(' CROSS JOIN ',' JOIN ');if(installed===old)db.run('DROP TRIGGER '+name);else if(installed&&installed!==sql)throw Error('Unknown contact statement projection trigger');if(installed!==sql)db.run(sql);};
+ install('next_party_ledger_meta',"CREATE TRIGGER next_party_ledger_meta AFTER INSERT ON w_meta BEGIN INSERT INTO w_party_ledger_read "+statementProjection+" AND p.tenant=NEW.tenant AND p.id=NEW.id"+statementGroup+"; INSERT INTO w_party_ledger_read "+statementProjection+" AND p.tenant=NEW.tenant AND p.id IN(SELECT id FROM p_ple WHERE tenant=NEW.tenant AND invoice=NEW.id AND id<>NEW.id)"+statementGroup+"; END");
+ install('next_party_ledger_ple',"CREATE TRIGGER next_party_ledger_ple AFTER INSERT ON p_ple WHEN EXISTS(SELECT 1 FROM w_meta m WHERE m.tenant=NEW.tenant AND m.id=NEW.id) BEGIN INSERT INTO w_party_ledger_read "+statementProjection+" AND p.tenant=NEW.tenant AND p.id=NEW.id"+statementGroup+"; END");
 });}
 export function contactStatementIndexReady(db,tenant,max=256){
  const s=db.rows('SELECT cursor,complete FROM w_party_ledger_sync WHERE tenant=?',tenant)[0];if(s?.complete)return true;
