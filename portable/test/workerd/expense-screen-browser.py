@@ -14,7 +14,7 @@ with sync_playwright() as p:
  page.get_by_role('button',name='فتح',exact=True).first.click();expect(page.get_by_text('حالة المطالبة:',exact=False)).to_contain_text('SAR 15.00')
  f=page.get_by_role('button',name='عكس سند ',exact=False).locator('..');f.locator('input[name=reason]').fill('Wrong payment account');f.locator('button[type=submit]').click();expect(page.get_by_text('تم الحفظ بنجاح',exact=True)).to_be_visible()
  page.get_by_role('button',name='فتح',exact=True).first.click();expect(page.get_by_text('حالة المطالبة:',exact=False)).to_contain_text('SAR 25.00');expect(page.get_by_text('معكوس · ',exact=False)).to_be_visible()
- with ctx.expect_page() as correction_page:page.locator('.expense-detail tbody tr').filter(has_text='معكوس').get_by_role('button',name='معاينة وطباعة').last.click()
+ with ctx.expect_page() as correction_page:page.locator('.expense-detail tbody tr').filter(has_text='معكوس').get_by_role('button',name='سند العكس',exact=True).click()
  cp=correction_page.value;cp.wait_for_load_state();expect(cp.get_by_text('Reimbursement Reversal',exact=False)).to_be_visible();expect(cp.get_by_text('Wrong payment account',exact=True)).to_be_visible();cp.pdf(path='/tmp/next-expense-reimbursement-reversal.pdf',prefer_css_page_size=True);cp.close()
  page.locator('.expense-upload input[type=file]').set_input_files('/tmp/next-expense-reimbursement-reversal.pdf');page.get_by_role('button',name='حفظ المرفق').click();expect(page.get_by_text('تم حفظ المستند بنجاح',exact=True)).to_be_visible();expect(page.get_by_text('next-expense-reimbursement-reversal.pdf',exact=True)).to_be_visible()
  with page.expect_download() as downloaded:page.get_by_role('link',name='تنزيل').click()
