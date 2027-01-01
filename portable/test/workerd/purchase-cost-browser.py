@@ -1,3 +1,4 @@
+from ui_nav import open_rail_module
 import os,sys
 from playwright.sync_api import sync_playwright,expect
 url=sys.argv[1].rstrip('/')
@@ -15,7 +16,7 @@ with sync_playwright() as p:
  expect(page.locator('form').filter(has=page.get_by_role('button',name='ترحيل إذن استلام جزئي',exact=True))).to_have_count(0)
  f=page.locator('form').filter(has=page.get_by_role('button',name='فوترة الكميات المستلمة',exact=True));f.locator('input[name=date]').fill('2026-12-31');f.locator('input[name=qty0]').fill('3');page.once('dialog',lambda d:d.accept());f.get_by_role('button',name='فوترة الكميات المستلمة').click()
  expect(page.get_by_role('button',name='فوترة الكميات المستلمة',exact=True)).to_have_count(0)
- page.locator('.rail [data-view=purchases]').click();expect(page.get_by_role('heading',name='المشتريات',exact=True)).to_be_visible()
+ open_rail_module(page,"purchases");expect(page.get_by_role('heading',name='المشتريات',exact=True)).to_be_visible()
  id=os.environ['NEXT_PURCHASE_NOTE_SOURCE'];page.get_by_role('searchbox',name='بحث برقم المستند، المورد أو مرجع الفاتورة').fill(id)
  page.get_by_role('button',name=id,exact=True).click();expect(page.get_by_role('heading',name=id,exact=True)).to_be_visible()
  page.get_by_text('فتح نموذج الإشعار',exact=True).click();f=page.locator('form').filter(has=page.get_by_role('button',name='ترحيل الإشعار',exact=True))

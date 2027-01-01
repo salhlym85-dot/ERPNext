@@ -1,3 +1,4 @@
+from ui_nav import open_rail_module
 """Cross-screen visual evidence, authenticated with real isolated Worker data."""
 import os,sys,json
 from pathlib import Path
@@ -23,7 +24,7 @@ with sync_playwright() as pw:
   parent={'quotes':'sales','salesOrders':'sales','purchaseOrders':'purchases'}.get(v,v)
   if v=='home':page.locator('.wordmark').click()
   elif page.locator('body.launcher').count():page.locator('.modulegrid [data-view="'+parent+'"]').click()
-  else:page.locator('.rail [data-view="'+parent+'"]').click()
+  else:open_rail_module(page,parent)
   if v!=parent:page.locator('[data-stage="'+v+'"]').click()
   expect(page.locator("#screen")).to_have_attribute("aria-busy","false")
   page.wait_for_timeout(450)

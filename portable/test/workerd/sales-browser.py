@@ -1,3 +1,4 @@
+from ui_nav import open_rail_module
 import os,sys
 from playwright.sync_api import sync_playwright,expect
 url=sys.argv[1].rstrip('/')
@@ -33,7 +34,7 @@ with sync_playwright() as p:
  page.get_by_role('button',name='رجوع',exact=True).click();page.get_by_role('button',name='مسح التصفية').click()
  page.get_by_role('button',name='أوامر البيع',exact=True).last.click();expect(page.get_by_role('heading',name='أوامر البيع',exact=True)).to_be_visible()
  page.locator('#screen tbody tr').filter(has_text=os.environ['NEXT_SALES_ORDER']).get_by_role('button',name='فتح').click();expect(page.get_by_role('heading',name='المستخلصات وفوترة الخدمات المرحلية')).to_be_visible();expect(page.get_by_text('Second progress',exact=True)).to_be_visible()
- page.locator('.rail [data-view=sales]').click();expect(page.get_by_role('heading',name='المبيعات التجارية')).to_be_visible()
+ open_rail_module(page,"sales");expect(page.get_by_role('heading',name='المبيعات التجارية')).to_be_visible()
  page.locator('select[name=kind]').select_option('Delivery Note');expect(page.locator('#screen tbody tr')).to_have_count(1);page.locator('#screen tbody tr').get_by_role('button',name='فتح').click()
  with ctx.expect_page() as pop:page.get_by_role('button',name='معاينة وطباعة').click()
  dp=pop.value;dp.wait_for_load_state();expect(dp.get_by_text('Delivery Note',exact=False)).to_be_visible();dp.pdf(path='/tmp/next-sales-delivery.pdf',prefer_css_page_size=True,print_background=True);dp.close()
@@ -47,7 +48,7 @@ with sync_playwright() as p:
  fp.locator('input[name=date]').fill('2026-12-31');fp.locator('input[name=reference]').fill('Browser milestone');fp.locator('input[name=amount0]').fill('100.00')
  page.once('dialog',lambda d:d.accept());fp.get_by_role('button',name='ترحيل فاتورة المستخلص').click()
  expect(page.get_by_text('Browser milestone',exact=True)).to_be_visible()
- page.locator('.rail [data-view=sales]').click();expect(page.get_by_role('heading',name='المبيعات التجارية')).to_be_visible()
+ open_rail_module(page,"sales");expect(page.get_by_role('heading',name='المبيعات التجارية')).to_be_visible()
  page.set_viewport_size({'width':390,'height':844});expect(page.locator('.sales-metrics')).to_be_visible();assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')
  page.screenshot(path='/tmp/next-commercial-sales-mobile.png',full_page=True)
  page.set_viewport_size({'width':1440,'height':950});page.screenshot(path='/tmp/next-commercial-sales-desktop.png',full_page=True)

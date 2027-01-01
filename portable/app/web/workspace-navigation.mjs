@@ -1,18 +1,20 @@
-// Routes remain intact for permissions, direct record opening and search;
-// related commercial routes become contextual stages, not parallel modules.
-export const navigationGroups=Object.freeze([
- ['التجارة',['sales','pos','purchases','contacts']],
- ['التشغيل وسلسلة الإمداد',['inventory','projects','rental','manufacturing']],
- ['المالية',['accounting','payments','expenses','assets']],
- ['الموارد البشرية',['hr','payroll']],
- ['الإدارة والمتابعة',['approvals','documents','reports','settings']]
+// Internal navigation is a short domain rail plus a contextual, permission-aware
+// module menu. Home launcher and all underlying routes remain unchanged.
+export const navigationDomains=Object.freeze([
+ {id:'commerce',label:'التجارة',icon:0,keys:['sales','pos','purchases','contacts']},
+ {id:'operations',label:'التشغيل',icon:2,keys:['inventory','projects','rental','manufacturing']},
+ {id:'finance',label:'المالية',icon:9,keys:['accounting','payments','expenses','assets']},
+ {id:'people',label:'الموظفون',icon:5,keys:['hr','payroll']},
+ {id:'followup',label:'التقارير',icon:19,keys:['reports','approvals','documents']},
+ {id:'admin',label:'الإدارة',icon:11,keys:['settings']}
 ]);
+export const navigationGroups=Object.freeze(navigationDomains.map(({label,keys})=>[label,keys]));
 export const commercialParent=v=>['quotes','salesOrders','sales'].includes(v)?'sales':['purchaseOrders','purchases'].includes(v)?'purchases':null;
 export const primaryModule=v=>!['quotes','salesOrders','purchaseOrders'].includes(v);
 export const commercialStages=purchase=>purchase?[
- ['purchaseOrders','أوامر الشراء'],['purchases','الفواتير والاستلام'],['payments','السداد والتسويات']
+ ['purchaseOrders','أوامر الشراء'],['purchases','الفواتير والسجل'],['purchase-physical','الاستلام'],['purchase-adjustments','الإشعارات والمرتجعات'],['payments','السداد والتسويات']
 ]:[
- ['quotes','عروض الأسعار'],['salesOrders','أوامر البيع'],['sales','الفواتير والتسليم'],['payments','التحصيل والتسويات']
+ ['quotes','عروض الأسعار'],['salesOrders','أوامر البيع'],['sales','الفواتير والسجل'],['sales-physical','التسليم'],['sales-adjustments','الإشعارات والمرتجعات'],['payments','التحصيل والتسويات']
 ];
 export const commercialRecordRoute=kind=>({
  Quotation:'quotes','Sales Order':'salesOrders','Purchase Order':'purchaseOrders',

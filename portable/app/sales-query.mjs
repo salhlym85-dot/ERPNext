@@ -3,8 +3,8 @@
 const ok=(v,m)=>{if(!v)throw Error(m);};
 const normalize=v=>String(v??'').normalize('NFKD').replace(/[\u064B-\u065F\u0670]/g,'').replace(/[أإآ]/g,'ا').replace(/[٠-٩]/g,n=>String(n.charCodeAt(0)-1632)).toLowerCase().trim();
 const iso=v=>typeof v==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(v)&&Number.isFinite(Date.parse(v))&&new Date(v).toISOString().slice(0,10)===v;
-const types=['All','Sales Invoice','Sales Return','Sales Credit Note','Sales Debit Note','Delivery Note','Delivery Return'];
-const purchaseTypes=['All','Purchase Invoice','Purchase Return','Purchase Credit Note','Purchase Debit Note','Purchase Receipt','Purchase Receipt Return'];
+const types=['All','Adjustments','Physical','Sales Invoice','Sales Return','Sales Credit Note','Sales Debit Note','Delivery Note','Delivery Return'];
+const purchaseTypes=['All','Adjustments','Physical','Purchase Invoice','Purchase Return','Purchase Credit Note','Purchase Debit Note','Purchase Receipt','Purchase Receipt Return'];
 const statuses=['All','Open','Settled','Credit','Physical'];
 function sum(rows,key){let n=0;for(const r of rows){const v=r[key]??0;ok(Number.isSafeInteger(v)&&Number.isSafeInteger(n+v),'Sales total exceeds exact range');n+=v;}return n;}
 function status(r){return r.outstanding===null?'Physical':r.outstanding<0?'Credit':r.outstanding>0?'Open':'Settled';}
@@ -15,7 +15,8 @@ export function salesListInput(v,purchase=false){
 export function commercialSalesPage(state,v,purchase=false,pageSize=25,allRows=false){
  salesListInput(v,purchase);const kinds=purchase?purchaseTypes:types,prefix=purchase?'Purchase':'Sales';
  const q=normalize(v.query),all=state.documents.filter(x=>x.channel==='Commercial'&&kinds.includes(x.kind)&&(!v.from||x.date>=v.from)&&(!v.to||x.date<=v.to));
- const matching=all.filter(x=>(v.kind==='All'||x.kind===v.kind)&&(v.status==='All'||status(x)===v.status)&&normalize([x.id,x.kind,x.party.name,x.party.code,x.original].join(' ')).includes(q));
+ const groupMatch=x=>v.kind==='All'||x.kind===v.kind||v.kind==='Adjustments'&&[prefix+' Credit Note',prefix+' Debit Note',prefix+' Return'].includes(x.kind)||v.kind==='Physical'&&[purchase?'Purchase Receipt':'Delivery Note',purchase?'Purchase Receipt Return':'Delivery Return'].includes(x.kind);
+ const matching=all.filter(x=>groupMatch(x)&&(v.status==='All'||status(x)===v.status)&&normalize([x.id,x.kind,x.party.name,x.party.code,x.original].join(' ')).includes(q));
  const pages=Math.max(1,Math.ceil(matching.length/pageSize)),page=Math.min(v.page,pages);
  const invoices=all.filter(x=>x.kind===prefix+' Invoice'),debits=all.filter(x=>x.kind===prefix+' Debit Note'),credits=all.filter(x=>[prefix+' Return',prefix+' Credit Note'].includes(x.kind));
  const source=all.filter(x=>x.outstanding!==null);
@@ -28,4 +29,18 @@ export function commercialTradePage(state,v,purchase=false,pageSize=25,allRows=f
  const linked=all.filter(x=>v.kind==='Quotation'?x.linkedOrder:x.linkedInvoice||x.billingComplete||x.progressStatus==='Complete'),pages=Math.max(1,Math.ceil(matching.length/pageSize)),page=Math.min(v.page,pages);
  const totalMinor=all.reduce((n,x)=>{ok(Number.isSafeInteger(x.calculation.totalMinor)&&Number.isSafeInteger(n+x.calculation.totalMinor),'Trade amount limit');return n+x.calculation.totalMinor;},0);
  return {...state,commercial:[],tradePage:{kind:v.kind,page,pages,total:matching.length,rows:allRows?matching:matching.slice((page-1)*pageSize,page*pageSize),metrics:{count:all.length,totalMinor,linked:linked.length,unlinked:all.length-linked.length}}};
+}
+
+// Exports reuse the very same filtered, tenant/branch-scoped rows as the
+// list. CSV cells neutralize spreadsheet formula execution; monetary values
+// are exact integer minor units converted only for presentation.
+const csvCell=v=>{if(typeof v==='number'){ok(Number.isFinite(v),'Invalid CSV number');return String(v);}let s=String(v??'');if(/^[\s]*[=+@-]/.test(s)||/^[\t\r\n]/.test(s))s="'"+s;return '"'+s.replaceAll('"','""')+'"';};
+const minor=v=>v===null||v===undefined?'':(ok(Number.isSafeInteger(v),'Invalid commercial amount'),v/100);
+const fiscalKind={'Sales Invoice':'فاتورة مبيعات','Purchase Invoice':'فاتورة مشتريات','Sales Credit Note':'إشعار دائن','Sales Debit Note':'إشعار مدين','Purchase Credit Note':'إشعار دائن من المورد','Purchase Debit Note':'إشعار مدين من المورد','Sales Return':'مرتجع مبيعات','Purchase Return':'مرتجع مشتريات','Delivery Note':'إذن تسليم','Delivery Return':'مرتجع تسليم','Purchase Receipt':'إذن استلام','Purchase Receipt Return':'مرتجع استلام',Quotation:'عرض سعر','Sales Order':'أمر بيع','Purchase Order':'أمر شراء'};
+const fiscalStatus={Open:'مبلغ مستحق',Settled:'مسدد / مسوّى',Credit:'رصيد دائن',Physical:'حركة مخزون'};
+export function commercialListCSV(data,trade=false){
+ const rows=trade?data.tradePage.rows:data.salesPage.rows;
+ const headers=trade?['رقم المستند','النوع','التاريخ','الجهة','الإجمالي (SAR)','أمر البيع المرتبط','الفاتورة المرتبطة','الحالة']:['رقم المستند','النوع','التاريخ','الجهة','الإجمالي (SAR)','المتبقي (SAR)','الحالة','المرجع'];
+ const cells=rows.map(r=>trade?[r.id,fiscalKind[r.kind],r.date,r.party.name,minor(r.calculation.totalMinor),r.linkedOrder,r.linkedInvoice,r.linkedOrder||r.linkedInvoice||r.billingComplete||r.progressStatus==='Complete'?'مكتمل / مرتبط':r.fulfillmentCount||r.progressStatus?'تنفيذ جزئي':'قائم']: [r.id,fiscalKind[r.kind],r.date,r.party.name,minor(r.totalMinor),minor(r.outstanding),fiscalStatus[r.status],r.original]);
+ return '\ufeff'+[headers,...cells].map(row=>row.map(csvCell).join(',')).join('\r\n');
 }

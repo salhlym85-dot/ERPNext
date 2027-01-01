@@ -1,3 +1,4 @@
+from ui_nav import open_rail_module
 import os,sys
 from playwright.sync_api import sync_playwright,expect
 with sync_playwright() as pw:
@@ -22,14 +23,14 @@ with sync_playwright() as pw:
  # Refresh from the inventory screen while a real request is deliberately slow.
  page.evaluate("window.__slowPath='/api/inventory';window.__slowSeen=0")
  page.locator('#refresh').click();expect(page.locator('#screen')).to_have_attribute('aria-busy','true')
- page.locator('.rail [data-view=accounting]').click()
+ open_rail_module(page,"accounting")
  page.wait_for_function('typeof window.__releaseRead==="function"');page.evaluate('window.__releaseRead();window.__releaseRead=null')
  expect(page.get_by_role('heading',name='المحاسبة',exact=True)).to_be_visible(timeout=8000)
  assert page.evaluate('window.__slowSeen')==1
  # A failing first read must not discard the later explicitly chosen screen.
  page.evaluate("window.__slowPath='/api/purchase-list';window.__failPath='/api/purchase-list';window.__slowSeen=0")
- page.locator('.rail [data-view=purchases]').click();expect(page.locator('#screen')).to_have_attribute('aria-busy','true')
- page.locator('.rail [data-view=contacts]').click()
+ open_rail_module(page,"purchases");expect(page.locator('#screen')).to_have_attribute('aria-busy','true')
+ open_rail_module(page,"contacts")
  page.wait_for_function('typeof window.__releaseRead==="function"');page.evaluate('window.__releaseRead();window.__releaseRead=null')
  expect(page.get_by_role('heading',name='العملاء والموردون',exact=True)).to_be_visible(timeout=8000)
  assert page.evaluate('window.__slowSeen')==1
@@ -41,7 +42,7 @@ with sync_playwright() as pw:
  expect(page.get_by_role('heading',name='المبيعات التجارية',exact=True)).to_be_visible()
  expect(page.get_by_text('عميل تجريبي – مؤسسة المقاولات',exact=True).first).to_be_visible()
  # Reproduce a real stale-balance supplier-payment 409 (not a mocked error).
- page.locator('.rail [data-view=purchases]').click();expect(page.get_by_role('heading',name='المشتريات',exact=True)).to_be_visible()
+ open_rail_module(page,"purchases");expect(page.get_by_role('heading',name='المشتريات',exact=True)).to_be_visible()
  before=page.evaluate("async()=>await (await fetch('/api/state')).json()")
  invoice=next(d for d in before['documents'] if d['kind']=='Purchase Invoice' and d['outstanding']>10000)
  row=page.locator('#screen tbody tr').filter(has=page.get_by_role('button',name=invoice['id'],exact=True));row.get_by_role('button',name='فتح',exact=True).click()
@@ -62,7 +63,7 @@ with sync_playwright() as pw:
   r=route.fetch();assert r.status==200;route.abort()
  page.route('**/api/allocated-payment',lose_response);page.once('dialog',lambda d:d.accept());f.get_by_role('button',name='ترحيل سند صرف').click();expect(page.locator('#status')).to_contain_text('لم تتأكد نتيجة إرسال العملية');page.unroute('**/api/allocated-payment')
  # An unresolved financial write is never converted into a queued navigation.
- page.locator('.rail [data-view=accounting]').click()
+ open_rail_module(page,"accounting")
  expect(page.get_by_role('heading',name=invoice['id'],exact=True)).to_be_visible()
  expect(page.get_by_role('button',name='التحقق من نفس العملية')).to_be_visible()
  page.get_by_role('button',name='التحقق من نفس العملية').click();expect(page.get_by_text('تم الحفظ بنجاح',exact=True)).to_be_visible()

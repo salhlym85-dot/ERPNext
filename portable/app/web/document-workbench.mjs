@@ -8,16 +8,24 @@ export function mountDocumentWorkbench({root,d,panel,E,add,btn,section,table,mon
  const wrap=E('div',null,'document-workbench');wrap.dataset.documentId=d.id;
  const header=E('div',null,'document-context');header.append(add(E('div'),E('span','مساحة المستند','document-eyebrow'),E('strong',d.id,'document-context-id')),E('span',kind[d.kind]??d.kind,'pill'));if(back)header.append(btn('المستند السابق',back));
  panel.before(wrap);wrap.append(header);
+ const purchase=d.kind.startsWith('Purchase'),stages=purchase?[['أمر الشراء',['Purchase Order']],['الاستلام',['Purchase Receipt']],['الفوترة',['Purchase Invoice']],['التصحيح',['Purchase Credit Note','Purchase Debit Note','Purchase Return','Purchase Receipt Return']],['السداد',['Payment Entry','Allocated Payment','Credit Allocation','Credit Refund','Payment Reversal','Supplier Advance']]]:[['عرض السعر',['Quotation']],['أمر البيع',['Sales Order']],['التسليم',['Delivery Note']],['الفوترة',['Sales Invoice']],['التصحيح',['Sales Credit Note','Sales Debit Note','Sales Return','Delivery Return']],['التحصيل',['Payment Entry','Allocated Payment','Credit Allocation','Credit Refund','Payment Reversal','Customer Advance']]];
+ const workflowBar=E('div',null,'document-progress');workflowBar.setAttribute('aria-label','مسار المستند المرتبط');wrap.append(workflowBar);
+ for(const [label,kinds] of stages){const matches=records.filter(r=>kinds.includes(r.kind)),found=matches.find(r=>r.id===d.id)??matches[0];const step=E('button',null,'document-progress-step');step.type='button';step.append(E('strong',label),E('small',matches.length?matches.length+' مستند':'غير مرتبط'));if(found){step.dataset.previewRecord=found.id;step.onclick=()=>selectRecord(found);}else{step.disabled=true;}workflowBar.append(step);}
+ const summary=E('div',null,'document-context-fields');for(const [k,v] of [[purchase?'المورد':'العميل',d.party?.name],[ 'التاريخ',d.date],['الإجمالي',d.calculation?money(d.calculation.totalMinor):null],['المتبقي',d.outstanding===undefined||d.outstanding===null?null:money(d.outstanding)]])if(v!==null&&v!==undefined&&v!=='')summary.append(add(E('div'),E('small',k),E('strong',v)));if(summary.children.length)wrap.append(summary);
+
  const grid=E('div',null,'document-split'),body=E('div',null,'document-center');body.append(panel);grid.append(body);
  const terms=d.printDetails??d.command?.printDetails;
- if(terms&&Object.values(terms).some(Boolean)){
+ if(terms&&Object.values(terms).some(v=>v!==null&&v!==undefined&&v!=='')){
   const labels={validUntil:'صالح حتى',paymentDays:'مدة السداد (أيام)',attention:'عناية',reference:'المرجع',intro:'المقدمة',paymentTerms:'شروط السداد',deliveryTerms:'شروط التسليم',conditions:'الشروط والأحكام'};
   const details=E('details',null,'document-term-summary card');details.append(E('summary','البيانات التجارية والشروط'));const list=E('div',null,'document-term-list');for(const [k,l] of Object.entries(labels))if(terms[k]!==undefined&&terms[k]!==null&&terms[k]!=='')list.append(add(E('div'),E('small',l),E('p',terms[k])));details.append(list);body.append(details);
  }
  const side=E('aside',null,'document-preview-card card');side.setAttribute('aria-label','معاينة المستند');
  const previewHead=E('div',null,'document-preview-head'),previewTitle=E('strong','معاينة المستند'),previewName=E('span',null,'document-preview-name'),frameArea=E('div',null,'document-preview-area'),toolbar=E('div',null,'document-preview-toolbar');
  previewHead.append(previewTitle,previewName);side.append(previewHead,toolbar,frameArea);grid.append(side);wrap.append(grid);
- let shown=selected;
+ let shown=selected,zoom=100,expanded=false;
+ const setZoom=value=>{zoom=Math.max(75,Math.min(150,value));const iframe=frameArea.querySelector('iframe');if(iframe){iframe.style.width=zoom+'%';iframe.style.minWidth='100%';}frameArea.dataset.zoom=String(zoom);const label=toolbar.querySelector('.preview-zoom-label');if(label)label.textContent=zoom+'%';};
+ const setExpanded=value=>{expanded=value;side.classList.toggle('preview-expanded',value);side.setAttribute('aria-label',value?'المعاينة الموسعة للمستند':'معاينة المستند');const b=toolbar.querySelector('.preview-expand-button');if(b)b.textContent=value?'إغلاق التوسيع':'توسيع';};
+ side.addEventListener('keydown',e=>{if(e.key==='Escape'&&expanded){setExpanded(false);toolbar.querySelector('.preview-expand-button')?.focus();}});
  const sideMode=d.kind.startsWith('Purchase')?'purchases':'sales';
  function canOpen(r){const target=commercialRecordRoute(r.kind);return !!(target&&allow(target)||r.payment&&allow('payments')&&operation('state'));}
  function openRecord(r){const target=commercialRecordRoute(r.kind),from={view:commercialRecordRoute(d.kind),id:d.id};if(target&&allow(target))return go(target,r.id,{relatedFrom:from});if(r.payment&&allow('payments')&&operation('state'))return go('payments',r.id,{tab:'history',side:sideMode==='purchases'?'Supplier':'Customer',query:r.id,from:r.date,to:r.date,page:1,commercialMode:sideMode,relatedFrom:from});}
@@ -26,8 +34,11 @@ export function mountDocumentWorkbench({root,d,panel,E,add,btn,section,table,mon
   shown=r;onPreview(r.id);previewName.textContent=r.id;toolbar.replaceChildren();frameArea.replaceChildren();
   if(operation('print')){
    const iframe=E('iframe');iframe.title='معاينة '+r.id;iframe.setAttribute('sandbox','');iframe.src='/api/commercial-preview/'+encodeURIComponent(r.id);iframe.loading='eager';frameArea.append(iframe);
+   const zoomLabel=E('span','100%','preview-zoom-label'),expand=btn(expanded?'إغلاق التوسيع':'توسيع',()=>setExpanded(!expanded));expand.classList.add('preview-expand-button');
+   toolbar.append(btn('−',()=>setZoom(zoom-25)),zoomLabel,btn('+',()=>setZoom(zoom+25)),btn('ملاءمة',()=>setZoom(100)),expand);
    toolbar.append(btn('فتح والطباعة',()=>window.open('/api/print/'+encodeURIComponent(r.id),'_blank','noopener')));
   }else frameArea.append(E('p','المعاينة الطباعية غير متاحة وفق صلاحيات الحساب.'));
+  if(operation('print'))setZoom(zoom);
   if(r.id!==d.id&&canOpen(r))toolbar.append(btn('فتح بيانات المستند',()=>void openRecord(r),true));
   if(r.id!==d.id)toolbar.append(btn('معاينة المستند الحالي',()=>selectRecord(current)));
   if(focus){const bounds=side.getBoundingClientRect();if(bounds.top<75||bounds.top>innerHeight-180)side.scrollIntoView({block:'start',behavior:'smooth'});}

@@ -1,3 +1,4 @@
+from ui_nav import open_rail_module
 """Browser tests against an isolated actual Workers runtime."""
 import os,sys,datetime,json
 from playwright.sync_api import sync_playwright,expect
@@ -159,7 +160,7 @@ with sync_playwright() as pw:
  assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'),'mobile home overflow'
  go('sales');expect(page.get_by_text(invoice_id,exact=True)).to_be_visible()
  page.locator('#menu').click();expect(page.locator('.rail')).to_be_visible()
- page.locator('.rail [data-view=sales]').click();expect(page.locator('.rail')).to_be_hidden();page.locator('[data-stage=quotes]').click()
+ open_rail_module(page,"sales");expect(page.locator('.rail')).to_be_hidden();page.locator('[data-stage=quotes]').click()
  expect(page.locator('.insights strong').nth(2)).to_have_text('1')
  assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'),'mobile table overflow'
 

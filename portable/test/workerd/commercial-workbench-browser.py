@@ -1,3 +1,4 @@
+from ui_nav import open_rail_module
 import os,sys,io,subprocess
 from pathlib import Path
 from PIL import Image,ImageDraw
@@ -18,7 +19,9 @@ with sync_playwright() as pw:
  f.get_by_text('الشروط الافتراضية · عرض السعر',exact=True).click();f.locator('[name=quotation_paymentDays]').fill('45');f.locator('[name=quotation_paymentTerms]').fill('45 يومًا من تاريخ الفاتورة');f.locator('[name=quotation_deliveryTerms]').fill('ثلاثة أيام بعد أمر الشراء');f.locator('[name=quotation_intro]').fill('يسرنا تقديم عرضنا التجاري وفق المواصفات المطلوبة.')
  f.locator('[name=quotation_conditions]').fill('\n'.join([f'شرط تجريبي {i+1}: حسب الاتفاق المعتمد.' for i in range(11)]))
  f.get_by_role('button',name='حفظ هوية المطبوعات').click();expect(panel.get_by_text('تم حفظ هوية المطبوعات.',exact=True)).to_be_visible()
- page.locator('.rail [data-view=sales]').click();expect(page.locator('.rail [data-view=quotes]')).to_have_count(0)
+ open_rail_module(page,"sales");expect(page.locator('.rail [data-view=quotes]')).to_have_count(0)
+ page.locator('[data-stage=sales-physical]').click();expect(page.locator('select[name=kind]')).to_have_value('Physical');expect(page.locator('[data-stage=sales-physical]')).to_have_attribute('aria-current','page')
+ page.locator('[data-stage=sales-adjustments]').click();expect(page.locator('select[name=kind]')).to_have_value('Adjustments')
  page.locator('[data-stage=quotes]').click();expect(page.locator('[data-stage=quotes]')).to_have_attribute('aria-current','page')
  page.get_by_role('button',name='عرض سعر جديد').click();form=page.locator('#screen form');form.locator('select[name=party]').select_option('C')
  for i in range(5):
@@ -30,10 +33,32 @@ with sync_playwright() as pw:
  expect(form.locator('[name=print_paymentTerms]')).to_have_value('45 يومًا من تاريخ الفاتورة')
  form.locator('[name=print_attention]').fill('مهندس العميل التجريبي');form.locator('[name=print_reference]').fill('RFQ-TEST-01')
  form.get_by_role('button',name='حفظ المستند').click();expect(page.locator('#screen tbody tr')).to_have_count(1)
- page.locator('#screen tbody tr').get_by_role('button',name='فتح').click()
+ expect(page.locator('.rail [data-rail-domain]')).to_have_count(6)
+ expect(page.locator('.domain-menu:visible')).to_have_count(0)
+ page.screenshot(path=str(out/'sales-register-layout.png'),full_page=True)
+ row=page.locator('.commercial-register-table tbody tr').first
+ original=row.get_attribute('data-record-id');row.get_by_role('button',name='معاينة',exact=True).click()
+ expect(page.locator('.commercial-quick-preview iframe')).to_be_visible()
+ expect(page.frame_locator('.commercial-quick-preview iframe').get_by_text('شركة الاختبار التجارية',exact=True)).to_be_visible()
+ with page.expect_download() as exported:page.get_by_role('button',name='تصدير CSV',exact=True).click()
+ path=out/'exported-quotes.csv';exported.value.save_as(path);assert original in path.read_text(encoding='utf-8-sig')
+ page.get_by_role('button',name='إغلاق المعاينة').click();expect(page.locator('.commercial-quick-preview')).to_be_hidden()
+ page.get_by_role('button',name='إظهار المعاينة').click();expect(page.locator('.commercial-quick-preview')).to_be_visible()
+ row.locator('td').nth(2).click()
+ expect(page.locator('.document-workbench')).to_have_attribute('data-document-id',original)
+ page.once('dialog',lambda d:d.accept());page.get_by_role('button',name='نسخة للتعديل',exact=True).click()
+ form=page.locator('#screen form');expect(form.locator('input[name=unitPrice]').first).to_have_value('100');form.locator('input[name=unitPrice]').first.fill('101')
+ form.get_by_role('button',name='حفظ المستند').click();expect(page.locator('.commercial-register-table tbody tr')).to_have_count(2)
+ page.locator('[data-record-id="'+original+'"]').get_by_role('button',name='فتح',exact=True).click()
+
  wb=page.locator('.document-workbench');expect(wb).to_be_visible();qid=wb.get_attribute('data-document-id');expect(wb.locator('.document-preview-name')).to_have_text(qid)
  frame=page.frame_locator('.document-preview-area iframe');expect(frame.get_by_text('شركة الاختبار التجارية',exact=True)).to_be_visible();expect(frame.get_by_text('45 يومًا من تاريخ الفاتورة',exact=True)).to_be_visible();expect(frame.locator('.company-logo')).to_be_visible();expect(frame.get_by_text('45 يوم / days',exact=True)).to_be_visible()
  assert frame.locator('body').evaluate('(b)=>b.ownerDocument.documentElement.scrollWidth<=b.ownerDocument.documentElement.clientWidth')
+ wb.get_by_role('button',name='+',exact=True).click();expect(wb.locator('.preview-zoom-label')).to_have_text('125%')
+ wb.get_by_role('button',name='ملاءمة',exact=True).click();expect(wb.locator('.preview-zoom-label')).to_have_text('100%')
+ wb.get_by_role('button',name='توسيع',exact=True).click();expect(wb.locator('.document-preview-card')).to_have_class(__import__('re').compile(r'(?=.*preview-expanded).*'))
+ page.keyboard.press('Escape');expect(wb.locator('.document-preview-card')).not_to_have_class(__import__('re').compile(r'(?=.*preview-expanded).*'))
+
  page.screenshot(path=str(out/'quote-workbench-1440.png'),full_page=True)
  with ctx.expect_page() as popup:page.get_by_role('button',name='معاينة وطباعة',exact=True).click()
  pdf=popup.value;pdf.wait_for_load_state();assert 'INTERNAL DOCUMENT' not in pdf.locator('body').inner_text();expect(pdf.get_by_text('مهندس العميل التجريبي',exact=True)).to_be_visible();expect(pdf.get_by_text('RFQ-TEST-01',exact=True)).to_be_visible();pdf.pdf(path=str(out/'quote-short.pdf'),prefer_css_page_size=True,print_background=True);pdf.close()
@@ -55,4 +80,4 @@ with sync_playwright() as pw:
  long=page.evaluate('''async date=>{const r=await fetch('/api/trade',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({kind:'Quotation',requestId:'long-quote',date,party:'C',discount:'0',included:false,original:null,lines:Array.from({length:50},()=>({item:'S1',quantity:'1',unitPrice:'100'}))})});if(!r.ok)throw Error(await r.text());return (await r.json()).result.id}''',date)
  longpage=ctx.new_page();longpage.goto(url+'/api/print/'+long);longpage.pdf(path=str(out/'quote-long.pdf'),prefer_css_page_size=True,print_background=True);longpage.close()
  info=subprocess.check_output(['pdfinfo',str(out/'quote-long.pdf')],text=True);pg=int(next(l.split(':')[1].strip() for l in info.splitlines() if l.startswith('Pages:')));assert pg>1,info
- assert not errors,errors;browser.close();print('CHROMIUM PASS: actual company form + logo + 45 payment days + five selectable units, 5 lines and 11 terms one A4 page, 50 lines paginate, linked order/invoice same workspace, mobile without overflow')
+ assert not errors,errors;browser.close();print('CHROMIUM PASS: domain rail, row open, scoped CSV download, immutable original copy editing, list preview/zoom/expanded view; actual company form + logo + 45 payment days + five selectable units, 5 lines and 11 terms one A4 page, 50 lines paginate, linked order/invoice same workspace, mobile without overflow')

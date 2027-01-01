@@ -1,3 +1,4 @@
+from ui_nav import open_rail_module
 import os,sys
 from playwright.sync_api import sync_playwright,expect
 url=sys.argv[1].rstrip('/')
@@ -21,7 +22,7 @@ with sync_playwright() as p:
  expect(page.locator('form').filter(has=page.get_by_role('button',name='ترحيل إذن استلام جزئي',exact=True))).to_have_count(0)
  f=page.locator('form').filter(has=page.get_by_role('button',name='فوترة الكميات المستلمة',exact=True));f.locator('input[name=date]').fill('2026-12-31');f.locator('input[name=qty0]').fill('3');page.once('dialog',lambda d:d.accept());f.get_by_role('button',name='فوترة الكميات المستلمة').click()
  expect(page.get_by_role('button',name='فوترة الكميات المستلمة',exact=True)).to_have_count(0)
- page.locator('.rail [data-view=purchases]').click();expect(page.get_by_role('heading',name='المشتريات',exact=True)).to_be_visible()
+ open_rail_module(page,"purchases");expect(page.get_by_role('heading',name='المشتريات',exact=True)).to_be_visible()
  page.get_by_role('button',name='فاتورة جديدة',exact=True).click();expect(page.get_by_role('heading',name='بيانات المستند',exact=True)).to_be_visible();page.locator('select[name=party]').select_option('SUP');page.locator('input[name=date]').fill('2026-12-31');page.locator('select[name=item]').select_option('S');page.locator('input[name=unitPrice]').fill('12.50');page.get_by_role('button',name='ترحيل وحفظ',exact=True).click()
  expect(page.get_by_role('heading',name='سجل المستندات التجارية',exact=True)).to_be_visible()
  page.screenshot(path='/tmp/next-purchases-desktop.png',full_page=True);page.set_viewport_size({'width':390,'height':844});assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')
