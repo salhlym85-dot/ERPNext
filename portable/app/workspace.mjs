@@ -1314,10 +1314,14 @@ function salesBase(db,a){
  return {ok:true,user:{login:a.login,role:a.role,tenant:a.tenant},company:c,capabilities:CAP[a.role],items:[],parties:[],warehouses:[],documents:[],commercial:[],ledger:[],stocks:[],chart:[],journals:[],reservations:[],inventoryCounts:[],accounts:[],entitlement:a.entitlement,roleProfile:a.roleProfile??null};
 }
 const nonPOS="NOT EXISTS(SELECT 1 FROM ps_sale x WHERE x.tenant=d.tenant AND x.invoice=d.id) AND NOT EXISTS(SELECT 1 FROM ps_refund x WHERE x.tenant=d.tenant AND x.credit=d.id)";
-export function workspaceSalesSource(db,a,purchase=false){
+export function workspaceSalesSource(db,a,purchase=false,range={}){
  salesActor(a,purchase);const kinds=purchase?commercialPurchaseKinds:commercialSalesKinds,docKinds=kinds.map(k=>"'"+k+"'").join(','),moneyKinds=kinds.slice(0,4).map(k=>"'"+k+"'").join(',');const base=salesBase(db,a);
  if(!base.company)return base;
- base.documents=db.rows(`SELECT d.id,d.kind,d.date,m.created,m.party_code,m.party_kind,json_extract(m.party_json,'$.name') name,json_extract(d.result,'$.calculation.totalMinor') total,CASE WHEN d.kind IN(${moneyKinds}) THEN COALESCE((SELECT SUM(p.amount) FROM p_ple p WHERE p.tenant=d.tenant AND p.invoice=d.id),0) ELSE NULL END outstanding,json_extract(d.result,'$.original') original FROM p_doc d JOIN w_meta m ON m.tenant=d.tenant AND m.id=d.id WHERE d.tenant=? AND d.sealed=1 AND d.kind IN(${docKinds}) AND ${nonPOS} ORDER BY d.date DESC,d.id DESC`,a.tenant).map(x=>({id:x.id,kind:x.kind,date:x.date,created:x.created,channel:'Commercial',party:{code:x.party_code,kind:x.party_kind,name:x.name},totalMinor:x.total,outstanding:x.outstanding,original:x.original}));
+ // The caller has already validated its report/list range. Push exact
+ // date and party predicates into SQLite before correlated ledger reads.
+ const bounds=[],params=[a.tenant];if(range.from){bounds.push('d.date>=?');params.push(range.from);}if(range.to){bounds.push('d.date<=?');params.push(range.to);}if(range.party){bounds.push('m.party_code=?');params.push(range.party);}
+ const limited=bounds.length?' AND '+bounds.join(' AND '):'';
+ base.documents=db.rows(`SELECT d.id,d.kind,d.date,m.created,m.party_code,m.party_kind,json_extract(m.party_json,'$.name') name,json_extract(d.result,'$.calculation.totalMinor') total,CASE WHEN d.kind IN(${moneyKinds}) THEN COALESCE((SELECT SUM(p.amount) FROM p_ple p WHERE p.tenant=d.tenant AND p.invoice=d.id),0) ELSE NULL END outstanding,json_extract(d.result,'$.original') original FROM p_doc d JOIN w_meta m ON m.tenant=d.tenant AND m.id=d.id WHERE d.tenant=? AND d.sealed=1 AND d.kind IN(${docKinds}) AND ${nonPOS}${limited} ORDER BY d.date DESC,d.id DESC`,...params).map(x=>({id:x.id,kind:x.kind,date:x.date,created:x.created,channel:'Commercial',party:{code:x.party_code,kind:x.party_kind,name:x.name},totalMinor:x.total,outstanding:x.outstanding,original:x.original}));
  return base;
 }
 export function workspaceSalesDetailSource(db,a,v,purchase=false){

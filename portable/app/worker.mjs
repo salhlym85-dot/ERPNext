@@ -114,6 +114,9 @@ export class WorkspaceDirectory extends DurableObject{
  }
 }
 export class OperationalWorkspace extends DurableObject{
+ // Run migrations once per live durable object; failed initialization must
+ // never mark the schema ready. Cold start or deployment revalidates it.
+ ensureWorkspaceSchema(db){if(!this.workspaceSchemaReady){initializeWorkspace(db);this.workspaceSchemaReady=true;}}
  backupVault(tenant){const stub=this.env.WORKSPACE.getByName(backupVaultName(tenant));const call=async(path,body)=>{const r=await stub.fetch('https://internal/backup-vault-'+path,{method:'POST',headers:{'X-NEXT-Backup-Tenant':tenant,'Content-Type':'application/json'},...(body!==undefined?{body}: {})});if(!r.ok&&!(path==='download'&&r.status===404)){const e=await r.json().catch(()=>({}));throw Error(e.error??'Backup vault unavailable');}return r;};return {history:async()=>await (await call('history')).json(),store:async raw=>await (await call('store',raw)).json(),storeStream:async body=>await (await call('store-stream',body)).json(),download:async slot=>await call('download',JSON.stringify({slot}))};}
  async captureBackup(db,tenant,baseline=false){if(this.backupRunning)return {state:'Busy'};this.backupRunning=true;const actor={tenant,login:'backup-scheduler',role:'owner'};try{
  const streamed=archiveCapacity(db,actor).streamRequired?(async(spki,metadata,vault)=>{const snapshot=workspaceStreamExport(db,actor,{maxBytes:STREAM_REPLAY_LIMIT,replace:true});async function* source(){let offset=0;while(offset!==null){const r=streamSnapshotRange(db,actor,snapshot.id,offset);yield r.bytes;offset=r.next;}}const frames=encodeArchiveFrames(monthlyArchiveFrames(snapshot.manifest,source(),spki,metadata)),iter=frames[Symbol.asyncIterator]();
@@ -121,7 +124,7 @@ export class OperationalWorkspace extends DurableObject{
  try{return await vault.storeStream(body);}finally{await iter.return?.();removeStreamSnapshot(db,actor,snapshot.id);}}):null;
  return await runMonthlyBackup(db,tenant,this.backupVault(tenant),async()=>{const payload=workspaceExport(db,actor),sha256=await digest(JSON.stringify(payload));return JSON.stringify({sha256,payload});},Date.now(),baseline,streamed);
  }finally{this.backupRunning=false;}}
- async alarm(){const db=durableStore(this.ctx.storage);initializeWorkspace(db);const tenants=db.rows('SELECT tenant FROM w_company');if(tenants.length!==1)return;const tenant=tenants[0].tenant;let fiscalError=null;try{runFiscalPreparation(db,tenant);}catch(e){fiscalError=e;}await this.captureBackup(db,tenant);await scheduleWorkspaceAlarm(db,this.ctx.storage,tenant);if(fiscalError)throw fiscalError;}
+ async alarm(){const db=durableStore(this.ctx.storage);this.ensureWorkspaceSchema(db);const tenants=db.rows('SELECT tenant FROM w_company');if(tenants.length!==1)return;const tenant=tenants[0].tenant;let fiscalError=null;try{runFiscalPreparation(db,tenant);}catch(e){fiscalError=e;}await this.captureBackup(db,tenant);await scheduleWorkspaceAlarm(db,this.ctx.storage,tenant);if(fiscalError)throw fiscalError;}
  async prepareSchedule(db,tenant,force=false){if(this.fiscalScheduled&&!force)return true;try{await scheduleWorkspaceAlarm(db,this.ctx.storage,tenant);this.fiscalScheduled=true;return true;}catch{/* retry at the next owner request; never mislabel a committed business write as failed */this.fiscalScheduled=false;return false;}}
  async fetch(request){
   const db=durableStore(this.ctx.storage),path=new URL(request.url).pathname;
@@ -141,7 +144,7 @@ export class OperationalWorkspace extends DurableObject{
    // Worker supplies the verified directory actor to this private binding.
    const {actor,input,verifiedRecipient,supervisor}=await body(request,path==='/restore'?RESTORE_MAX+1024:['/restore-stage-chunk','/stream-restore-chunk'].includes(path)?CHUNK_REQUEST_MAX+16384:path==='/fiscal-close'?256*1024+16384:['/expense-attach','/hr-file-save'].includes(path)?ATTACHMENT_REQUEST_MAX+16384:['/payroll-preview','/payroll-post','/payroll-prepare','/payroll-pay','/payroll-stage-command'].includes(path)?PAYROLL_REQUEST_MAX+16384:65536);
    if(!actor||typeof actor.tenant!=='string')return err('Permission denied',403);
-   initializeWorkspace(db);
+   this.ensureWorkspaceSchema(db);
    if(path==='/private-lab-seed'){if(actor.privateLab!==true||this.ctx.id.toString()!==this.env.WORKSPACE.idFromName(actor.tenant).toString())return err('Permission denied',403);return js(seedPrivateLab(db,actor));}
    if(['/backup-plan','/backup-configure','/backup-challenge','/backup-history','/backup-run','/backup-download'].includes(path)){
     if(actor.role!=='owner')return err('Permission denied',403);
@@ -279,7 +282,7 @@ export class OperationalWorkspace extends DurableObject{
    if(['/sales-export','/purchase-export','/sales-trade-export','/purchase-trade-export'].includes(path)){
     if(!['owner','accountant'].includes(actor.role)||actor.roleProfile&&!actor.roleProfile.operations.includes('export'))return err('Permission denied',403);
     const purchase=path.startsWith('/purchase'),trade=path.includes('-trade-');
-    const source=trade?workspaceSalesTradeSource(db,actor,input?.kind,purchase):workspaceSalesSource(db,actor,purchase);
+    const source=trade?workspaceSalesTradeSource(db,actor,input?.kind,purchase):workspaceSalesSource(db,actor,purchase,salesListInput(input,purchase));
     const scoped=projectEntitledState(db,actor,projectBranchState(db,actor,source));
     const page=trade?commercialTradePage(scoped,input,purchase,25,true):commercialSalesPage(scoped,salesListInput(input,purchase),purchase,25,true);
     return new Response(commercialListCSV(page,trade),{headers:{...HEADERS,'Content-Type':'text/csv; charset=utf-8','Content-Disposition':'attachment; filename="NEXT-commercial.csv"','Cache-Control':'private, no-store'}});
@@ -292,7 +295,7 @@ export class OperationalWorkspace extends DurableObject{
     selected.workflow=commercialWorkflow(db,actor,input.id,purchase);return js(scoped);
    }
    if(['/sales-list','/sales-detail','/sales-form','/purchase-list','/purchase-detail','/purchase-form'].includes(path)){
-    const purchase=path.startsWith('/purchase'),list=path.endsWith('-list'),detail=path.endsWith('-detail');const source=list?workspaceSalesSource(db,actor,purchase):detail?workspaceSalesDetailSource(db,actor,input,purchase):workspaceSalesFormSource(db,actor,purchase);
+    const purchase=path.startsWith('/purchase'),list=path.endsWith('-list'),detail=path.endsWith('-detail');const source=list?workspaceSalesSource(db,actor,purchase,salesListInput(input,purchase)):detail?workspaceSalesDetailSource(db,actor,input,purchase):workspaceSalesFormSource(db,actor,purchase);
     const scoped=projectEntitledState(db,actor,projectBranchState(db,actor,source));
     if(list)return js(commercialSalesPage(scoped,salesListInput(input,purchase),purchase,readWorkspaceSettings(db,actor).effective.pageSize));
     if(detail){if(!scoped.documents.length)return err('Permission denied',403);scoped.documents[0].workflow=commercialWorkflow(db,actor,input.id,purchase);}

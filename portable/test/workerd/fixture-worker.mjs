@@ -3,8 +3,9 @@
 import {WorkspaceDirectory as Directory,OperationalWorkspace as Workspace} from '../../app/worker.mjs';
 import {registerWorkspace,initializeDirectoryProtection,provisionOwner,signInWorkspace} from '../../app/directory.mjs';
 import {savePlatformPlan,savePlatformSubscription} from '../../app/entitlement-engine.mjs';
-import {initializeWorkspace,saveCompany,saveParty,saveItem,issueInvoice,issueSupplierPayment} from '../../app/workspace.mjs';
+import {initializeWorkspace,saveCompany,saveParty,saveItem,issueInvoice,issueSupplierPayment,workspaceSalesSource} from '../../app/workspace.mjs';
 import {durableStore} from '../../src/do-store.mjs';
+import {commercialSalesPage} from '../../app/sales-query.mjs';
 export {default,DemoGate,DemoSession} from '../../app/worker.mjs';
 export class WorkspaceDirectory extends Directory {
  async fetch(r){
@@ -25,6 +26,14 @@ export class WorkspaceDirectory extends Directory {
 import {createBackupChallenge,configureMonthlyBackup,scheduleWorkspaceAlarm} from '../../app/monthly-backup-engine.mjs';
 export class OperationalWorkspace extends Workspace{
  async fetch(r){
+  if(r.url==='https://fixture/read-budget'){
+   const {tenant,login,filter}=await r.json(),a={tenant,login,role:'owner'},storage=this.ctx.storage;
+   const measured=op=>{let rowsRead=0,rowsWritten=0,statements=0;const execute=(sql,...args)=>{const cursor=storage.sql.exec(sql,...args),result=cursor.toArray();rowsRead+=cursor.rowsRead;rowsWritten+=cursor.rowsWritten;statements++;return result;};
+    const value=op({run:execute,rows:execute,transaction:fn=>storage.transactionSync(fn)});return {value,rowsRead,rowsWritten,statements};};
+   const cold=measured(db=>initializeWorkspace(db)),warm=measured(db=>this.ensureWorkspaceSchema(db));
+   const broad=measured(db=>commercialSalesPage(workspaceSalesSource(db,a),filter)),narrow=measured(db=>commercialSalesPage(workspaceSalesSource(db,a,false,filter),filter));
+   return Response.json({cold,warm,broad,narrow});
+  }
   if(r.url==='https://fixture/preupgrade-ledger'){
    const {tenant,login}=await r.json(),a={tenant,login,role:'owner'},db=durableStore(this.ctx.storage);
    initializeWorkspace(db);saveCompany(db,a,{name:'Existing company',legalName:'Existing company',vat:'',city:'',openFrom:'2027-01-01',openTo:'2027-12-31',taxRateBps:1500});
