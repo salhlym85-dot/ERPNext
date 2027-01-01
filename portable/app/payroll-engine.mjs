@@ -126,6 +126,7 @@ export function postPayrollPayment(db,a,v,restore=null){
  return db.transaction(()=>{
   const input=canonical(v),old=db.rows('SELECT * FROM h_payroll_payment WHERE tenant=? AND request=?',a.tenant,v.requestId)[0];
   if(old){ok(old.input===input,'Payroll payment request conflict');return {...old,replayed:true};}
+  ok(v.date>=a.openFrom&&v.date<=a.openTo,'Payroll payment date outside open fiscal period');
   const run=db.rows('SELECT * FROM h_payroll_run WHERE tenant=? AND id=?',a.tenant,v.run)[0];ok(run&&v.date>=payrollMonth(run.month).to&&!db.rows('SELECT 1 FROM h_payroll_void WHERE tenant=? AND original=?',a.tenant,v.run).length,'Invalid payroll payment date or run');
   const latestReversal=db.rows('SELECT MAX(j.date) date FROM h_payroll_payment_reversal z JOIN h_payroll_payment p ON p.tenant=z.tenant AND p.id=z.original JOIN g_journal j ON j.tenant=z.tenant AND j.id=z.id WHERE z.tenant=? AND p.run=?',a.tenant,v.run)[0]?.date;ok(!latestReversal||v.date>=latestReversal,'Salary payment predates a prior correction');
   const ctl=control(db,a);ok(ctl,'Missing payroll control');accountType(db,a,v.account,['Asset'],['cash','bank']);
@@ -142,6 +143,7 @@ export function reversePayrollPayment(db,a,v,restore=null){
  auth(a);ok(exact(v,['requestId','original','date','reason'])&&key(v.requestId)&&key(v.original)&&date(v.date)&&typeof v.reason==='string'&&v.reason.trim()===v.reason&&v.reason.length>0&&v.reason.length<=120&&!/[\u0000-\u001f\u007f]/.test(v.reason),'Invalid payroll payment correction');
  return db.transaction(()=>{
   const input=canonical(v),old=db.rows('SELECT * FROM h_payroll_payment_reversal WHERE tenant=? AND request=?',a.tenant,v.requestId)[0];if(old){ok(old.input===input,'Payroll correction request conflict');return {...old,replayed:true};}
+  ok(v.date>=a.openFrom&&v.date<=a.openTo,'Payroll correction date outside open fiscal period');
   const payment=db.rows('SELECT p.*,j.date FROM h_payroll_payment p JOIN g_journal j ON j.tenant=p.tenant AND j.id=p.id WHERE p.tenant=? AND p.id=?',a.tenant,v.original)[0];ok(payment&&!db.rows('SELECT 1 FROM h_payroll_void WHERE tenant=? AND original=?',a.tenant,payment.run).length,'Invalid payroll payment source');ok(!db.rows('SELECT 1 FROM h_payroll_payment_reversal WHERE tenant=? AND original=?',a.tenant,payment.id).length,'Payroll payment already reversed');
   const latest=db.rows('SELECT MAX(date) date FROM (SELECT j.date FROM h_payroll_payment p JOIN g_journal j ON j.tenant=p.tenant AND j.id=p.id WHERE p.tenant=? AND p.run=? UNION ALL SELECT j.date FROM h_payroll_payment_reversal z JOIN h_payroll_payment p ON p.tenant=z.tenant AND p.id=z.original JOIN g_journal j ON j.tenant=z.tenant AND j.id=z.id WHERE p.tenant=? AND p.run=?)',a.tenant,payment.run,a.tenant,payment.run)[0].date;
   ok(v.date>=payment.date&&v.date>=latest,'Payroll payment correction predates settlement evidence');const cmd={requestId:v.requestId,kind:'Reversal',date:v.date,memo:'Payroll payment reversal '+payment.id,lines:[],original:payment.id};const j=intentAndPost(db,a,cmd,restore?.id??null);
@@ -152,6 +154,7 @@ export function voidPayrollRun(db,a,v,restore=null){
  auth(a);ok(exact(v,['requestId','original','date','reason'])&&key(v.requestId)&&key(v.original)&&date(v.date)&&typeof v.reason==='string'&&v.reason.trim()===v.reason&&v.reason.length>0&&v.reason.length<=120,'Invalid payroll reversal');
  return db.transaction(()=>{
   const input=canonical(v),old=db.rows('SELECT * FROM h_payroll_void WHERE tenant=? AND request=?',a.tenant,v.requestId)[0];if(old){ok(old.input===input,'Payroll reversal request conflict');return {...old,replayed:true};}
+  ok(v.date>=a.openFrom&&v.date<=a.openTo,'Payroll reversal date outside open fiscal period');
   const run=db.rows('SELECT * FROM h_payroll_run WHERE tenant=? AND id=?',a.tenant,v.original)[0];ok(run&&v.date>=payrollMonth(run.month).to,'Invalid payroll reversal date or run');
   ok(!db.rows('SELECT 1 FROM h_payroll_void WHERE tenant=? AND original=?',a.tenant,run.id).length,'Payroll already reversed');
   ok(!db.rows('SELECT 1 FROM h_payroll_payment p WHERE p.tenant=? AND p.run=? AND NOT EXISTS(SELECT 1 FROM h_payroll_payment_reversal z WHERE z.tenant=p.tenant AND z.original=p.id)',a.tenant,run.id).length,'Paid payroll requires payment correction before reversal');
