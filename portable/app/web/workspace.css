@@ -737,3 +737,5 @@ body:not(.launcher) .content{padding-block:14px}
 
 .pos-record-grid .inventory-detail-center>section{min-width:0}.pos-record-grid .document-preview-area iframe{height:clamp(440px,65vh,800px)}.pos-product{min-height:96px;transition:background .15s,border-color .15s;overflow-wrap:anywhere}.pos-product strong{font-size:14px}.pos-product span{font-weight:700;color:#8a4d2c}.pos-table strong{font-size:18px}.pos-table small{font-weight:600}.pos-toolbar .pos-recent-receipt{border-radius:13px;padding:8px 14px}
 @media(min-width:1000px){.pos-editor-grid>section:last-child{position:sticky;top:calc(var(--bar) + 10px);align-self:start}}
+
+.pos-category-tabs{display:flex;gap:6px;overflow-x:auto;scrollbar-width:thin;padding:3px 0 8px;flex-wrap:nowrap}.pos-category-tabs>.btn{flex:none;white-space:nowrap;min-height:34px;padding:6px 11px;font-size:12px}

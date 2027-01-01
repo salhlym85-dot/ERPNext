@@ -16,7 +16,7 @@ import {newExpenseUI,expenseQueryFor,renderExpenseScreen,resetExpenseUI} from '.
 import {newPaymentUI,paymentQueryFor,renderPaymentScreen,clearPaymentDraft} from './payment-screen.mjs?v=2';
 import {renderBankScreen} from './bank-screen.mjs?v=2';
 import {newAccountingUI,accountingQueryFor,renderAccountingScreen} from './accounting-screen.mjs?v=4';
-import {newPOSUI,renderPOSScreen} from "./pos-screen.mjs?v=3";
+import {newPOSUI,renderPOSScreen} from "./pos-screen.mjs?v=4";
 import {renderInventoryScreen,newInventoryUI,inventoryQueryFor} from './inventory-screen.mjs?v=2';
 'use strict';
 import {submissionCoordinator,FISCAL_PATHS} from './submission-state.mjs?v=fiscal12';
