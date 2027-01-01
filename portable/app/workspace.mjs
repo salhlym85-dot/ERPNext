@@ -1342,9 +1342,9 @@ export function workspaceState(db,a){
 const commercialSalesKinds=['Sales Invoice','Sales Return','Sales Credit Note','Sales Debit Note','Delivery Note','Delivery Return'];
 const commercialPurchaseKinds=['Purchase Invoice','Purchase Return','Purchase Credit Note','Purchase Debit Note','Purchase Receipt','Purchase Receipt Return'];
 function paymentViewAuth(a){actor(a);ok(financial(a)&&(hasModule(a,'sales')||hasModule(a,'purchasing')),'Permission denied');}
-export function workspacePaymentView(db,a,v,all=false){
+export function workspacePaymentView(db,a,v,all=false,options={}){
  paymentViewAuth(a);const base=salesBase(db,a);if(!base.company)return base;
- const w=paymentDirectory(db,a,base.company,v,all);
+ const w=paymentDirectory(db,a,base.company,v,all,options);
  const permitted=op=>!a.roleProfile||a.roleProfile.operations.includes(op);
  const enabled=(!a.entitlement?.managed||a.entitlement.canWrite!==false);
  const capabilities={receive:enabled&&can(a,'receipt')&&hasModule(a,'sales')&&permitted('allocated-payment'),pay:enabled&&can(a,'supplierPayment')&&hasModule(a,'purchasing')&&permitted('allocated-payment'),receiveAdvance:enabled&&can(a,'receipt')&&hasModule(a,'sales')&&permitted('advance'),payAdvance:enabled&&can(a,'supplierPayment')&&hasModule(a,'purchasing')&&permitted('advance'),settle:enabled&&can(a,'return')&&permitted('credit-allocation'),refund:enabled&&can(a,'return')&&permitted('credit-refund'),reverse:mayReversePayment(a,'Customer')||mayReversePayment(a,'Supplier')};

@@ -221,8 +221,8 @@ export class OperationalWorkspace extends DurableObject{
     return new Response(reportDocument(db,actor,expensePrint(view.company.legal_name,view.expenses),false,{}),{headers:{...HEADERS,'Content-Type':'text/html; charset=utf-8','Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; font-src 'self'; img-src data:; frame-ancestors 'none'; base-uri 'none'"}});
    }
 
-   if(path==='/payment-view')return js(projectEntitledState(db,actor,workspacePaymentView(db,actor,input)));
-   if(path==='/payment-detail')return js(workspacePaymentDetail(db,actor,input));
+   if(path==='/payment-view')return js(this.workspaceReadCache.get(db,actor,path,input,()=>projectEntitledState(db,actor,workspacePaymentView(db,actor,input))));
+   if(path==='/payment-detail')return js(this.workspaceReadCache.get(db,actor,path,input,()=>workspacePaymentDetail(db,actor,input)));
    if(['/payment-export','/payment-print'].includes(path)){
     const exp=path==='/payment-export';if(actor.roleProfile&&!actor.roleProfile.operations.includes(exp?'export':'print')||exp&&!['owner','accountant'].includes(actor.role))return err('Permission denied',403);
     const view=workspacePaymentView(db,actor,input,true);if(!view.company)return err('Complete company setup first',409);

@@ -20,6 +20,7 @@ test('payment directory reflects ledger allocations, future-date cutoff, role/te
  const aged=v({tab:'aging',side:'Customer'});assert.equal(aged.aging.rows.find(r=>r.id===first.id).balanceMinor,7500);assert.equal(aged.aging.rows.find(r=>r.id===advance.id).balanceMinor,-3000);
  const compose=v({tab:'compose',side:'Supplier',party:'C'});assert.equal(compose.selectedParty.name,'Supplier');assert.equal(compose.compose.count,1);assert.equal(compose.compose.rows[0].id,supplier.id);
  assert.equal(v({tab:'compose',side:'Customer',party:'C'}).compose.rows.find(r=>r.id===first.id).balanceMinor,6500);
+ for(const tab of ['history','aging','compose'])for(const asOf of ['2027-03-25','2027-12-31'])for(const side of ['All','Customer','Supplier'])for(const query of ['','قبض','missing']){if(tab==='compose'&&side==='All')continue;const q={tab,side,query,party:tab==='compose'?'C':'',from:'2027-01-01',to:'2027-12-31',asOf,page:1,status:'All'};assert.deepEqual(workspacePaymentView(db,a,q),workspacePaymentView(db,a,q,false,{legacy:true}),JSON.stringify(q));}
  const detail=workspacePaymentDetail(db,a,{id:pay.id});assert.equal(detail.refs.length,2);assert.equal(detail.ledger.length,2);assert.throws(()=>workspacePaymentDetail(db,a,{id:first.id}),/Permission denied/);
  assert.throws(()=>workspacePaymentView(db,{...a,role:'sales'},{}),/Permission denied/);
  assert.throws(()=>workspacePaymentDetail(db,b,{id:pay.id}),/setup|Permission/);
