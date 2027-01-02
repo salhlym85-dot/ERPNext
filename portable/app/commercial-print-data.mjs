@@ -18,8 +18,14 @@ export function validatePrintDetails(v,issuedDate=null,kind=null){
  if(issuedDate&&v.validUntil)ok(v.validUntil>=issuedDate,'Quotation validity precedes document date');
  return v;
 }
+const optionalPrintFields={bankName:120,bankAccountName:160,bankAccountNumber:40,iban:34,invoiceNoteAr:800,invoiceNoteEn:800,paperSize:8};
 export function validatePrintProfile(v){
- ok(exact(v,[...Object.keys(PRINT_PROFILE_FIELDS),'logoData','accent','quoteValidityDays','quotation','salesOrder','purchaseOrder','invoice',...(v&&Object.hasOwn(v,'letterhead')?['letterhead']:[])])&&Object.entries(PRINT_PROFILE_FIELDS).every(([k,n])=>plain(v[k],n)),'Invalid company print profile');
+ const extra=Object.keys(optionalPrintFields).filter(k=>v&&Object.hasOwn(v,k));
+ ok(extra.every(k=>plain(v[k],optionalPrintFields[k])),'Invalid print field');
+ if(v?.paperSize)ok(['A4','Letter','Auto'].includes(v.paperSize),'Invalid print paper');
+ if(v?.iban)ok(/^SA[0-9]{2}[A-Z0-9]{20}$/.test(v.iban)&&validIban(v.iban),'Invalid IBAN');
+
+ ok(exact(v,[...extra,...Object.keys(PRINT_PROFILE_FIELDS),'logoData','accent','quoteValidityDays','quotation','salesOrder','purchaseOrder','invoice',...(v&&Object.hasOwn(v,'letterhead')?['letterhead']:[])])&&Object.entries(PRINT_PROFILE_FIELDS).every(([k,n])=>plain(v[k],n)),'Invalid company print profile');
  ok(/^#[0-9a-fA-F]{6}$/.test(v.accent)&&Number.isSafeInteger(v.quoteValidityDays)&&v.quoteValidityDays>=0&&v.quoteValidityDays<=366,'Invalid company print style or quotation validity');
  if(v.logoData){ok(typeof v.logoData==='string'&&v.logoData.length<=24000&&/^data:image\/(png|jpeg);base64,[A-Za-z0-9+/]+={0,2}$/.test(v.logoData),'Invalid printable company logo');const [meta,encoded]=v.logoData.split(',');let bytes;try{bytes=atob(encoded);}catch{throw Error('Invalid printable company logo');}ok(bytes.length>16&&(meta.includes('/png')?bytes.startsWith('\x89PNG\r\n\x1a\n'):bytes.startsWith('\xff\xd8\xff')&&bytes.endsWith('\xff\xd9')),'Invalid printable company logo');const d=rasterDimensions(bytes,meta.includes('/png'));ok(d&&d[0]>0&&d[0]<=512&&d[1]>0&&d[1]<=256,'Invalid printable company logo dimensions');}
  else ok(v.logoData==='','Invalid printable company logo');
@@ -63,4 +69,13 @@ export function commercialPrintData(db,tenant,{id,kind,company,party,created,com
  else if(!details&&source)details={...source,validUntil:'',intro:''};
  return {profile:profile??emptyPrintProfile(),seller:{legalName:company.legal_name,vat:company.vat,city:company.city},buyer:{name:party.name,vat:party.vat,city:party.city,kind:party.kind,profile:p??null},
   details:details?validatePrintDetails(details,null,details.rolePolicy===ROLE_POLICY?kind:null):emptyPrintDetails(),documentKind:kind,...(activity?{activity}:{})};
+}
+
+function validIban(iban){
+ let remainder=0;
+ for(const c of iban.slice(4)+iban.slice(0,4)){
+  const v=parseInt(c,36);
+  remainder=(remainder*(v>9?100:10)+v)%97;
+ }
+ return remainder===1;
 }

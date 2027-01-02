@@ -2,6 +2,9 @@ import {uiCatalog} from './ui-catalog.mjs';
 // Exact, explicitly maintained interface strings only. Never translate a
 // document's values, customer names, product descriptions, or print data.
 const originalTranslations=Object.freeze({
+ 'اسم البنك':'Bank name','اسم صاحب الحساب':'Account holder','رقم الحساب البنكي':'Bank account number','رقم الآيبان السعودي':'Saudi IBAN','ملاحظة فاتورة البيع بالعربية':'Sales invoice note in Arabic','ملاحظة فاتورة البيع بالإنجليزية':'Sales invoice note in English','مقاس ورق الطباعة':'Print paper size','حسب إعداد الطابعة':'Printer default','ورق المنشأة · A4 / Letter':'Company stationery · A4 / Letter',
+ 'تتكرر الترويسة والتذييل على كل صفحة. تظهر العلامة المائية في عروض الأسعار والفواتير فقط.':'The header and footer repeat on each page. Only quotations and invoices show the watermark.',
+ 'تظهر بيانات التحويل وملاحظات السداد على فواتير البيع الجديدة. تحتفظ المستندات السابقة ببياناتها وقت الإصدار.':'New sales invoices show bank details and payment notes. Existing documents retain their original details.',
  'عكس القيد':'Reverse entry','إرجاع لمسودة':'Return to draft','عكس وفتح مسودة':'Reverse and open draft',
  'سيُرحّل قيد عكسي مستقل ثم تُفتح نسخة غير محفوظة للتعديل. يبقى الأصل محفوظًا، ولا تُرحّل النسخة إلا بعد اعتمادك.':'A separate reversal will be posted. An unsaved copy will open for editing. The original stays on record and the copy requires separate approval.',
  'تأكيد عكس القيد وفتح نسخة غير محفوظة؟':'Confirm reversal and open an unsaved copy?',
