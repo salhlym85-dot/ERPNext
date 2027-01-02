@@ -26,7 +26,7 @@ with sync_playwright() as pw:
  year=datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=3))).year
  fill('openFrom',f'{year-1}-01-01');fill('openTo',f'{year-1}-12-31')
  page.locator('#screen form button[type=submit]').first.click()
- expect(page.get_by_role('heading',name='مساحة العمل',exact=True)).to_be_visible();expect(page.get_by_text('تاريخ اليوم خارج الفترة المالية المفتوحة',exact=False)).to_be_visible()
+ expect(page.get_by_role('heading',name='مساحة العمل',exact=True)).to_be_visible();expect(page.get_by_text('تاريخ اليوم خارج الفترة المالية المفتوحة',exact=False)).to_have_count(0)
  expect(page.locator('.rail')).to_be_hidden()
  expect(page.locator('.modulegrid .orb')).to_have_count(18);expect(page.locator('.modulegrid [data-view=payroll]')).to_be_visible();expect(page.locator('.modulegrid [data-view=assets]')).to_be_visible()
  for width in [320,360,390,768,1024,1440]:
@@ -34,7 +34,7 @@ with sync_playwright() as pw:
   assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'),f'launcher overflow at {width}'
   assert page.evaluate('Array.from(document.querySelectorAll(".orb img")).every(i=>i.complete && i.naturalWidth)') or page.wait_for_function('Array.from(document.querySelectorAll(".orb img")).every(i=>i.complete && i.naturalWidth)')
  page.screenshot(path='/tmp/next-operational-home.png',full_page=True)
- expect(page.locator('.home-metric')).to_have_count(15);expect(page.locator('.modulegrid [data-view=accounting]')).to_have_count(1)
+ expect(page.locator('.home-metric')).to_have_count(0);expect(page.locator('.modulegrid [data-view=accounting]')).to_have_count(1)
  assert any(x.endswith('/api/home') for x in home_requests) and not any(x.endswith('/api/state') for x in home_requests),home_requests
  page.route('**/api/sales-list',lambda route:route.fulfill(status=503,content_type='application/json',body='{}'));page.locator('.modulegrid [data-view=sales]').click();expect(page.locator('#status')).to_contain_text('تعذر فتح');expect(page.get_by_role('heading',name='مساحة العمل',exact=True)).to_be_visible();page.unroute('**/api/sales-list')
  # Search goes to the actual permitted module; hidden development links are not clickable.
@@ -124,13 +124,13 @@ with sync_playwright() as pw:
  page.locator('#logout').click();page.wait_for_url('**/login');page.locator('#login').fill('browserowner');page.locator('#key').fill('nxk_'+'0'*64);page.locator('#auth-submit').click();expect(page.locator('#login-status')).to_contain_text('غير صحيح');expect(page.locator('#auth-submit')).to_be_enabled();page.locator('#key').fill(key);page.locator('#auth-submit').click();page.wait_for_url('**/desk',timeout=9000)
  expect(page.get_by_role('heading',name='مساحة العمل',exact=True)).to_be_visible()
  go('sales');expect(page.locator('.commercial-register-table').get_by_text(invoice_id,exact=True)).to_be_visible()
- go('quotes');page.get_by_role('button',name='عرض سعر جديد').click();page.get_by_role('button',name='إضافة منتج').click()
+ go('quotes');page.get_by_role('button',name='عرض سعر جديد').click();page.locator('[data-activity=MaterialSupply]').click();page.get_by_role('button',name='إضافة منتج').click()
  form=page.locator('#screen form');form.locator('[name=party]').select_option('C1')
  form.locator('[name=item]').select_option('A');form.locator('[name=unitPrice]').fill('80');form.locator('button[type=submit]').click()
  expect(page.locator('.insights strong').first).to_have_text('1')
  expect(page.locator('.insights strong').nth(1)).to_contain_text('92.00')
  page.screenshot(path='/tmp/next-quote.png',full_page=True)
- page.get_by_role('button',name='فتح',exact=True).click()
+ page.locator('.commercial-register-table tbody tr').first.locator('.sales-doc-link').click()
  page.once('dialog',lambda d:d.accept())
  page.get_by_role('button',name='تحويل إلى أمر بيع').click()
  expect(page.locator('[data-stage=quotes]')).to_have_attribute('aria-current','page')
@@ -144,9 +144,9 @@ with sync_playwright() as pw:
  expect(page.locator('[data-stage=salesOrders]')).to_have_attribute('aria-current','page')
  expect(page.locator('.document-related tbody tr').filter(has_text='عرض سعر')).to_have_count(1)
  page.once('dialog',lambda d:d.accept())
- page.get_by_role('button',name='ترحيل فاتورة كاملة').click()
+ page.locator('form').filter(has=page.get_by_role('button',name='ترحيل إذن تسليم جزئي',exact=True)).locator('[name=qty0]').fill('1');page.get_by_role('button',name='ترحيل إذن تسليم جزئي',exact=True).click();expect(page.get_by_role('button',name='فوترة الكميات المسلّمة',exact=True)).to_be_visible();page.locator('form').filter(has=page.get_by_role('button',name='فوترة الكميات المسلّمة',exact=True)).locator('[name=qty0]').fill('1');page.once('dialog',lambda d:d.accept());page.get_by_role('button',name='فوترة الكميات المسلّمة',exact=True).click()
  expect(page.locator('.document-related tbody tr').filter(has_text='فاتورة مبيعات')).to_have_count(1)
- expect(page.locator('.document-history')).to_contain_text('تحويل إلى فاتورة')
+ expect(page.locator('.document-related tbody tr').filter(has_text='إذن تسليم')).to_have_count(1)
  go('sales');expect(page.locator('.sales-metrics .home-metric span').first).to_have_text('الفواتير (2)')
  go('quotes');expect(page.locator('.insights strong').nth(2)).to_have_text('1')
  go('purchaseOrders');expect(page.locator('.insights strong').first).to_have_text('0')

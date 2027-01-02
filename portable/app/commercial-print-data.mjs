@@ -54,13 +54,13 @@ export function commercialPrintData(db,tenant,{id,kind,company,party,created,com
  // Use the identity revisions existing when the source was saved, never
  // silently replace old party data with a contact record edited in future.
  const seq=revisionSeq??db.rows('SELECT MIN(seq) n FROM w_audit WHERE tenant=? AND entity=?',tenant,id)[0]?.n??null;const profile=companyPrintProfile(db,tenant,created,seq),p=asOfContact(db,tenant,party,created,seq);
- let details=command?.printDetails??null,source=null,sourceIsQuote=false;
- if(sourceOrder){let v=JSON.parse(sourceOrder.request_json);if(!v.printDetails&&sourceOrder.original){const quote=db.rows('SELECT request_json FROM w_trade WHERE tenant=? AND id=?',tenant,sourceOrder.original)[0];if(quote){v=JSON.parse(quote.request_json);sourceIsQuote=true;}}source=v.printDetails??null;}
+ let details=command?.printDetails??null,source=null,sourceIsQuote=false,activity=command?.activity??null;
+ if(sourceOrder){let v=JSON.parse(sourceOrder.request_json);activity??=v.activity??null;if(!v.printDetails&&sourceOrder.original){const quote=db.rows('SELECT request_json FROM w_trade WHERE tenant=? AND id=?',tenant,sourceOrder.original)[0];if(quote){v=JSON.parse(quote.request_json);sourceIsQuote=true;}}source=v.printDetails??null;}
  // A marked document has a role-specific print contract. Unmarked history
  // is rendered by the earlier rules and remains recoverable without edits.
  if(details?.rolePolicy===ROLE_POLICY){validatePrintDetails(details,null,kind);if(sourceOrder&&kind==='Sales Invoice')details=linkedInvoiceTerms(kind,sourceIsQuote?documentTerms('Sales Order',source??{},{fromQuotation:true}):source??{},details);}
  else if(!details&&source?.rolePolicy===ROLE_POLICY){if(kind==='Sales Invoice'||kind==='Purchase Invoice')details=linkedInvoiceTerms(kind,sourceIsQuote?documentTerms('Sales Order',source,{fromQuotation:true}):source);else if(kind==='Sales Order')details=documentTerms(kind,source,{fromQuotation:true});}
  else if(!details&&source)details={...source,validUntil:'',intro:''};
  return {profile:profile??emptyPrintProfile(),seller:{legalName:company.legal_name,vat:company.vat,city:company.city},buyer:{name:party.name,vat:party.vat,city:party.city,kind:party.kind,profile:p??null},
-  details:details?validatePrintDetails(details,null,details.rolePolicy===ROLE_POLICY?kind:null):emptyPrintDetails(),documentKind:kind};
+  details:details?validatePrintDetails(details,null,details.rolePolicy===ROLE_POLICY?kind:null):emptyPrintDetails(),documentKind:kind,...(activity?{activity}:{})};
 }

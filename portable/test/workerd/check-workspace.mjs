@@ -91,17 +91,19 @@ try{
  assert.equal((await data('trade',so,fourth)).result.replayed,true);
  assert.deepEqual((await state(fourth)).ledger,beforeTrade.ledger);assert.deepEqual((await state(fourth)).stocks,beforeTrade.stocks);
  const qprint=await req('/api/print/'+q.result.id,'GET',undefined,fourth);assert.equal(qprint.status,200);assert.match(await qprint.text(),/Quotation/);
- const command={requestId:'order-invoice',order:o.result.id,date};
- const parallel=await Promise.all(Array.from({length:12},()=>data('trade-invoice',command,fourth)));const inv=parallel[0];assert.equal(inv.result.calculation.totalMinor,10350);assert.equal(parallel.filter(x=>!x.result.replayed).length,1);assert.equal(new Set(parallel.map(x=>x.result.id)).size,1);
- assert.equal((await data('trade-invoice',command,fourth)).result.replayed,true);
- assert.equal((await req('/api/trade-invoice','POST',{...command,requestId:'duplicate-order'},fourth)).status,409);
+ const direct={requestId:'order-direct',order:o.result.id,date};assert.equal((await req('/api/trade-invoice','POST',direct,fourth)).status,409);
+ await data('fulfillment',{requestId:'order-delivery',order:o.result.id,date,event:'Deliver',lines:[{lineIndex:0,quantity:1}]},fourth);
+ const command={requestId:'order-invoice',order:o.result.id,date,event:'Bill',lines:[{lineIndex:0,quantity:1}]};
+ const parallel=await Promise.all(Array.from({length:12},()=>data('fulfillment',command,fourth)));const inv=parallel[0];assert.equal(inv.result.calculation.totalMinor,10350);assert.equal(parallel.filter(x=>!x.result.replayed).length,1);assert.equal(new Set(parallel.map(x=>x.result.id)).size,1);
+ assert.equal((await data('fulfillment',command,fourth)).result.replayed,true);
+ assert.equal((await req('/api/fulfillment','POST',{...command,requestId:'duplicate-order'},fourth)).status,409);
  const po=await data('trade',{...quote,requestId:'po',kind:'Purchase Order',party:'S1',original:null},fourth);
  assert.equal(po.result.id,'PO-2026-000001');const beforePO=await state(fourth);
  await data('trade-invoice',{requestId:'po-invoice',order:po.result.id,date},fourth);
- const tradeState=await state(fourth);assert.equal(tradeState.stocks[0].qty,beforePO.stocks[0].qty+1);assert.equal(tradeState.commercial.length,3);assert.equal(tradeState.commercial.find(d=>d.id===o.result.id).linkedInvoice,inv.result.id);
+ const tradeState=await state(fourth);assert.equal(tradeState.stocks[0].qty,beforePO.stocks[0].qty+1);assert.equal(tradeState.commercial.length,3);assert.equal(tradeState.commercial.find(d=>d.id===o.result.id).billingComplete,true);assert.ok(tradeState.commercial.find(d=>d.id===o.result.id).fulfillment.some(x=>x.event==='Bill'&&x.doc===inv.result.id));
  const tradeArchive=await (await req('/api/export','GET',undefined,fourth)).json();assert.equal(tradeArchive.payload.schemaVersion,32);
  const reg5=await seedOwner(mf,'owner5');const fifth=reg5.headers.get('set-cookie').split(';')[0];const restoreTrade=await data('restore',tradeArchive,fifth);
- assert.equal(restoreTrade.result.restored,8);const recoveredTrade=await state(fifth);assert.notEqual(recoveredTrade.commercial[0].party.tenant,tradeState.commercial[0].party.tenant);const withoutTenant=x=>x.map(d=>({...d,party:{...d.party,tenant:'mapped'}}));assert.deepEqual(withoutTenant(recoveredTrade.commercial),withoutTenant(tradeState.commercial));assert.deepEqual((await state(fifth)).ledger,tradeState.ledger);
+ assert.equal(restoreTrade.result.restored,9);const recoveredTrade=await state(fifth);assert.notEqual(recoveredTrade.commercial[0].party.tenant,tradeState.commercial[0].party.tenant);const withoutTenant=x=>x.map(d=>({...d,party:{...d.party,tenant:'mapped'}}));assert.deepEqual(withoutTenant(recoveredTrade.commercial),withoutTenant(tradeState.commercial));assert.deepEqual((await state(fifth)).ledger,tradeState.ledger);
  // Unified general journals and financial source documents in an isolated workspace.
  const reg6=await seedOwner(mf,'owner6');const sixth=reg6.headers.get('set-cookie').split(';')[0];
  await data('company',{name:'Journal workspace',legalName:'Journal workspace',vat:'',city:'',openFrom:'2026-01-01',openTo:'2026-12-31',taxRateBps:1500},sixth);
@@ -213,14 +215,15 @@ try{
  assert.equal((await req('/api/reservation','POST',reserve,vc)).status,403);
  assert.equal((await req('/api/stock-entry','POST',{...stockIssue,requestId:'blocked-issue',lines:[{item:'TT',warehouse:'MAIN',quantity:'3'}]},tenth)).status,409);
  assert.deepEqual(await state(tenth),afterReserve);
- const converted=(await data('trade-invoice',{requestId:'reserved-invoice',order:reservedOrder.id,date},tenth)).result;
- const consumed=await state(tenth);assert.equal(consumed.stocks.find(x=>x.item==='TT'&&x.warehouse==='MAIN').reserved,0);assert.equal(consumed.stocks.find(x=>x.item==='TT'&&x.warehouse==='MAIN').qty,2);assert.equal(consumed.reservations.find(x=>x.event==='Consume').invoice,converted.id);
+ const reservedDelivery=(await data('fulfillment',{requestId:'reserved-delivery',order:reservedOrder.id,date,event:'Deliver',lines:[{lineIndex:0,quantity:3}]},tenth)).result;
+ const converted=(await data('fulfillment',{requestId:'reserved-invoice',order:reservedOrder.id,date,event:'Bill',lines:[{lineIndex:0,quantity:3}]},tenth)).result;
+ const consumed=await state(tenth);assert.equal(consumed.stocks.find(x=>x.item==='TT'&&x.warehouse==='MAIN').reserved,0);assert.equal(consumed.stocks.find(x=>x.item==='TT'&&x.warehouse==='MAIN').qty,2);assert.equal(consumed.reservations.find(x=>x.event==='Consume').invoice,reservedDelivery.id);
  const reservationArchive=await (await req('/api/export','GET',undefined,tenth)).json();assert.equal(reservationArchive.payload.schemaVersion,32);
  const reg11=await seedOwner(mf,'owner11');const eleventh=reg11.headers.get('set-cookie').split(';')[0];
  const corruptReserve=structuredClone(reservationArchive);const corrupted=JSON.parse(corruptReserve.payload.data.w_reservation[0].result);corrupted.lines[0].afterReserved=9;corruptReserve.payload.data.w_reservation[0].result=JSON.stringify(corrupted);
  corruptReserve.sha256=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(corruptReserve.payload)))),x=>x.toString(16).padStart(2,'0')).join('');
  assert.equal((await req('/api/restore','POST',corruptReserve,eleventh)).status,409);assert.equal((await state(eleventh)).company,null);
- assert.equal((await data('restore',reservationArchive,eleventh)).result.restored,12);
+ assert.equal((await data('restore',reservationArchive,eleventh)).result.restored,13);
  assert.deepEqual((await state(eleventh)).ledger,consumed.ledger);assert.deepEqual((await state(eleventh)).stocks,consumed.stocks);assert.deepEqual((await state(eleventh)).reservations,consumed.reservations);
 
 

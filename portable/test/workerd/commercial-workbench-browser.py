@@ -38,9 +38,9 @@ with sync_playwright() as pw:
  page.locator('[data-stage=sales-physical]').click();expect(page.locator('select[name=kind]')).to_have_value('Physical');expect(page.locator('[data-stage=sales-physical]')).to_have_attribute('aria-current','page')
  page.locator('[data-stage=sales-adjustments]').click();expect(page.locator('select[name=kind]')).to_have_value('Adjustments')
  page.locator('[data-stage=quotes]').click();expect(page.locator('[data-stage=quotes]')).to_have_attribute('aria-current','page')
- page.get_by_role('button',name='عرض سعر جديد').click();page.get_by_role('button',name='إضافة منتج').click();form=page.locator('#screen form');form.locator('select[name=party]').select_option('C')
+ page.get_by_role('button',name='عرض سعر جديد').click();page.locator('[data-activity=Services]').click();page.get_by_role('button',name='إضافة خدمة').click();form=page.locator('#screen form');form.locator('select[name=party]').select_option('C')
  for i in range(5):
-  if i:form.get_by_role('button',name='إضافة منتج').click()
+  if i:form.get_by_role('button',name='إضافة خدمة').click()
   form.locator('select[name=item]').nth(i).select_option('S'+str(i+1));form.locator('select[name=billingUnit]').nth(i).select_option(['hour','day','week','month','trip'][i]);form.locator('input[name=quantity]').nth(i).fill('1');form.locator('input[name=unitPrice]').nth(i).fill(str(100*(i+1)))
  form.locator('.commercial-print-fields summary').click()
  expect(form.locator('[name=printValidUntil]')).not_to_have_value('')
@@ -86,10 +86,10 @@ with sync_playwright() as pw:
  expect(wb.locator('.document-preview-name')).to_have_text(oid);expect(wb).to_have_attribute('data-document-id',qid)
  expect(page.frame_locator('.document-preview-area iframe').get_by_text('أمر بيع',exact=True).first).to_be_visible();expect(page.frame_locator('.document-preview-area iframe').get_by_text('CUSTOMER-PO-77',exact=True)).to_be_visible();expect(page.frame_locator('.document-preview-area iframe').get_by_text('RFQ-TEST-01',exact=True)).to_have_count(0)
  order.get_by_role('button',name='فتح',exact=True).click();expect(wb).to_have_attribute('data-document-id',oid)
- page.once('dialog',lambda d:d.accept());page.get_by_role('button',name='ترحيل فاتورة كاملة').click()
+ page.locator('form').filter(has=page.get_by_role('button',name='ترحيل فاتورة الخدمة',exact=True)).locator('[name=reference]').fill('Customer signed service acceptance');page.once('dialog',lambda d:d.accept());page.get_by_role('button',name='ترحيل فاتورة الخدمة',exact=True).click()
  inv=wb.locator('.document-related tbody tr').filter(has_text='فاتورة مبيعات');expect(inv).to_have_count(1);iid=inv.locator('[data-preview-record]').inner_text();inv.locator('[data-preview-record]').click()
  expect(page.frame_locator('.document-preview-area iframe').get_by_text('NOT A TAX INVOICE',exact=False)).to_be_visible();expect(page.frame_locator('.document-preview-area iframe').get_by_text('45 يومًا من تاريخ الفاتورة',exact=True)).to_be_visible();expect(page.frame_locator('.document-preview-area iframe').get_by_text('شرط تجريبي 1:',exact=False)).to_have_count(0)
- expect(wb.locator('.document-history')).to_contain_text('تحويل إلى فاتورة')
+ expect(wb.locator('.document-related tbody tr').filter(has_text='فاتورة مبيعات')).to_have_count(1)
  expect(page.frame_locator('.document-preview-area iframe').locator('.next-sheet-tax-ids')).to_contain_text('7001112223')
  expect(page.frame_locator('.document-preview-area iframe').locator('.next-sheet-tax-ids')).to_contain_text('7000123456')
  page.set_viewport_size({'width':390,'height':844});assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')
@@ -137,7 +137,7 @@ with sync_playwright() as pw:
  page.once('dialog',lambda d:d.accept());page.get_by_role('button',name='حذف عرض السعر',exact=True).click()
  expect(page.locator('[data-record-id="'+long+'"]')).to_have_count(0)
  active=page.evaluate('async id=>(await fetch("/api/print/"+id)).status',qid);assert active==200,active;status=page.evaluate('async id=>(await fetch("/api/print/"+id)).status',long);assert status in [403,404,409],status
- page.get_by_role('button',name='عرض سعر جديد').click();page.get_by_role('button',name='إضافة منتج').click();f=page.locator('#screen form');f.locator('select[name=party]').select_option('C');f.locator('select[name=item]').select_option('S1');f.locator('input[name=quantity]').fill('1');f.locator('input[name=unitPrice]').fill('19');f.get_by_role('button',name='حفظ المستند').click()
+ page.get_by_role('button',name='عرض سعر جديد').click();page.locator('[data-activity=Services]').click();page.get_by_role('button',name='إضافة خدمة').click();f=page.locator('#screen form');f.locator('select[name=party]').select_option('C');f.locator('select[name=item]').select_option('S1');f.locator('input[name=quantity]').fill('1');f.locator('input[name=unitPrice]').fill('19');f.get_by_role('button',name='حفظ المستند').click()
  new=page.locator('.commercial-register-table tbody tr').first;expect(new.locator('.sales-doc-link')).to_have_text(long);replacement=new.get_attribute('data-record-id');assert replacement!=long
  new.locator('.sales-doc-link').click();expect(page.locator('.document-context-id')).to_have_text(long);expect(page.locator('.document-workbench')).to_have_attribute('data-document-id',replacement);expect(page.frame_locator('.document-preview-area iframe').get_by_text(long,exact=False).first).to_be_visible()
  page.screenshot(path=str(out/'quotation-number-reused.png'),full_page=True)

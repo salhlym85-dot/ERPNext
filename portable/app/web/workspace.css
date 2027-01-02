@@ -1001,3 +1001,12 @@ body:has(.expense-view) .top{background:#faf4e9}
 .document-center .invoice-details-head{grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
 @media(max-width:760px){.document-center .invoice-details-head{grid-template-columns:repeat(2,minmax(0,1fr))}}
 body:has(.rental-detail) .top{background:#faf4e9}
+
+/* Activity is the first commercial decision; compact responsive cards. */
+.sales-activity-picker{padding:clamp(16px,2vw,28px);background:#fffaf1;border:1px solid #e0cfb5;border-radius:18px;max-width:1080px;margin:20px auto}
+.sales-activity-picker h2{margin:0 0 6px;color:#533b29}.sales-activity-picker p{color:#755f49;margin:0 0 16px}
+.sales-activity-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin:16px 0}
+.sales-activity-grid .sales-activity-card{display:flex;flex-direction:column;align-items:flex-start;justify-content:center;text-align:start;gap:8px;min-height:104px;padding:16px;background:linear-gradient(145deg,#fffdf8,#f3e9d9);border-radius:16px;border:1px solid #d9c7ac;color:#65422a;font-size:1rem;font-weight:700;white-space:normal}
+.sales-activity-card small{font-size:.82rem;line-height:1.65;font-weight:400;color:#745e48}.sales-activity-card:hover,.sales-activity-card:focus-visible{border-color:#a97346;background:#f3e3d0}
+.sales-activity-banner{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:4px 14px;padding:12px 15px;color:#684830;background:#f4e8d7;border:1px solid #dbc8ad;border-radius:13px}.sales-activity-banner strong{font-size:1rem}.sales-activity-banner small{grid-column:1;grid-row:2;color:#775e47}.sales-activity-banner .btn{grid-column:2;grid-row:1/span 2}.activity-context-pill{background:#ecddc7;color:#724728}.activity-document-fields{margin-block:6px}
+@media(max-width:640px){.sales-activity-grid{grid-template-columns:1fr}.sales-activity-grid .sales-activity-card{min-height:78px}.sales-activity-banner{grid-template-columns:1fr}.sales-activity-banner .btn{grid-column:1;grid-row:auto;justify-self:start}.sales-activity-banner small{grid-row:auto}}
