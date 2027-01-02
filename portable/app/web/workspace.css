@@ -977,3 +977,27 @@ body:has(.expense-view) .top{background:#faf4e9}
 @media(max-width:680px){.quote-row-actions{justify-content:flex-start}.quote-add-actions>.btn{flex:1 1 42%}.quote-layout-table td[colspan]{display:block;width:100%}}
 @media(min-width:681px){.quote-layout-table table{table-layout:fixed}.quote-layout-table thead th:first-child{width:30%}.quote-layout-table thead th:nth-child(2){width:11%}.quote-layout-table thead th:nth-child(3){width:16%}.quote-layout-table thead th:nth-child(4){width:14%}.quote-layout-table thead th:nth-child(5){width:16%}.quote-layout-table thead th:last-child{width:13%}.quote-row-actions{flex-wrap:nowrap}.quote-layout-table td:has(select[name="warehouse"]:disabled)>select{visibility:hidden}.quote-layout-table td:has(select[name="warehouse"]:disabled){position:relative}.quote-layout-table td:has(select[name="warehouse"]:disabled)::after{content:"—";position:absolute;inset-inline:0;top:50%;text-align:center;transform:translateY(-50%);color:#a58e73}}
 @media(max-width:680px){.quote-layout-table tr:has(select[name="warehouse"]:disabled)>td:has(select[name="warehouse"]){display:none!important}.quote-layout-table .quote-row-actions .btn{min-height:32px}.quote-layout-table .quote-layout-section td:last-child,.quote-layout-table .quote-layout-note td:last-child{background:transparent}}
+.equipment-identity-grid{grid-template-columns:repeat(3,minmax(0,1fr));margin-block:1rem;gap:.6rem}.equipment-identity-grid strong{min-width:0;overflow-wrap:anywhere}.equipment-identity-grid .actions{justify-content:flex-start}.equipment-identity-grid .btn{padding:.2rem .5rem;min-height:2rem}.rental-slot.SupplierUnavailable{background:#eee2d5;color:#795b43}
+@media(max-width:750px){.equipment-identity-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}@media(max-width:420px){.equipment-identity-grid{grid-template-columns:1fr}}
+
+/* Invoice workbench: compact immutable facts, explicit posted/payment state,
+   real line and journal tabs, and dated audit event groups. */
+.invoice-detail-tabs{flex-wrap:wrap;gap:8px;margin-block:14px 10px;border-bottom:1px solid #e2d3bf;padding-bottom:8px}
+.invoice-detail-content,.invoice-details-head{min-width:0}.invoice-details-head{margin-block:10px}
+.invoice-detail-content p{white-space:pre-wrap;overflow-wrap:anywhere}
+.invoice-draft-badge{display:inline-flex;margin-block:0 8px;background:#fff2d8;color:#75481d}
+.invoice-posted{background:#e3efe3;color:#215d39}.invoice-payment-status{background:#f4ead9;color:#765333}
+.document-timeline .document-timeline-day{font-size:.85rem;font-weight:700;border-inline-start:0;margin-inline-start:0;padding:9px 0 4px}
+.document-timeline .document-timeline-day:before{display:none}.document-timeline .btn{font-size:.76rem;max-width:100%;overflow-wrap:anywhere}
+@media(max-width:680px){.invoice-detail-tabs .btn{flex:1 1 auto;min-width:0}.invoice-details-head strong{overflow-wrap:anywhere}.invoice-items-table{min-width:0}}
+
+.invoice-details-head{grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+.invoice-details-head>div{min-width:0;padding:7px 9px}.invoice-details-head strong{overflow-wrap:anywhere;line-height:1.5}
+.document-timeline .btn{width:auto;justify-self:start;align-self:start}
+@media(max-width:760px){.invoice-details-head{grid-template-columns:repeat(2,minmax(0,1fr))}}
+
+/* Explicit detail-grid specificity and opaque work-area chrome keep
+   customer and equipment records readable even during scrolling. */
+.document-center .invoice-details-head{grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+@media(max-width:760px){.document-center .invoice-details-head{grid-template-columns:repeat(2,minmax(0,1fr))}}
+body:has(.rental-detail) .top{background:#faf4e9}

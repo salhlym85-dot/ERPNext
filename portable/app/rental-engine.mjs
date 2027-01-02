@@ -1,3 +1,4 @@
+import {guardEquipmentSupplierPeriod,guardEquipmentDispatch,guardEquipmentBooking} from './equipment-identity.mjs';
 // Operational daily equipment rental, separate from fiscal invoicing.
 // A unit is either linked to an owned fixed asset or independently
 // managed (e.g. leased equipment). No inventory movement is fabricated.
@@ -47,7 +48,7 @@ export function bookRental(db,a,v,created=new Date().toISOString(),historical=fa
   const unit=read(db,a,'r_unit','id',v.unit);ok(unit,'Unknown rental unit');unitAvailable(db,a,unit,historical,v.from);
   ok(db.rows("SELECT 1 FROM w_party WHERE tenant=? AND code=? AND kind='Customer'",a.tenant,v.customer).length,'Unknown rental customer');
   if(v.project){const p=read(db,a,'x_project','id',v.project),s=db.rows('SELECT input FROM x_project_status WHERE tenant=? AND project=? ORDER BY id DESC LIMIT 1',a.tenant,v.project)[0];ok(p&&(historical||!s||JSON.parse(s.input).status==='Open')&&(!JSON.parse(p.input).customer||JSON.parse(p.input).customer===v.customer),'Unknown, closed or mismatched rental project');}
-  validateRentalBooking(v.unit,v.from,v.to,contractsFor(db,a,v.unit));
+  validateRentalBooking(v.unit,v.from,v.to,contractsFor(db,a,v.unit));if(!historical)guardEquipmentBooking(db,a,v.unit,v.from,v.to);
   const service=JSON.parse(unit.input).serviceItem,policy=db.rows('SELECT whole FROM w_item WHERE tenant=? AND code=? AND stock=0',a.tenant,service)[0];ok(policy,'Rental billing item must be a service');let estimate=measured?measuredRentalAmount(v.from,v.to,v.rateMinor,v.billingUnit,v.plannedQuantity,!!policy.whole):dailyRentalAmount(v.from,v.to,v.rateMinor);if(dayUnit)estimate={...estimate,billingUnit:'day',quantity:String(estimate.days)};const id=next(db,a,'r_contract','RCN-',99999999);
   db.run('INSERT INTO r_contract VALUES(?,?,?,?,?,?,?,?)',a.tenant,id,v.unit,v.requestId,canonical(v),canonical({...estimate,serviceItem:JSON.parse(unit.input).serviceItem}),a.login,created);
   return {...read(db,a,'r_contract','id',id),replayed:false};
@@ -57,7 +58,7 @@ export function operateRental(db,a,v,created=new Date().toISOString(),historical
  auth(a);const basic=['requestId','contract','kind','date','reason'],measured=exact(v,[...basic,'actualQuantity','usageReference']);ok((exact(v,basic)||measured&&v.kind==='Return'&&txt(v.usageReference,256))&&key(v.requestId)&&key(v.contract)&&['Dispatch','Return','Cancel'].includes(v.kind)&&date(v.date)&&txt(v.reason,256),'Invalid rental event');
  return db.transaction(()=>{const old=replay(db,a,'r_event',v);if(old)return old;
   const raw=read(db,a,'r_contract','id',v.contract);ok(raw,'Unknown rental contract');const c=contractState(db,a,raw),unit=read(db,a,'r_unit','id',c.unit);let result;
-  if(v.kind==='Dispatch'){unitAvailable(db,a,unit,historical,v.date);validateRentalDispatch(c,v.date,contractsFor(db,a,c.unit));result={dispatched:v.date};}
+  if(v.kind==='Dispatch'){unitAvailable(db,a,unit,historical,v.date);validateRentalDispatch(c,v.date,contractsFor(db,a,c.unit));if(!historical){guardEquipmentSupplierPeriod(db,a,c.unit,v.date,v.date);guardEquipmentDispatch(db,a,c.unit,v.date,null,c.id);}result={dispatched:v.date};}
   else if(v.kind==='Return'){ok(!!c.billingUnit&&c.billingUnit!=='day'?measured:!measured,'Measured rental return requires actual billed quantity and evidence');const service=JSON.parse(unit.input).serviceItem,policy=db.rows('SELECT whole FROM w_item WHERE tenant=? AND code=? AND stock=0',a.tenant,service)[0];ok(policy,'Rental billing item must be a service');result=planRentalReturn(c,v.date,measured?{quantity:v.actualQuantity,wholeUnit:!!policy.whole}:null);}
   else{ok(c.status==='Booked','Only undelivered booking may be cancelled');result={cancelled:v.date};}
   const id=next(db,a,'r_event','RE-',99999999);db.run('INSERT INTO r_event VALUES(?,?,?,?,?,?,?,?,?)',a.tenant,id,c.id,v.requestId,v.kind,canonical(v),canonical(result),a.login,created);return {...read(db,a,'r_event','id',id),replayed:false};
