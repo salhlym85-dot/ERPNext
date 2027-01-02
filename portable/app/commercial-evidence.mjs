@@ -32,7 +32,7 @@ export function initializeCommercialEvidence(db){
  });
 }
 export async function prepareCommercialEvidence(v){
- ok(exact(v,['requestId','order','name','data',...(Object.hasOwn(v??{},'flow')?['flow']:[]),...(Object.hasOwn(v??{},'purpose')?['purpose']:[])])&&(!Object.hasOwn(v,'flow')||['trade-invoice','service-progress','fulfillment'].includes(v.flow))&&(!Object.hasOwn(v,'purpose')||purpose(v.purpose))&&code(v.requestId)&&code(v.order)&&filename(v.name),'Invalid commercial evidence filename or request');
+ ok(exact(v,['requestId','order','name','data',...(Object.hasOwn(v??{},'flow')?['flow']:[]),...(Object.hasOwn(v??{},'purpose')?['purpose']:[])])&&(!Object.hasOwn(v,'flow')||['trade','trade-invoice','service-progress','fulfillment'].includes(v.flow))&&(!Object.hasOwn(v,'purpose')||purpose(v.purpose))&&code(v.requestId)&&code(v.order)&&filename(v.name),'Invalid commercial evidence filename or request');
  const bytes=decode(v.data),sha256=await digest(bytes),chunks=[];
  for(let i=0;i<v.data.length;i+=CHUNK64)chunks.push(v.data.slice(i,i+CHUNK64));
  return {requestId:v.requestId,order:v.order,purpose:v.purpose??'CustomerPO',name:v.name,bytes:bytes.length,sha256,chunks};

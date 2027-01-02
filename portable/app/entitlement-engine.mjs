@@ -1,4 +1,5 @@
 import {HARD_BRANCH_LIMIT} from './branch-engine.mjs';
+import {BUSINESS_ACTIVITIES,activityModules} from './web/business-activity.mjs';
 // Platform administration lives in the directory, not in the financial
 // workspace. A platform administrator is a separately configured identity;
 // an ordinary tenant owner is never implicitly a platform administrator.
@@ -18,8 +19,11 @@ const schema=[
  "CREATE TRIGGER IF NOT EXISTS private_lab_immutable_delete BEFORE DELETE ON directory_private_lab BEGIN SELECT RAISE(ABORT,'Immutable private lab'); END",
  "CREATE TABLE IF NOT EXISTS platform_plan( code TEXT NOT NULL, revision INTEGER NOT NULL CHECK(revision>0), request TEXT NOT NULL UNIQUE,input TEXT NOT NULL,actor TEXT NOT NULL,created TEXT NOT NULL,PRIMARY KEY(code,revision)) STRICT",
  "CREATE TABLE IF NOT EXISTS platform_subscription(tenant TEXT NOT NULL,revision INTEGER NOT NULL CHECK(revision>0),request TEXT NOT NULL UNIQUE,plan TEXT NOT NULL,plan_revision INTEGER NOT NULL,input TEXT NOT NULL,actor TEXT NOT NULL,created TEXT NOT NULL,PRIMARY KEY(tenant,revision),FOREIGN KEY(plan,plan_revision) REFERENCES platform_plan(code,revision)) STRICT",
- ...['platform_plan','platform_subscription'].flatMap(t=>["CREATE TRIGGER IF NOT EXISTS "+t+"_update BEFORE UPDATE ON "+t+" BEGIN SELECT RAISE(ABORT,'Immutable platform history'); END","CREATE TRIGGER IF NOT EXISTS "+t+"_delete BEFORE DELETE ON "+t+" BEGIN SELECT RAISE(ABORT,'Immutable platform history'); END"]),
+ // One customer, one activity. 'All' (no separation) exists for the lab only.
+ "CREATE TABLE IF NOT EXISTS platform_activity(tenant TEXT NOT NULL,revision INTEGER NOT NULL CHECK(revision>0),request TEXT NOT NULL UNIQUE,activity TEXT NOT NULL,input TEXT NOT NULL,actor TEXT NOT NULL,created TEXT NOT NULL,PRIMARY KEY(tenant,revision)) STRICT",
+ ...['platform_plan','platform_subscription','platform_activity'].flatMap(t=>["CREATE TRIGGER IF NOT EXISTS "+t+"_update BEFORE UPDATE ON "+t+" BEGIN SELECT RAISE(ABORT,'Immutable platform history'); END","CREATE TRIGGER IF NOT EXISTS "+t+"_delete BEFORE DELETE ON "+t+" BEGIN SELECT RAISE(ABORT,'Immutable platform history'); END"]),
  "CREATE TRIGGER IF NOT EXISTS platform_plan_seq BEFORE INSERT ON platform_plan WHEN NEW.revision<>COALESCE((SELECT MAX(revision) FROM platform_plan WHERE code=NEW.code),0)+1 BEGIN SELECT RAISE(ABORT,'Plan revision conflict'); END",
+ "CREATE TRIGGER IF NOT EXISTS platform_activity_seq BEFORE INSERT ON platform_activity WHEN NEW.revision<>COALESCE((SELECT MAX(revision) FROM platform_activity WHERE tenant=NEW.tenant),0)+1 BEGIN SELECT RAISE(ABORT,'Activity revision conflict'); END",
  "CREATE TRIGGER IF NOT EXISTS platform_subscription_seq BEFORE INSERT ON platform_subscription WHEN NEW.revision<>COALESCE((SELECT MAX(revision) FROM platform_subscription WHERE tenant=NEW.tenant),0)+1 BEGIN SELECT RAISE(ABORT,'Subscription revision conflict'); END"
 ];
 export function initializeEntitlements(db){db.transaction(()=>{for(const q of schema)db.run(q);});}
@@ -64,7 +68,29 @@ export function savePlatformSubscription(db,a,config,v,now=new Date().toISOStrin
   return {...latestSubscription(db,v.tenant),replayed:false};
  });
 }
+// The developer's own lab is named by alias: its identifier is never listed.
+export const LAB_ALIAS='private-lab';
+const latestActivity=(db,t)=>db.rows('SELECT * FROM platform_activity WHERE tenant=? ORDER BY revision DESC LIMIT 1',t)[0];
+const labActivity=db=>{const lab=db.rows('SELECT tenant FROM directory_private_lab LIMIT 1')[0];if(!lab)return null;const r=latestActivity(db,lab.tenant);return {activity:r&&r.activity!=='All'?r.activity:null,activityRevision:r?.revision??0};};
+export function savePlatformActivity(db,a,config,v,now=new Date().toISOString()){
+ initializeEntitlements(db);admin(db,a,config);
+ ok(exact(v,['requestId','tenant','expectedRevision','activity','reason'])&&key(v.requestId)&&(v.tenant===LAB_ALIAS||tenant(v.tenant))&&Number.isSafeInteger(v.expectedRevision)&&v.expectedRevision>=0&&label(v.reason)&&(Object.hasOwn(BUSINESS_ACTIVITIES,v.activity)||v.activity==='All'&&v.tenant===LAB_ALIAS),'Invalid business activity');
+ return db.transaction(()=>{
+  const old=db.rows('SELECT * FROM platform_activity WHERE request=?',v.requestId)[0];if(old){ok(old.actor===a.login&&old.input===canonical(v),'Activity request conflict');return {tenant:v.tenant,revision:old.revision,activity:old.activity,replayed:true};}
+  const lab=db.rows('SELECT tenant FROM directory_private_lab LIMIT 1')[0]?.tenant,target=v.tenant===LAB_ALIAS?lab:v.tenant;
+  ok(target&&(v.tenant===LAB_ALIAS||target!==lab&&db.rows("SELECT 1 FROM directory_user WHERE tenant=? AND role='owner' AND active=1",target).length),'Unknown tenant');
+  const current=latestActivity(db,target);ok((current?.revision??0)===v.expectedRevision,'Activity revision conflict');
+  ok(db.rows('SELECT COUNT(*) n FROM platform_activity')[0].n<100000,'Activity history capacity reached');
+  const revision=(current?.revision??0)+1;db.run('INSERT INTO platform_activity VALUES(?,?,?,?,?,?,?)',target,revision,v.requestId,v.activity,canonical(v),a.login,now);
+  return {tenant:v.tenant,revision,activity:v.activity,replayed:false};
+ });
+}
+// A plan says what was bought; the activity says which of it applies here.
 export function workspaceEntitlement(db,t,now=new Date().toISOString()){
+ const e=planEntitlement(db,t,now),r=latestActivity(db,t);if(!r)return e;
+ return r.activity==='All'?{...e,activityRevision:r.revision}:{...e,modules:activityModules(e.modules,r.activity),activity:r.activity,activityRevision:r.revision};
+}
+function planEntitlement(db,t,now){
  ok(tenant(t)&&typeof now==='string'&&Number.isFinite(Date.parse(now))&&new Date(now).toISOString()===now,'Invalid entitlement context');initializeEntitlements(db);
  if(db.rows('SELECT 1 FROM directory_private_lab WHERE tenant=?',t).length)return {managed:false,status:'PrivateLab',modules:[...MODULES],maxUsers:HARD_MEMBER_LIMIT,maxBranches:HARD_BRANCH_LIMIT,canWrite:true,revision:0};
  const sub=latestSubscription(db,t);
@@ -94,6 +120,7 @@ const platformDay=now=>new Date(Date.parse(now)+10800000).toISOString().slice(0,
 const managementCTE=`WITH last_sub AS (SELECT s.* FROM platform_subscription s WHERE s.revision=(SELECT MAX(x.revision) FROM platform_subscription x WHERE x.tenant=s.tenant)),
  roster AS (SELECT u.tenant,u.login,u.created,u.active,COALESCE(ad.requires_subscription,0) requiresSubscription,
  (SELECT COUNT(*) FROM directory_user m WHERE m.tenant=u.tenant AND m.active=1) activeUsers,COALESCE((SELECT MAX(k.revision) FROM directory_owner_key_event k WHERE k.tenant=u.tenant),0) credentialRevision,
+ (SELECT x.activity FROM platform_activity x WHERE x.tenant=u.tenant ORDER BY x.revision DESC LIMIT 1) activity,COALESCE((SELECT MAX(x.revision) FROM platform_activity x WHERE x.tenant=u.tenant),0) activityRevision,
  s.revision,s.plan,s.plan_revision planRevision,json_extract(s.input,'$.starts') starts,json_extract(s.input,'$.ends') ends,
  json_extract(s.input,'$.status') storedStatus,json_extract(p.input,'$.nameAr') planName,json_extract(p.input,'$.nameEn') planNameEn,
  json_extract(p.input,'$.annualPriceMinor') annualPriceMinor,json_extract(p.input,'$.maxUsers') maxUsers,json_extract(p.input,'$.maxBranches') maxBranches,json_extract(p.input,'$.modules') modules,
@@ -120,14 +147,15 @@ export function platformManagementView(db,a,config,v,now=new Date().toISOString(
  summary.total=Object.values(summary).reduce((n,x)=>n+x,0);summary.nominalAnnualMinor=Number.isSafeInteger(nominalAnnualMinor)?nominalAnnualMinor:null;
  const planSql=planCTE+` SELECT p.*,(SELECT COUNT(*) FROM platform_subscription s WHERE s.plan=p.code AND s.revision=(SELECT MAX(x.revision) FROM platform_subscription x WHERE x.tenant=s.tenant)) subscriptions FROM latest p WHERE (?='' OR instr(lower(p.code),lower(?))>0 OR instr(lower(json_extract(p.input,'$.nameAr')),lower(?))>0 OR instr(lower(json_extract(p.input,'$.nameEn')),lower(?))>0) ORDER BY p.code`;
  const plans=managementPage(db,planSql,[pq,pq,pq,pq],v.planPage,20),planStats=db.rows(planCTE+" SELECT COUNT(*) total,COALESCE(SUM(json_extract(input,'$.enabled')=1),0) enabled FROM latest")[0];
- return {day,summary,planStats,tenants:{...page,rows:page.rows.map(rosterView)},plans:{...plans,rows:plans.rows.map(planPublic)}};
+ return {day,summary,planStats,lab:labActivity(db),tenants:{...page,rows:page.rows.map(rosterView)},plans:{...plans,rows:plans.rows.map(planPublic)}};
 }
 export function platformTenantDetail(db,a,config,v,now=new Date().toISOString()){
  initializeEntitlements(db);admin(db,a,config);ok(exact(v,['tenant','page'])&&tenant(v.tenant)&&platformPage(v.page),'Invalid tenant detail');
  const day=platformDay(now),raw=db.rows(managementCTE+' SELECT * FROM roster WHERE tenant=?',day,day,v.tenant)[0];ok(raw,'Unknown tenant');
  const history=managementPage(db,'SELECT s.tenant,s.revision,s.plan,s.plan_revision planRevision,s.input,s.created,s.actor,p.input planInput FROM platform_subscription s JOIN platform_plan p ON p.code=s.plan AND p.revision=s.plan_revision WHERE s.tenant=? ORDER BY s.revision DESC',[v.tenant],v.page);
  const rows=history.rows.map(x=>{const p=JSON.parse(x.planInput),s=JSON.parse(x.input);return {revision:x.revision,plan:x.plan,planRevision:x.planRevision,planName:p.nameAr,annualPriceMinor:p.annualPriceMinor,modules:p.modules,maxUsers:p.maxUsers??HARD_MEMBER_LIMIT,maxBranches:p.maxBranches??HARD_BRANCH_LIMIT,starts:s.starts,ends:s.ends,status:s.status,reason:s.reason,created:x.created,actor:x.actor};});
- const credentialHistory=managementPage(db,'SELECT revision,login,actor,reason,created FROM directory_owner_key_event WHERE tenant=? ORDER BY revision DESC',[v.tenant],v.page);return {tenant:rosterView(raw),history:{...history,rows},credentialHistory};
+ const credentialHistory=managementPage(db,'SELECT revision,login,actor,reason,created FROM directory_owner_key_event WHERE tenant=? ORDER BY revision DESC',[v.tenant],v.page);
+ const activityHistory=managementPage(db,"SELECT revision,activity,json_extract(input,'$.reason') reason,actor,created FROM platform_activity WHERE tenant=? ORDER BY revision DESC",[v.tenant],v.page);return {tenant:rosterView(raw),history:{...history,rows},credentialHistory,activityHistory};
 }
 export function platformPlanDetail(db,a,config,v){
  initializeEntitlements(db);admin(db,a,config);ok(exact(v,['code','page'])&&key(v.code)&&platformPage(v.page),'Invalid plan detail');const p=latestPlan(db,v.code);ok(p,'Unknown plan');

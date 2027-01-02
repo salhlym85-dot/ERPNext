@@ -49,7 +49,7 @@ export const activityRequiresCompleteService=a=>salesActivityType(a)==='Services
 // The labels only describe genuine events that the existing engine records.
 export function activityDocumentStages(a,purchase=false){
  if(purchase||!salesActivityType(a))return null;
- const common=[['عرض السعر',['Quotation']],['أمر البيع',['Sales Order']]],tail=[['التصحيح',['Sales Credit Note','Sales Debit Note','Sales Return','Delivery Return']],['التحصيل',['Payment Entry','Allocated Payment','Credit Allocation','Credit Refund','Payment Reversal','Customer Advance']]];
+ const common=[['عرض السعر',['Quotation']],['أمر البيع',['Sales Order']],['أمر شراء العميل',['CustomerPO']]],tail=[['التصحيح',['Sales Credit Note','Sales Debit Note','Sales Return','Delivery Return']],['التحصيل',['Payment Entry','Allocated Payment','Credit Allocation','Credit Refund','Payment Reversal','Customer Advance']]];
  if(a.type==='MaterialSupply')return [...common,['التسليم',['Delivery Note']],['الفوترة',['Sales Invoice']],...tail];
  if(a.type==='EquipmentRental')return [...common,['تسليم المعدة',['RentalHandover']],['فوترة التأجير',['Sales Invoice']],['إرجاع المعدة',['RentalReturn']],['إقفال أمر التأجير',['RentalClose']],...tail];
  if(a.type==='Projects')return [...common,['تسليم الأعمال والمواد',['Delivery Note']],['مستخلصات المشروع',['Sales Invoice']],...tail];

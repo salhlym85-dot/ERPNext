@@ -35,7 +35,7 @@ with sync_playwright() as pw:
  f.locator('[name=quotation_conditions]').fill('\n'.join([f'شرط تجريبي {i+1}: حسب الاتفاق المعتمد.' for i in range(11)]));page.evaluate('scrollTo(0,0)');page.screenshot(path=str(out/'sales-default-terms-settings.png'),full_page=True)
  f.get_by_role('button',name='حفظ هوية المطبوعات').click();expect(panel.get_by_text('تم حفظ هوية المطبوعات.',exact=True)).to_be_visible()
  open_rail_module(page,"sales");expect(page.locator('.rail [data-view=quotes]')).to_have_count(0)
- page.locator('[data-stage=sales-physical]').click();expect(page.locator('select[name=kind]')).to_have_value('Physical');expect(page.locator('[data-stage=sales-physical]')).to_have_attribute('aria-current','page')
+ page.locator('[data-stage=salesDelivery]').click();expect(page.locator('.sales-delivery')).to_be_visible();expect(page.locator('[data-stage=salesDelivery]')).to_have_attribute('aria-current','page')
  page.locator('[data-stage=sales-adjustments]').click();expect(page.locator('select[name=kind]')).to_have_value('Adjustments')
  page.locator('[data-stage=quotes]').click();expect(page.locator('[data-stage=quotes]')).to_have_attribute('aria-current','page')
  page.get_by_role('button',name='عرض سعر جديد').click();page.locator('[data-activity=Services]').click();page.get_by_role('button',name='إضافة خدمة').click();form=page.locator('#screen form');form.locator('select[name=party]').select_option('C')

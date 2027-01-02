@@ -5,7 +5,7 @@ url=sys.argv[1].rstrip('/');date=os.environ['NEXT_USAGE_TO'];start=os.environ['N
 with sync_playwright() as pw:
  b=pw.chromium.launch(executable_path=os.environ['NEXT_CHROMIUM_BINARY'],args=['--no-sandbox']);ctx=b.new_context(viewport={'width':1440,'height':950},ignore_https_errors=True,accept_downloads=True);p=ctx.new_page();errors=[];p.on('pageerror',lambda e:errors.append(str(e)))
  p.goto(url+'/login');p.locator('#login').fill('usageowner');p.locator('#key').fill(os.environ['NEXT_USAGE_KEY']);p.locator('#auth-submit').click();p.wait_for_url('**/desk')
- p.locator('.modulegrid [data-view=sales]').click();expect(p.locator('[data-stage=salesOverview]')).to_have_attribute('aria-current','page');stages=p.locator('.commercial-stages button').evaluate_all('(els)=>els.map(e=>e.dataset.stage)');assert stages.index('sales-physical')<stages.index('sales')
+ p.locator('.modulegrid [data-view=sales]').click();expect(p.locator('[data-stage=salesOverview]')).to_have_attribute('aria-current','page');stages=p.locator('.commercial-stages button').evaluate_all('(els)=>els.map(e=>e.dataset.stage)');assert stages.index('salesDelivery')<stages.index('sales')
  def opened():
   p.locator('[data-stage=salesOrders]').click();p.locator('[data-record-id="'+order+'"] .sales-doc-link').click();expect(p.locator('.document-workbench')).to_have_attribute('data-document-id',order)
  opened()

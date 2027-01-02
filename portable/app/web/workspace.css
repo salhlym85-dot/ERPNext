@@ -1052,3 +1052,25 @@ html[dir=ltr] #screen input[data-iso].iso-empty:not(:focus)::before{direction:lt
 @media(max-width:600px){#screen .sales-records .workspace-table td:last-child:not([colspan]){grid-column:1/-1;align-items:stretch}#screen .sales-records .workspace-table td .actions{flex-wrap:wrap;justify-content:stretch;margin-top:6px}#screen .sales-records .workspace-table td .actions .btn{flex:1 1 84px;min-width:84px;min-height:40px;white-space:nowrap;word-break:normal}}
 @media(max-width:760px){#screen .workspace-filter-form input:not([type=checkbox]):not([type=radio]),#screen .workspace-filter-form select{height:44px;min-height:44px}}
 @media(min-width:681px){.quote-layout-table thead th:first-child{width:24%}.quote-layout-table thead th:nth-child(2){width:9%}.quote-layout-table thead th:nth-child(3){width:14%}.quote-layout-table thead th:nth-child(4){width:12%}.quote-layout-table thead th:nth-child(5){width:15%}.quote-layout-table thead th:last-child{width:12%}}
+.sales-delivery-stage:focus-visible{outline:2px solid #b57b43;outline-offset:2px}
+[data-cycle-section]{scroll-margin-top:80px}.cycle-invoice-link{white-space:nowrap;padding:5px 7px;font-size:12px}[data-cycle-section=cycle] :is(th,td){padding-inline:7px}.sales-delivery{display:grid;gap:12px;min-width:0}.sales-delivery>.workspace-panel{margin:0;min-width:0}
+.sales-delivery-stages{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin-bottom:10px}
+.sales-delivery-stage{display:flex;justify-content:space-between;align-items:center;gap:8px;min-height:48px;padding:8px 14px;border:1px solid #e0cbb1;border-radius:11px;background:#fffaf2;color:#6c4a34;font-size:12px;text-align:start}
+.sales-delivery-stage strong{font-size:18px;color:#503829}
+.sales-delivery-stage[aria-pressed=true]{border-color:#8d4725;box-shadow:inset 0 0 0 1px #8d4725;background:#f8ebd9}
+.sales-delivery-action{min-height:34px;padding:5px 10px;font-size:12px;white-space:nowrap}
+.pill.delivery-waiting{background:#f9e9c7;color:#855915}.pill.delivery-active{background:#e3ecf7;color:#2c5282}.pill.delivery-done{background:#e4efe3;color:#266044}
+.monthly-invoice-totals{display:grid;gap:5px;padding:12px;border:1px solid #e2cdb0;border-radius:11px;background:#fffaf2}
+.monthly-invoice-totals p{margin:0;font-size:13px;color:#63422b}
+.monthly-invoice-totals>div{display:flex;justify-content:space-between;gap:12px;font-size:13px;font-variant-numeric:tabular-nums}
+.monthly-invoice-totals>.grand{font-size:15px;font-weight:750;border-top:1px solid #e2cdb0;padding-top:6px;color:#8d4725}
+@media(max-width:600px){.sales-delivery-stages{grid-template-columns:repeat(2,minmax(0,1fr))}.sales-delivery-action{min-height:40px}.commercial-register-table.sales-delivery .workspace-table.commercial-compact-records td:is(:nth-child(3),:nth-child(4))::before,.sales-delivery .workspace-table td:is(:nth-child(3),:nth-child(4))[data-label]::before{display:block!important}}
+
+.sales-activity-note{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:0 0 10px;color:#6c4a34;font-size:13px}
+.lab-activity{display:flex;align-items:end;gap:10px 18px;flex-wrap:wrap;margin:0 0 18px;padding:12px 16px;border:1px solid #d6bfa4;border-radius:12px;background:#fffdf8}
+.lab-activity label{display:grid;gap:5px;min-width:240px;font-weight:650}
+.lab-activity select{min-height:40px;padding:6px 10px;border:1px solid #cfb698;border-radius:8px;background:#fff;color:inherit;font:inherit}
+.lab-activity .field-note{flex:1 1 260px;margin:0 0 8px}
+@media(max-width:600px){.lab-activity label{min-width:0;flex:1 1 100%}}
+.private-lab-intro .lab-entry{display:flex;align-items:end;gap:10px;flex-wrap:wrap}
+@media(min-width:900px) and (max-width:1320px){.commercial-stages button{padding-inline:13px}}

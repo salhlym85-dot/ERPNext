@@ -1,3 +1,4 @@
+import {modulesLimited} from './web/business-activity.mjs';
 // Explicit response allow-lists at the trusted API boundary. The underlying
 // posting result and immutable audit are never modified. Unknown fields do
 // not become visible just because a later accounting engine adds them.
@@ -14,7 +15,7 @@ export function projectDocumentMutation(a,path,result,hasModule){
  if(path==='stock-count'&&a.roleProfile?.costs===false)return projectQuantityCount(result);
  if(!DOCUMENT_MUTATIONS.includes(path))return result;
  const financial=['owner','accountant','viewer'].includes(a.role);
- if(financial&&!a.entitlement?.managed&&!a.roleProfile)return result;
+ if(financial&&!modulesLimited(a.entitlement)&&!a.roleProfile)return result;
  const costs=financial&&a.roleProfile?.costs!==false,accounting=hasModule(a,'accounting')&&costs&&a.roleProfile?.profits!==false;
  if(accounting)return result;
  const stockValues=costs&&hasModule(a,'inventory');

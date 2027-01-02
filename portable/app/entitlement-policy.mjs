@@ -1,3 +1,5 @@
+import {modulesLimited} from './web/business-activity.mjs';
+import {activityPermits,enforceActivity} from './activity-scope.mjs';
 import {DOCUMENT_MUTATIONS,projectCostlessStockDocument,projectCommercialFulfillment,projectQuantityCount} from './entitlement-projection.mjs';
 // API access policy only. Never use this module inside the accounting,
 // inventory, payment or document engines: their required side effects
@@ -22,7 +24,7 @@ const fixed=new Map(Object.entries(scopes).flatMap(([module,routes])=>routes.map
 const common=new Set(['state','company','settings-read','settings-save','settings-history','message-send','message-mark','messages','note-create','note-revise','notes','notifications','notification-mark','confirmation-list','confirmation-create','confirmation-response','restore','export','branches','branch-create','branch-revise','branch-warehouse']);
 const reads=new Set(['project-view','state','settings-read','settings-history','messages','notes','notifications','confirmation-list','export','print','expenses','bank-state','hr-read','hr-compensation-read','hr-record-read','hr-file-read','leave-read','leave-policy-read','attendance-read','payroll-preview','payroll-read','claim-read','expense-attachment','assets','project-report','task-read','time-read','rental-read','manufacturing-read','pos-read','pos-carts','branches','branch-stock']);
 const product=['sales','purchasing','pos','inventory','rental','manufacturing'];
-const allowed=(a,m)=>(!a.entitlement?.managed||a.entitlement.modules.includes(m))&&(!a.roleProfile||a.roleProfile.viewModules.includes(m)&&(a.roleProfile.costs||['sales','pos','inventory','projects'].includes(m)));
+const allowed=(a,m)=>(!modulesLimited(a.entitlement)||a.entitlement.modules.includes(m))&&(!a.roleProfile||a.roleProfile.viewModules.includes(m)&&(a.roleProfile.costs||['sales','pos','inventory','projects'].includes(m)));
 export function hasModule(a,m){return allowed(a,m);}
 function documentKindModule(row){
  if(!row)return null;
@@ -55,15 +57,17 @@ export function moduleForDocument(db,a,id){
 }
 export function permittedDocument(db,a,id){
  if(typeof id==='string'&&id.startsWith('QT-')&&db.rows("SELECT 1 FROM w_quote_event WHERE tenant=? AND id=? AND event='Delete'",a.tenant,id).length)return false;
- if(!a.entitlement?.managed&&!a.roleProfile)return true;
+ if(!activityPermits(db,a,id))return false;
+ if(!modulesLimited(a.entitlement)&&!a.roleProfile)return true;
  const m=moduleForDocument(db,a,id);return !!m&&allowed(a,m)&&(m!=='pos'||String(id).startsWith('POS-')||allowed(a,'sales')||allowed(a,'accounting'));
 }
 export function enforceWorkspaceEntitlement(db,a,path,v){
- if(!a.entitlement?.managed&&!a.roleProfile)return;
+ enforceActivity(db,a,path,v);
+ if(!modulesLimited(a.entitlement)&&!a.roleProfile)return;
  if(a.entitlement?.managed)require(a.entitlement.canWrite||reads.has(path));
  if(a.roleProfile){
   require(a.roleProfile.operations.includes(path));
-  if(!a.roleProfile.discounts&&(path==='invoice'||path==='trade'&&!v?.lifecycle&&!v?.serviceEvent))require(typeof v?.discount==='string'&&/^0+(?:\.0+)?$/.test(v.discount));
+  if(!a.roleProfile.discounts&&(path==='invoice'||path==='trade'&&!v?.lifecycle&&!v?.serviceEvent&&!v?.customerPO))require(typeof v?.discount==='string'&&/^0+(?:\.0+)?$/.test(v.discount));
   // Cost-free roles can operate sales/POS and stock quantities. Inventory
   // receipts/count valuations require cost access; the selected sales and
   // stock posting responses are projected by an explicit allow-list.
@@ -89,7 +93,7 @@ export function enforceWorkspaceEntitlement(db,a,path,v){
  require(module&&allowed(a,module));
 }
 export function projectEntitledState(db,a,state){
- if(!a.entitlement?.managed&&!a.roleProfile)return a.entitlement?.status==='PrivateLab'?{...state,entitlement:a.entitlement,roleProfile:null}:state;
+ if(!modulesLimited(a.entitlement)&&!a.roleProfile)return a.entitlement?.status==='PrivateLab'?{...state,entitlement:a.entitlement,roleProfile:null}:state;
  const m=x=>allowed(a,x),catalog=product.some(m),costs=a.roleProfile?.costs!==false,accounting=m('accounting')&&costs&&a.roleProfile?.profits!==false,sales=m('sales'),purchasing=m('purchasing'),stock=m('inventory');
  const operation=(...paths)=>!a.roleProfile||paths.some(p=>a.roleProfile.operations.includes(p));
  const visible=state.documents.filter(d=>{const module=documentKindModule({kind:d.kind,party_kind:d.party?.kind,channel:d.channel});return module&&m(module)&&(module!=='pos'||sales||accounting);}).map(d=>!costs&&d.kind==='Stock Entry'?projectCostlessStockDocument(d):accounting?d:{...d,gl:[],costAllocation:[],stocks:d.kind==='Stock Entry'&&stock&&costs?d.stocks:[],paymentAllocations:[],stockValueMinor:d.kind==='Stock Entry'&&stock&&costs?d.stockValueMinor:null});
