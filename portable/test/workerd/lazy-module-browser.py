@@ -21,5 +21,5 @@ with sync_playwright() as p:
   seen.add(view);remaining=set(modules.values())-{modules[k] for k in seen};assert not remaining.intersection(requests),(view,remaining.intersection(requests))
   home();before=requests.count(file);page.locator('.modulegrid [data-view='+view+']').click();expect(page.locator('#screen')).to_have_attribute('aria-busy','false',timeout=30000);assert requests.count(file)==before;home()
  assert 'print-settings.mjs' in requests and 'commercial-list-view.mjs' not in requests and 'document-workbench.mjs' not in requests
- page.locator('.modulegrid [data-view=sales]').click();expect(page.locator('#screen')).to_have_attribute('aria-busy','false',timeout=30000);assert 'commercial-list-view.mjs' in requests and 'document-workbench.mjs' in requests;home()
+ page.locator('.modulegrid [data-view=sales]').click();page.locator('[data-stage=sales]').click();expect(page.locator('#screen')).to_have_attribute('aria-busy','false',timeout=30000);assert 'commercial-list-view.mjs' in requests and 'document-workbench.mjs' in requests;home()
  assert not errors,errors;print(json.dumps({'initialModuleRequests':len(set(modules.values())&set(initial)),'modulesOpened':len(seen),'retry':bool(failed),'uniqueInitialRequests':len(set(initial))}));b.close()

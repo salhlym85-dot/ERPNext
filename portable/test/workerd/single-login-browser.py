@@ -8,7 +8,7 @@ with sync_playwright() as pw:
  p.goto(url+'/');p.wait_for_url('**/login')
  expect(p.locator('#auth-form')).to_be_visible();expect(p.locator('#developer-owner')).to_have_count(0)
  p.locator('#login').fill('platform-developer');p.locator('#key').fill(os.environ['NEXT_FIXTURE_DEVELOPER_KEY']);p.locator('#auth-submit').click()
- p.wait_for_url('**/desk');expect(p.locator('.private-lab-banner')).to_be_visible()
+ p.wait_for_url('**/desk');expect(p.locator('.private-lab-label')).to_be_visible()
  expect(p.locator('#platform-management-entry')).to_be_visible()
  for width in [1440,390,320]:
   p.set_viewport_size({'width':width,'height':844})
@@ -22,7 +22,7 @@ with sync_playwright() as pw:
  p.locator('#developer-logout').click();p.wait_for_url('**/login');expect(p.locator('#auth-form')).to_be_visible()
  p.locator('#login').fill(os.environ['NEXT_FIXTURE_CUSTOMER_LOGIN']);p.locator('#key').fill(os.environ['NEXT_FIXTURE_CUSTOMER_KEY']);p.locator('#auth-submit').click()
  p.wait_for_url('**/desk');expect(p.get_by_role('heading',name='إعداد مساحة العمل')).to_be_visible()
- expect(p.locator('.private-lab-banner')).to_have_count(0)
+ expect(p.locator('.private-lab-label')).to_have_count(0)
  p.goto(url+'/developer');p.wait_for_url('**/desk');expect(p.locator('#platform-management-entry')).to_have_count(0);expect(p.locator('#developer-private-lab')).to_have_count(0)
  assert not errors,errors
  browser.close()

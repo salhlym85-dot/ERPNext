@@ -1555,6 +1555,7 @@ function boundedMasterLookup(db,a,v,kind){
 export function workspaceHomeSource(db,a,input={},now=Date.now(),{legacy=false}={}){
  actor(a);const c=company(db,a,false);
  const base={ok:true,user:{login:a.login,role:a.role,tenant:a.tenant},company:c,capabilities:CAP[a.role],items:[],parties:[],warehouses:[],documents:[],commercial:[],ledger:[],stocks:[],chart:[],journals:[],reservations:[],inventoryCounts:[],accounts:[]};if(!c)return base;
+ if(input.launcher===true&&Object.keys(input).length===1)return base;
  const ready=!legacy&&!scopedBranch(a)&&(input.query!==undefined||['period','today','month','all'].includes(input.scope))&&commercialReadIndexReady(db,a.tenant);
  const compact=ready&&input.query===undefined&&['period','today','month','all'].includes(input.scope);
  const quickSearch=ready&&input.query!==undefined;

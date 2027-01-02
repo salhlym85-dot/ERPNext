@@ -10,6 +10,10 @@ with sync_playwright() as pw:
  page=ctx.new_page();errors=[];page.on('pageerror',lambda e:errors.append(str(e)))
  page.goto(url+'/login');page.locator('#login').fill('workbenchowner');page.locator('#key').fill(os.environ['NEXT_WORKBENCH_KEY']);page.locator('#auth-submit').click();page.wait_for_url('**/desk')
  expect(page.locator('.modulegrid [data-view=quotes]')).to_have_count(0)
+ expect(page.locator('#screen .home-dashboard,#screen .fiscal-due-banner,#screen .home-recent')).to_have_count(0)
+ page.locator('#notice-button').click();expect(page.locator('#notice-panel .notice-reminders')).to_be_visible();expect(page.locator('#notice-panel').get_by_text('النسخ الاحتياطي الشهري غير مفعّل',exact=False)).to_be_visible();page.locator('#notice-panel').get_by_role('button',name='إغلاق',exact=True).click()
+ page.locator('.modulegrid [data-view=sales]').click();expect(page.locator('[data-stage=salesOverview]')).to_have_attribute('aria-current','page');expect(page.locator('.commercial-overview-kpis .commercial-kpi')).to_have_count(4);expect(page.locator('.commercial-register-table')).to_have_count(0)
+ page.locator('.wordmark').click();expect(page.locator('.modulegrid')).to_be_visible()
  page.locator('.modulegrid [data-view=settings]').click()
  page.locator('.settings-navigation').get_by_role('button',name='هوية المنشأة والمطبوعات',exact=True).click()
  panel=page.locator('.workspace-panel').filter(has=page.get_by_role('heading',name='هوية المنشأة والمطبوعات',exact=True))
@@ -88,6 +92,12 @@ with sync_playwright() as pw:
  open_rail_module(page,'sales');expect(page.locator('.rail')).to_be_hidden();expect(page.locator('#scrim')).to_be_hidden()
  expect(page.locator('.commercial-register-table')).to_be_visible();assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')
  page.set_viewport_size({'width':1440,'height':950})
+ open_rail_module(page,'sales',overview=True);expect(page.locator('[data-stage=salesOverview]')).to_have_attribute('aria-current','page');expect(page.locator('.commercial-pipeline .commercial-stage-card')).to_have_count(3);expect(page.locator('.overview-recent-row').filter(has_text=qid)).to_be_visible()
+ page.locator('select[name=dashboardScope]').select_option('today');expect(page.locator('.commercial-overview-head p')).to_contain_text(date);expect(page.locator('.overview-recent-row').filter(has_text=qid)).to_be_visible()
+ for width in (1440,390,320):
+  page.set_viewport_size({'width':width,'height':844});assert page.evaluate('document.documentElement.scrollWidth<=innerWidth'),width;page.screenshot(path=str(out/f'sales-overview-{width}.png'),full_page=True)
+ page.set_viewport_size({'width':1440,'height':950});open_rail_module(page,'purchases',overview=True);expect(page.locator('[data-stage=purchaseOverview]')).to_have_attribute('aria-current','page');expect(page.locator('.commercial-pipeline .commercial-stage-card')).to_have_count(2)
+ page.locator('[data-stage=purchaseOrders]').click();expect(page.get_by_role('heading',name='أوامر الشراء',exact=True)).to_be_visible()
  long=page.evaluate('''async date=>{const r=await fetch('/api/trade',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({kind:'Quotation',requestId:'long-quote',date,party:'C',discount:'0',included:false,original:null,lines:Array.from({length:50},()=>({item:'S1',quantity:'1',unitPrice:'100'}))})});if(!r.ok)throw Error(await r.text());return (await r.json()).result.id}''',date)
  longpage=ctx.new_page();longpage.goto(url+'/api/print/'+long);longpage.pdf(path=str(out/'quote-long.pdf'),prefer_css_page_size=True,print_background=True);longpage.close()
  info=subprocess.check_output(['pdfinfo',str(out/'quote-long.pdf')],text=True);pg=int(next(l.split(':')[1].strip() for l in info.splitlines() if l.startswith('Pages:')));assert pg>1,info

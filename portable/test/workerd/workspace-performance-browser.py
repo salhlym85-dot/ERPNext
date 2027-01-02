@@ -8,7 +8,7 @@ with sync_playwright() as p:
  measure('login_page',lambda:page.goto(url+'/login'));page.locator('#login').fill('performanceowner');page.locator('#key').fill(os.environ['NEXT_PERF_KEY'])
  def login():page.locator('#auth-submit').click();page.wait_for_url('**/desk');expect(page.get_by_role('heading',name='مساحة العمل',exact=True)).to_be_visible(timeout=30000)
  measure('login_to_dashboard',login)
- def sales():page.locator('.modulegrid [data-view=sales]').click();expect(page.locator('.commercial-register-table tbody tr').first).to_be_visible(timeout=30000)
+ def sales():page.locator('.modulegrid [data-view=sales]').click();page.locator('[data-stage=sales]').click();expect(page.locator('.commercial-register-table tbody tr').first).to_be_visible(timeout=30000)
  measure('sales_first_page',sales);assert page.locator('.commercial-register-table tbody tr').count()<=100
  def filter_search():page.get_by_role('searchbox',name='بحث برقم المستند، العميل أو مرجع الفاتورة').fill('SI-2026-004999');expect(page.locator('.commercial-register-table')).to_contain_text('SI-2026-004999',timeout=30000)
  measure('sales_text_filter',filter_search)

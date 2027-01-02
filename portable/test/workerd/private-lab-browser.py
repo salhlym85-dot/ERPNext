@@ -47,7 +47,7 @@ with sync_playwright() as pw:
  assert page.evaluate('window.__slowSeen')==1
  # A failing first read must not discard the later explicitly chosen screen.
  page.evaluate("window.__slowPath='/api/purchase-list';window.__failPath='/api/purchase-list';window.__slowSeen=0")
- open_rail_module(page,"purchases");expect(page.locator('#screen')).to_have_attribute('aria-busy','true')
+ open_rail_module(page,"purchases",overview=True);expect(page.locator('#screen')).to_have_attribute('aria-busy','true')
  open_rail_module(page,"contacts")
  page.wait_for_function('typeof window.__releaseRead==="function"');page.evaluate('window.__releaseRead();window.__releaseRead=null')
  expect(page.get_by_role('heading',name='العملاء والموردون',exact=True)).to_be_visible(timeout=8000)

@@ -51,6 +51,7 @@ with sync_playwright() as pw:
   parent={'quotes':'sales','salesOrders':'sales','purchaseOrders':'purchases'}.get(v,v)
   if page.locator('body.launcher').count():
    page.locator('.modulegrid [data-view="'+parent+'"]').click()
+   if v==parent and parent in ('sales','purchases'):page.locator('[data-stage="'+parent+'"]').click()
   else:
    open_rail_module(page,parent)
   if v!=parent:page.locator('[data-stage="'+v+'"]').click()
@@ -81,9 +82,10 @@ with sync_playwright() as pw:
  expect(page.get_by_text('القيود المرتبطة')).to_be_visible()
  # Launcher filter and global search open the original record without guessing.
  page.locator('.wordmark').click();expect(page.get_by_role('heading',name='مساحة العمل',exact=True)).to_be_visible()
- expect(page.locator('.home-recent-row').filter(has_text=invoice_id)).to_be_visible()
- page.locator('.home-dashboard select').select_option('today');expect(page.locator('.home-dashboard-head p')).to_contain_text(actual_date)
- page.locator('.home-dashboard select').select_option('period');expect(page.locator('.home-recent-row').filter(has_text=invoice_id)).to_be_visible()
+ expect(page.locator('.home-dashboard,.home-recent-row,.fiscal-due-banner')).to_have_count(0)
+ page.locator('.modulegrid [data-view=sales]').click();expect(page.locator('.commercial-overview')).to_be_visible();expect(page.locator('.overview-recent-row').filter(has_text=invoice_id)).to_be_visible()
+ page.locator('select[name=dashboardScope]').select_option('today');expect(page.locator('.commercial-overview-head p')).to_contain_text(actual_date)
+ page.locator('.wordmark').click();expect(page.locator('.modulegrid')).to_be_visible()
  page.locator('#global-search').fill(invoice_id);expect(page.locator('.record-search').filter(has_text=invoice_id)).to_be_visible();page.locator('.record-search').filter(has_text=invoice_id).click()
  expect(page.get_by_text('القيود المرتبطة')).to_be_visible()
  with ctx.expect_page() as pop:page.get_by_role('button',name='معاينة وطباعة').click()

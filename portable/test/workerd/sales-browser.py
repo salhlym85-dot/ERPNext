@@ -7,7 +7,7 @@ with sync_playwright() as p:
  ctx=browser.new_context(viewport={'width':1440,'height':950})
  page=ctx.new_page();errors=[];page.on('pageerror',lambda e:errors.append(str(e)))
  page.goto(url+'/login');page.locator('#login').fill('salesowner');page.locator('#key').fill(os.environ['NEXT_SALES_KEY']);page.locator('#auth-submit').click();page.wait_for_url('**/desk')
- page.locator('.modulegrid [data-view=sales]').click();expect(page.get_by_role('heading',name='المبيعات التجارية',exact=True)).to_be_visible()
+ page.locator('.modulegrid [data-view=sales]').click();page.locator('[data-stage=sales]').click();expect(page.get_by_role('heading',name='المبيعات التجارية',exact=True)).to_be_visible()
  expect(page.locator('.sales-metrics .home-metric')).to_have_count(5)
  expect(page.locator('#screen tbody tr')).to_have_count(25)
  page.get_by_role('button',name='التالي',exact=True).click();expect(page.locator('#screen tbody tr')).to_have_count(13)

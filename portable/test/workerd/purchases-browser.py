@@ -7,7 +7,7 @@ with sync_playwright() as p:
  ctx=browser.new_context(viewport={'width':1440,'height':950})
  page=ctx.new_page();errors=[];page.on('pageerror',lambda e:errors.append(str(e)))
  page.goto(url+'/login');page.locator('#login').fill('purchaseowner');page.locator('#key').fill(os.environ['NEXT_PURCHASE_KEY']);page.locator('#auth-submit').click();page.wait_for_url('**/desk')
- page.locator('.modulegrid [data-view=purchases]').click();expect(page.get_by_role('heading',name='المشتريات',exact=True)).to_be_visible();expect(page.locator('.insights')).to_have_count(0)
+ page.locator('.modulegrid [data-view=purchases]').click();page.locator('[data-stage=purchases]').click();expect(page.get_by_role('heading',name='المشتريات',exact=True)).to_be_visible();expect(page.locator('.insights')).to_have_count(0)
  page.locator('#screen tbody tr').filter(has=page.get_by_role('button',name=os.environ['NEXT_PURCHASE_BILL'],exact=True)).get_by_role('button',name='فتح',exact=True).click()
  expect(page.get_by_role('heading',name=os.environ['NEXT_PURCHASE_BILL'],exact=True)).to_be_visible()
  expect(page.get_by_text('SAR 170.00',exact=True).first).to_be_visible()

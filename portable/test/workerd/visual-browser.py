@@ -5,7 +5,7 @@ from pathlib import Path
 from playwright.sync_api import sync_playwright,expect
 url=sys.argv[1].rstrip('/')
 out=Path(os.environ['NEXT_VISUAL_OUTPUT']);out.mkdir(parents=True,exist_ok=True)
-views=['home','sales','pos','quotes','salesOrders','purchases','purchaseOrders','inventory','contacts','payments','accounting','expenses','hr','payroll','projects','assets','rental','manufacturing','approvals','documents','reports','settings']
+views=['home','salesOverview','sales','pos','quotes','salesOrders','purchaseOverview','purchases','purchaseOrders','inventory','contacts','payments','accounting','expenses','hr','payroll','projects','assets','rental','manufacturing','approvals','documents','reports','settings']
 metrics=[]
 with sync_playwright() as pw:
  browser=pw.chromium.launch(executable_path=os.environ['NEXT_CHROMIUM_BINARY'],args=['--no-sandbox','--disable-dev-shm-usage'])
@@ -35,11 +35,13 @@ with sync_playwright() as pw:
   print(name,width,result['scrollWidth'],len(result['buttons']),len(result['brokenImgs']),flush=True)
  def go(v):
   page.set_viewport_size({'width':1440,'height':900})
-  parent={'quotes':'sales','salesOrders':'sales','purchaseOrders':'purchases'}.get(v,v)
+  parent={'quotes':'sales','salesOrders':'sales','purchaseOrders':'purchases','salesOverview':'sales','purchaseOverview':'purchases'}.get(v,v)
   if v=='home':page.locator('.wordmark').click()
-  elif page.locator('body.launcher').count():page.locator('.modulegrid [data-view="'+parent+'"]').click()
-  else:open_rail_module(page,parent)
-  if v!=parent:page.locator('[data-stage="'+v+'"]').click()
+  elif page.locator('body.launcher').count():
+   page.locator('.modulegrid [data-view="'+parent+'"]').click()
+   if v==parent and parent in ('sales','purchases'):page.locator('[data-stage="'+parent+'"]').click()
+  else:open_rail_module(page,parent,overview=v in ('salesOverview','purchaseOverview'))
+  if v!=parent and v not in ('salesOverview','purchaseOverview'):page.locator('[data-stage="'+v+'"]').click()
   expect(page.locator("#screen")).to_have_attribute("aria-busy","false")
   page.wait_for_timeout(450)
   if v!='home':expect(page.locator('.rail [data-view="'+parent+'"]')).to_have_attribute('aria-current','page')
@@ -90,7 +92,7 @@ with sync_playwright() as pw:
  assert page.locator('.invoice-line-table input[name=quantity]').get_attribute('aria-label')
  # A restricted sales user must never see the new accounting link or payment links merely because a related document exists.
  staffctx=browser.new_context(ignore_https_errors=True,viewport={'width':390,'height':844});staff=staffctx.new_page();staff.goto(url+'/login');staff.locator('#login').fill('visualstaff');staff.locator('#key').fill(os.environ['NEXT_VISUAL_STAFF']);staff.locator('#auth-submit').click();staff.wait_for_url('**/desk');expect(staff.locator('.modulegrid [data-view=sales]')).to_be_visible();expect(staff.locator('.modulegrid [data-view=accounting]')).to_have_count(0)
- staff.locator('.modulegrid [data-view=sales]').click();staff.locator('#screen tbody tr').first.get_by_role('button',name='فتح',exact=True).click();expect(staff.get_by_role('heading',name=invoice_id,exact=True)).to_be_visible();expect(staff.get_by_role('button',name='فتح القيد المحاسبي')).to_have_count(0)
+ staff.locator('.modulegrid [data-view=sales]').click();staff.locator('[data-stage=sales]').click();staff.locator('#screen tbody tr').first.get_by_role('button',name='فتح',exact=True).click();expect(staff.get_by_role('heading',name=invoice_id,exact=True)).to_be_visible();expect(staff.get_by_role('button',name='فتح القيد المحاسبي')).to_have_count(0)
  assert staff.evaluate("async id=>(await fetch('/api/accounting-detail',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({source:'P',id})})).status",invoice_id)==403
  staffctx.close()
  (out/'metrics.json').write_text(json.dumps({'screens':metrics,'errors':errors},ensure_ascii=False,indent=2))

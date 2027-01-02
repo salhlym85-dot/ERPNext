@@ -6,6 +6,7 @@ const allowedScopes=['period','today','month','all'];
 const day=now=>new Date(now+10800000).toISOString().slice(0,10);
 const safeSum=rows=>{let n=0;for(const r of rows){if(!Number.isSafeInteger(r.totalMinor)||!Number.isSafeInteger(n+r.totalMinor))return null;n+=r.totalMinor;}return n;};
 export function homeProjection(state,input={},now=Date.now()){
+ if(input?.launcher===true&&Object.keys(input).length===1){const {ok,user,company,capabilities,entitlement,roleProfile}=state;return {ok,user,company,capabilities,entitlement,roleProfile,home:{launcher:true},items:[],parties:[],warehouses:[],documents:[],commercial:[],ledger:[],stocks:[],chart:[],journals:[],reservations:[],inventoryCounts:[],accounts:[]};}
  if(!input||Object.keys(input).some(k=>!['scope','query'].includes(k))||input.scope!==undefined&&!allowedScopes.includes(input.scope)||input.query!==undefined&&(typeof input.query!=='string'||input.query.trim().length<2||input.query.length>80))throw Error('Invalid home query');
  const scope=input.scope??'period',today=day(now),c=state.company;let from=null,to=null;
  if(scope==='period'&&c){from=c.open_from;to=c.open_to;}else if(scope==='today')from=to=today;else if(scope==='month'){from=today.slice(0,7)+'-01';to=today;}
