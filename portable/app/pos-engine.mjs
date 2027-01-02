@@ -27,6 +27,8 @@ const schema=[
  "CREATE INDEX IF NOT EXISTS ps_refund_shift ON ps_refund(tenant,shift,id)",
  "CREATE INDEX IF NOT EXISTS ps_refund_sale ON ps_refund(tenant,sale)",
  "CREATE TABLE IF NOT EXISTS ps_close(tenant TEXT NOT NULL,id TEXT NOT NULL,shift TEXT NOT NULL,request TEXT NOT NULL,input TEXT NOT NULL,result TEXT NOT NULL,actor TEXT NOT NULL,created TEXT NOT NULL,PRIMARY KEY(tenant,id),UNIQUE(tenant,request),UNIQUE(tenant,shift),FOREIGN KEY(tenant,shift) REFERENCES ps_shift(tenant,id)) STRICT",
+ // Match the notification query exactly; balanced historic shifts are never scanned.
+ "CREATE INDEX IF NOT EXISTS ps_close_variance_read ON ps_close(tenant,id) WHERE json_extract(result,'$.differenceMinor')<>0",
  "CREATE TABLE IF NOT EXISTS ps_drawer(tenant TEXT NOT NULL,id TEXT NOT NULL,shift TEXT NOT NULL,journal TEXT NOT NULL,original TEXT,request TEXT NOT NULL,input TEXT NOT NULL,result TEXT NOT NULL,actor TEXT NOT NULL,created TEXT NOT NULL,PRIMARY KEY(tenant,id),UNIQUE(tenant,request),UNIQUE(tenant,journal),UNIQUE(tenant,original),FOREIGN KEY(tenant,shift) REFERENCES ps_shift(tenant,id),FOREIGN KEY(tenant,journal) REFERENCES g_journal(tenant,id),FOREIGN KEY(tenant,original) REFERENCES ps_drawer(tenant,id)) STRICT",
  "CREATE TABLE IF NOT EXISTS ps_settlement(tenant TEXT NOT NULL,id TEXT NOT NULL,shift TEXT NOT NULL,document TEXT NOT NULL,request TEXT NOT NULL,input TEXT NOT NULL,result TEXT NOT NULL,actor TEXT NOT NULL,created TEXT NOT NULL,PRIMARY KEY(tenant,id),UNIQUE(tenant,request),UNIQUE(tenant,document),FOREIGN KEY(tenant,shift) REFERENCES ps_shift(tenant,id),FOREIGN KEY(tenant,document) REFERENCES p_doc(tenant,id)) STRICT",
  "CREATE INDEX IF NOT EXISTS ps_settlement_shift ON ps_settlement(tenant,shift,id)",
