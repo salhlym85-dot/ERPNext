@@ -52,3 +52,17 @@ Actual scheduled monthly backup and process-crash checks on disposable loopback 
 `NEXT_TEST_DATABASE_URL=postgresql://... node portable/render/test-monthly-pg.mjs`
 `NEXT_TEST_DATABASE_URL=postgresql://... node portable/render/test-crash-pg.mjs`
 These exercises include encrypted streamed backup of original attachments, owner-only access, cancellation, restart, verified restore, vault budget exhaustion, and a real PostgreSQL write interrupted by process and connection termination. A separate fixture drops an already committed HTTP response and verifies idempotent retry after restart. No external account credentials or live records are used.
+
+### Restart and overdue backup concurrency
+Each monthly capture uses the workspace transaction and a separate vault transaction.
+The Node PostgreSQL runtime dispatches at most two overdue alarms per process (with
+the default 12-connection pool), reserving capacity for the four admitted HTTP
+requests and their nested calls. Queued alarms are not marked completed before
+execution; shutdown leaves their due metadata in PostgreSQL for restart. Each
+object still requires the transaction-scoped lock, so two replicas cannot run
+the same committed alarm twice.
+
+Run `NEXT_TEST_DATABASE_URL=postgresql://... node portable/render/test-alarm-burst.mjs`
+against disposable loopback PostgreSQL. It schedules 12 independent overdue
+workspace-to-vault transactions, restarts the runtime, verifies unrelated
+interactive access, and checks one committed capture per workspace and vault.

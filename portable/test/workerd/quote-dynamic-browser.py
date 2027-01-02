@@ -63,17 +63,17 @@ with sync_playwright() as p:
    b.click();expect(page.get_by_text('تم الحفظ بنجاح',exact=True)).to_be_visible()
   if activity=='MaterialSupply':
    expect(page.get_by_role('button',name='فوترة الكميات المسلّمة',exact=True)).to_have_count(0)
-   action('ترحيل إذن تسليم جزئي',{'qty0':'1'});action('فوترة الكميات المسلّمة',{'qty0':'1'})
+   action('ترحيل إذن تسليم',{'qty0':'1'});action('فوترة الكميات المسلّمة',{'qty0':'1'})
    expect(page.locator('.document-related tbody tr').filter(has_text='إذن تسليم')).to_have_count(1)
   elif activity=='Services':
-   expect(page.get_by_role('button',name='ترحيل إذن تسليم جزئي',exact=True)).to_have_count(0)
+   expect(page.get_by_role('button',name='ترحيل إذن تسليم',exact=True)).to_have_count(0)
    expect(page.locator('[name=amount0]')).to_have_value('100.00')
    assert page.locator('[name=amount0]').evaluate('(e)=>e.readOnly')
    action('ترحيل فاتورة الخدمة',{'reference':'Signed synthetic acceptance'})
   else:
    action('ترحيل فاتورة المستخلص',{'reference':'Accepted milestone A','amount0':'40'})
    action('ترحيل فاتورة المستخلص',{'reference':'Accepted milestone B','amount0':'60'})
-   action('ترحيل إذن تسليم جزئي',{'qty1':'1'});action('فوترة الكميات المسلّمة',{'qty1':'1'})
+   action('ترحيل إذن تسليم',{'qty1':'1'});action('فوترة الكميات المسلّمة',{'qty1':'1'})
   expect(page.locator('.document-related tbody tr').filter(has_text='فاتورة مبيعات')).to_have_count(3 if activity=='Projects' else 1)
   page.locator('[data-stage=quotes]').click();expect(page.locator('.commercial-register-table')).to_be_visible()
  filter_select=page.locator('.sales-filters select[name=activity]')
