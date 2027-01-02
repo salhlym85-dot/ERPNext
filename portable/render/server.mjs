@@ -22,7 +22,10 @@ export async function startDemoServer(config=process.env){
  const pgMode=Boolean(config.DATABASE_URL);
  if(config.RENDER==='true'&&!pgMode)throw Error('DATABASE_URL is required on Render; ephemeral financial data are prohibited');
  const root=pgMode?null:prepareDemoDirectory(config.NEXT_DATA_DIR);
- const env={NEXT_APP_MODE:'workspace-development-v1',NEXT_DEVELOPER_KEY:config.NEXT_DEVELOPER_KEY,ASSETS:assets()};
+ // The 64 MiB PostgreSQL image also contains isolated snapshot/replay data.
+ // Expose a conservative tested business and encrypted vault budget for this
+ // preview, leaving room for two copies and SQLite indexes during recovery.
+ const env={NEXT_APP_MODE:'workspace-development-v1',NEXT_DEVELOPER_KEY:config.NEXT_DEVELOPER_KEY,ASSETS:assets(),...(pgMode?{NEXT_RUNTIME_ARCHIVE_BUDGET:20*1024*1024,NEXT_RUNTIME_VAULT_BUDGET:28*1024*1024}:{})};
  const classes={directory:worker.WorkspaceDirectory,workspace:worker.OperationalWorkspace};
  const runtime=pgMode?await createPostgresRuntime({connectionString:config.DATABASE_URL,space:config.NEXT_DB_NAMESPACE,classes,env}):createSQLiteRuntime(root,classes,env);
  env.DIRECTORY=runtime.namespace('directory');env.WORKSPACE=runtime.namespace('workspace');

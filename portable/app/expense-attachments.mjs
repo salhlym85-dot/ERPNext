@@ -1,5 +1,5 @@
 import {verifyCommercialEvidenceArchive} from './commercial-evidence.mjs';
-import {BUSINESS_BUDGET} from './archive-capacity.mjs';
+import {archiveBudget} from './archive-capacity.mjs';
 import {ARCHIVE_TABLE_ROWS,StagedRows} from './archive-replay-rows.mjs';
 // Immutable supporting evidence; never interpreted as a fiscal invoice.
 // Base64 storage participates in the recoverable archive byte budget.
@@ -30,7 +30,7 @@ export async function prepareEvidence(v){const bytes=evidence(v);return {bytes:b
 export async function prepareExpenseAttachment(v){ok(exact(v,['requestId','kind','source','name','mime','data'])&&id(v.requestId)&&id(v.source)&&['direct','claim'].includes(v.kind),'Invalid attachment request');return {...v,...await prepareEvidence(v)};}
 export function storeExpenseAttachment(db,a,v){const prior=db.rows('SELECT * FROM e_attachment WHERE tenant=? AND request=?',a.tenant,v.requestId)[0];if(prior){ok(prior.source_kind===v.kind&&prior.source_id===v.source&&prior.name===v.name&&prior.mime===v.mime&&prior.data===v.data,'Duplicate attachment request conflict');return {row:meta(prior),replayed:true};}
  const existing=db.rows('SELECT * FROM e_attachment WHERE tenant=? AND source_kind=? AND source_id=? AND sha256=?',a.tenant,v.kind,v.source,v.sha256)[0];if(existing){ok(existing.data===v.data,'Invalid attachment digest collision');return {row:meta(existing),replayed:true};}
- const used=db.rows('SELECT stream_used used FROM w_archive_capacity WHERE tenant=?',a.tenant)[0]?.used??0;ok(used+v.data.length+4096<=BUSINESS_BUDGET-2*1024*1024,'Workspace archive capacity reserved for financial records');
+ const used=db.rows('SELECT stream_used used FROM w_archive_capacity WHERE tenant=?',a.tenant)[0]?.used??0;ok(used+v.data.length+4096<=archiveBudget(db)-2*1024*1024,'Workspace archive capacity reserved for financial records');
  const newId='AT-'+crypto.randomUUID(),created=new Date().toISOString();
  db.run('INSERT INTO e_attachment VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',a.tenant,newId,v.kind,v.source,v.requestId,v.name,v.mime,v.bytes,v.sha256,v.data,a.login,created);return {row:meta(expenseAttachmentRead(db,a,newId)),replayed:false};
 }

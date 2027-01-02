@@ -45,7 +45,7 @@ export async function validateStreamRestore(db,a,job,schema,{now=Date.now(),reco
  const manifest=JSON.parse(r.manifest);
  try{
  manifestJSON(manifest,schema,MAX);let batch=[];
- const parser=createArchiveRowParser(manifest,schema,{stage:async v=>{batch.push(v);},finish:async()=>db.transaction(()=>{checkLease();db.run("UPDATE w_stream_restore SET phase='validated',lease=NULL,lease_until=NULL WHERE job=?",job);return view(row(db,a,job));}),abort:async()=>reset()});
+ const parser=createArchiveRowParser(manifest,schema,{stage:async v=>{batch.push(v);},finish:async()=>db.transaction(()=>{checkLease();db.run("UPDATE w_stream_restore SET phase='validated',lease=NULL,lease_until=NULL WHERE job=?",job);/* Validated immutable rows now contain the entire verified source. Raw upload chunks are no longer used in any replay or recovery path. Free these pages for rebuilding the books. */db.run('DELETE FROM w_stream_restore_chunk WHERE job=?',job);return view(row(db,a,job));}),abort:async()=>reset()});
  for(let i=0;i<r.parts;i++){checkLease();const p=db.rows('SELECT data FROM w_stream_restore_chunk WHERE job=? AND part=?',job,i)[0];ok(p,'Missing restore chunk');await parser.push(bytes(p.data));db.transaction(()=>{checkLease();for(const v of batch)db.run('INSERT INTO w_stream_restore_row VALUES(?,?,?,?,?)',job,v.table,v.ordinal,v.primaryKey,JSON.stringify(v.row));});batch=[];}
  return await parser.complete();
  }catch(e){reset();throw e;}

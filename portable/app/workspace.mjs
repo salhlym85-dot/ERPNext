@@ -165,7 +165,7 @@ function initializePostingLookups(db){
  db.run('CREATE INDEX IF NOT EXISTS next_reservation_order ON w_reservation(tenant,order_id,date)');
  db.run('CREATE INDEX IF NOT EXISTS next_reservation_year ON w_reservation(tenant,substr(date,1,4))');
 }
-export function initializeWorkspace(db){
+export function initializeWorkspace(db,archiveBudgetBytes){
  initializePosting(db);initializeAccounting(db);initializeAccountTree(db);initializeReportingPolicy(db);initializeBank(db);initializeBankBalances(db);initializeExpenses(db);initializeHR(db);initializeAttendance(db);initializePayroll(db);initializePayrollView(db);initializeClaims(db);initializeAssets(db);initializeAssetProfiles(db);initializeAccountingView(db);initializePaymentView(db);initializeProjects(db);initializeOrderCosts(db);initializeProjectTime(db);initializeRentals(db);initializeEquipmentIdentity(db);initializeManufacturing(db);initializePOS(db);initializePOSCarts(db);initializeSettings(db);initializeNotifications(db);initializeAlerts(db);initializeCollaboration(db);
  db.transaction(()=>{
   // Upgrade only the known original immutable progress-source trigger.
@@ -186,7 +186,7 @@ export function initializeWorkspace(db){
   // Add chart only for previously configured workspaces on migration.
   // The static source-document account labels/rows remain unmodified.
   for(const row of db.rows('SELECT tenant FROM w_company c WHERE NOT EXISTS(SELECT 1 FROM g_account g WHERE g.tenant=c.tenant)'))seedAccountingChart(nested(db),{tenant:row.tenant,login:'system-migration',capabilities:['chart:admin']});
- });initializeBranches(db);initializeServiceBranches(db);initializeFiscalPeriods(db);initializeContactProfiles(db);initializeConfirmations(db);initializeExpenseAttachments(db);initializeExpenseTypes(db);initializeCommercialEvidence(db);initializeHRRecords(db);initializeLeave(db);initializeLeavePolicy(db);initializePOSCatalog(db);initializeFinancialBudgets(db);initializePaymentTerms(db);initializeHROrganization(db);initializeClaimBatches(db);initializeCommercialReadIndex(db);initializeContactReadIndex(db);initializeContactStatementIndex(db);initializeInventoryReadIndex(db);initializeActiveCartIndex(db);initializeActiveAlertIndex(db);initializePostingLookups(db);initializeArchiveCapacity(db,RESTORE_TABLES);
+ });initializeBranches(db);initializeServiceBranches(db);initializeFiscalPeriods(db);initializeContactProfiles(db);initializeConfirmations(db);initializeExpenseAttachments(db);initializeExpenseTypes(db);initializeCommercialEvidence(db);initializeHRRecords(db);initializeLeave(db);initializeLeavePolicy(db);initializePOSCatalog(db);initializeFinancialBudgets(db);initializePaymentTerms(db);initializeHROrganization(db);initializeClaimBatches(db);initializeCommercialReadIndex(db);initializeContactReadIndex(db);initializeContactStatementIndex(db);initializeInventoryReadIndex(db);initializeActiveCartIndex(db);initializeActiveAlertIndex(db);initializePostingLookups(db);initializeArchiveCapacity(db,RESTORE_TABLES,archiveBudgetBytes);
 }
 function audit(db,a,action,entity){const seq=(db.rows('SELECT MAX(seq) n FROM w_audit WHERE tenant=?',a.tenant)[0]?.n??0)+1;db.run('INSERT INTO w_audit VALUES(?,?,?,?,?,?)',a.tenant,seq,a.login,action,entity,isoNow());}
 function company(db,a,required=true){const c=db.rows('SELECT * FROM w_company WHERE tenant=?',a.tenant)[0];if(required)ok(c,'Complete company setup first');return c??null;}
