@@ -1,7 +1,7 @@
 // Private identity/contract profile, separate from payroll/attendance and
 // company-wide directory data. Format checks are not government verification.
 import {attachmentBytes,prepareEvidence,ATTACHMENT_MAX} from './expense-attachments.mjs';
-import {BUSINESS_BUDGET} from './archive-capacity.mjs';
+import {archiveBudget} from './archive-capacity.mjs';
 const ok=(v,m)=>{if(!v)throw Error(m);};
 const key=v=>typeof v==='string'&&/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,95}$/.test(v);
 const txt=(v,max=120)=>typeof v==='string'&&v.trim()===v&&v.length<=max&&!/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/.test(v);
@@ -27,7 +27,7 @@ export function hrPrivateRecords(db,a,id){employee(db,a,id);return {history:db.r
 export async function prepareHRAttachment(v){ok(exact(v,['requestId','employee','kind','name','mime','data'])&&key(v.requestId)&&key(v.employee)&&fileTypes.includes(v.kind),'Invalid employee attachment request');return {...v,...await prepareEvidence(v)};}
 export function saveHRAttachment(db,a,v){employee(db,a,v.employee);const prior=db.rows('SELECT * FROM h_employee_attachment WHERE tenant=? AND request=?',a.tenant,v.requestId)[0];if(prior){ok(prior.employee===v.employee&&prior.kind===v.kind&&prior.name===v.name&&prior.mime===v.mime&&prior.data===v.data,'Duplicate employee attachment request conflict');return {row:meta(prior),replayed:true};}
  const old=db.rows('SELECT * FROM h_employee_attachment WHERE tenant=? AND employee=? AND sha256=?',a.tenant,v.employee,v.sha256)[0];if(old){ok(old.data===v.data&&old.kind===v.kind,'Invalid or duplicate employee attachment');return {row:meta(old),replayed:true};}
- const used=db.rows('SELECT stream_used used FROM w_archive_capacity WHERE tenant=?',a.tenant)[0]?.used??0;ok(used+v.data.length+4096<=BUSINESS_BUDGET-2*1024*1024,'Workspace archive capacity reserved for financial records');
+ const used=db.rows('SELECT stream_used used FROM w_archive_capacity WHERE tenant=?',a.tenant)[0]?.used??0;ok(used+v.data.length+4096<=archiveBudget(db)-2*1024*1024,'Workspace archive capacity reserved for financial records');
  const id='HA-'+crypto.randomUUID(),created=new Date().toISOString();db.run('INSERT INTO h_employee_attachment VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',a.tenant,id,v.employee,v.requestId,v.kind,v.name,v.mime,v.bytes,v.sha256,v.data,a.login,created);return {row:meta(db.rows('SELECT * FROM h_employee_attachment WHERE tenant=? AND id=?',a.tenant,id)[0]),replayed:false};}
 export async function readHRAttachment(db,a,id){ok(key(id),'Invalid employee attachment ID');const row=db.rows('SELECT * FROM h_employee_attachment WHERE tenant=? AND id=?',a.tenant,id)[0];ok(row,'Unknown employee attachment');const bytes=await attachmentBytes(row);return {name:row.name,bytes,sha256:row.sha256};}
 export function hrExpirySummary(db,a,date,requested=1){ok(day(date)&&Number.isSafeInteger(requested)&&requested>=1&&requested<=100000,'Invalid expiry query');const limit=new Date(Date.parse(date)+30*86400000).toISOString().slice(0,10),pageSize=10;

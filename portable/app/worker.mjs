@@ -131,9 +131,10 @@ export class WorkspaceDirectory extends DurableObject{
 export class OperationalWorkspace extends DurableObject{
  // Run migrations once per live durable object; failed initialization must
  // never mark the schema ready. Cold start or deployment revalidates it.
- ensureWorkspaceSchema(db){if(!this.workspaceSchemaReady){initializeWorkspace(db);this.workspaceSchemaReady=true;}}
+ initializeRuntimeWorkspace(db){initializeWorkspace(db,this.env.NEXT_RUNTIME_ARCHIVE_BUDGET);}
+ ensureWorkspaceSchema(db){if(!this.workspaceSchemaReady){this.initializeRuntimeWorkspace(db);this.workspaceSchemaReady=true;}}
  // True while a restore is being rebuilt step by step in this workspace.
- restoring(db){return guardReplay(db,initializeWorkspace,this.restoreSession??={});}
+ restoring(db){return guardReplay(db,d=>this.initializeRuntimeWorkspace(d),this.restoreSession??={});}
  backupVault(tenant){const stub=this.env.WORKSPACE.getByName(backupVaultName(tenant));const call=async(path,body)=>{const r=await stub.fetch('https://internal/backup-vault-'+path,{method:'POST',headers:{'X-NEXT-Backup-Tenant':tenant,'Content-Type':'application/json'},...(body!==undefined?{body}: {})});if(!r.ok&&!(path==='download'&&r.status===404)){const e=await r.json().catch(()=>({}));throw Error(e.error??'Backup vault unavailable');}return r;};return {history:async()=>await (await call('history')).json(),store:async raw=>await (await call('store',raw)).json(),storeStream:async body=>await (await call('store-stream',body)).json(),download:async slot=>await call('download',JSON.stringify({slot}))};}
  async captureBackup(db,tenant,baseline=false){if(this.backupRunning)return {state:'Busy'};this.backupRunning=true;const actor={tenant,login:'backup-scheduler',role:'owner'};try{
  const streamed=archiveCapacity(db,actor).streamRequired?(async(spki,metadata,vault)=>{const snapshot=workspaceStreamExport(db,actor,{maxBytes:STREAM_REPLAY_LIMIT,replace:true});async function* source(){let offset=0;while(offset!==null){const r=streamSnapshotRange(db,actor,snapshot.id,offset);yield r.bytes;offset=r.next;}}const frames=encodeArchiveFrames(monthlyArchiveFrames(snapshot.manifest,source(),spki,metadata)),iter=frames[Symbol.asyncIterator]();
@@ -151,9 +152,9 @@ export class OperationalWorkspace extends DurableObject{
    // The originating workspace derives the vault identity from the authenticated tenant.
    if(path.startsWith('/backup-vault-')){
     const tenant=request.headers.get('X-NEXT-Backup-Tenant');if(!tenant||this.ctx.id.toString()!==this.env.WORKSPACE.idFromName(backupVaultName(tenant)).toString())return err('Permission denied',403);
-    if(path==='/backup-vault-history')return js(vaultHistory(db,tenant));
-    if(path==='/backup-vault-store'){const raw=await request.text();if(raw.length>MONTHLY_MAX)return err('Invalid backup size',400);return js(await storeVaultArtifact(db,tenant,raw));}
-    if(path==='/backup-vault-store-stream')return js(await storeVaultStream(db,tenant,request.body));
+    if(path==='/backup-vault-history')return js(vaultHistory(db,tenant,this.env.NEXT_RUNTIME_VAULT_BUDGET));
+    if(path==='/backup-vault-store'){const raw=await request.text();if(raw.length>MONTHLY_MAX)return err('Invalid backup size',400);return js(await storeVaultArtifact(db,tenant,raw,this.env.NEXT_RUNTIME_VAULT_BUDGET));}
+    if(path==='/backup-vault-store-stream')return js(await storeVaultStream(db,tenant,request.body,Date.now(),this.env.NEXT_RUNTIME_VAULT_BUDGET));
     if(path==='/backup-vault-download'){const v=await body(request,1024),raw=await readVaultArtifactBody(db,tenant,v.slot);return raw===null?notFound():new Response(raw.body,{headers:{...HEADERS,'Content-Type':raw.format==='v2'?'application/x-ndjson':'application/json; charset=utf-8','Content-Disposition':'attachment; filename="NEXT-'+v.slot+'.nextbackup"'}});}
     return notFound();
    }
@@ -603,12 +604,12 @@ export class OperationalWorkspace extends DurableObject{
     if(path==='/stream-export-range'){const r=streamSnapshotRange(db,actor,input?.id,input?.offset);return new Response(r.bytes,{headers:{...HEADERS,'Content-Type':'application/octet-stream','X-NEXT-Snapshot-Next':r.next===null?'end':String(r.next)}});}
     if(path==='/stream-export-abort'){removeStreamSnapshot(db,actor,input?.id);return js({ok:true});}
     if(path==='/stream-restore-active')return js({stage:activeStreamRestore(db,actor)});
-    if(path==='/stream-restore-begin')return js(beginStreamRestore(db,actor,input,workspaceArchiveSchema(db,input?.manifest?.schemaVersion),{maxBytes:STREAM_REPLAY_LIMIT,recoverVerification:!this.streamValidationRunning}));
+    if(path==='/stream-restore-begin'){const maxBytes=this.env.NEXT_RUNTIME_ARCHIVE_BUDGET??STREAM_REPLAY_LIMIT;if(Number.isSafeInteger(input?.manifest?.bytes)&&input.manifest.bytes>maxBytes)return err('Workspace archive capacity reached',409);return js(beginStreamRestore(db,actor,input,workspaceArchiveSchema(db,input?.manifest?.schemaVersion),{maxBytes,recoverVerification:!this.streamValidationRunning}));}
     if(path==='/stream-restore-chunk')return js(putStreamRestoreChunk(db,actor,input));
     if(path==='/stream-restore-abort'){const current=activeStreamRestore(db,actor);if(!current||current.phase==='restored')return js({canceled:false});if(input?.job&&input.job!==current.job)return err('Invalid restore job',409);return js(cancelStreamRestore(db,actor,current.job));}
     const status=inspectStreamRestore(db,actor,input?.job),schema=workspaceArchiveSchema(db,status.schemaVersion);
     if(path==='/stream-restore-validate'){if(this.streamValidationRunning)return err('Restore verification already underway',409);this.streamValidationRunning=true;try{return js(await validateStreamRestore(db,actor,input.job,schema,{recoverVerification:true}));}finally{this.streamValidationRunning=false;}}
-    if(path==='/stream-restore-replay'){const result=await stepStreamRestore(db,actor,input.job,schema,restoreWorkspaceSteps,initializeWorkspace,this.restoreSession??={},{maxReplayBytes:STREAM_REPLAY_LIMIT});if(result.done)await this.prepareSchedule(db,actor.tenant,true);return js(result);}
+    if(path==='/stream-restore-replay'){const result=await stepStreamRestore(db,actor,input.job,schema,restoreWorkspaceSteps,d=>this.initializeRuntimeWorkspace(d),this.restoreSession??={},{maxReplayBytes:this.env.NEXT_RUNTIME_ARCHIVE_BUDGET??STREAM_REPLAY_LIMIT});if(result.done)await this.prepareSchedule(db,actor.tenant,true);return js(result);}
     // Single-request replay for clients loaded before stepped replay existed.
     // One transaction near 32 MiB exceeded the storage timeout in Workerd.
     if(path==='/stream-restore-commit'){const result=await commitStreamRestore(db,actor,input.job,schema,restoreWorkspace,{maxReplayBytes:16*1024*1024});await this.prepareSchedule(db,actor.tenant,true);return js(result);}

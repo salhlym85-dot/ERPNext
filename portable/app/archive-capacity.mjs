@@ -25,6 +25,9 @@ export function initializeArchiveCapacity(db,tables,budget=BUSINESS_BUDGET){
   db.run('INSERT INTO w_archive_capacity_meta VALUES(1,?) ON CONFLICT(id) DO UPDATE SET signature=excluded.signature',signature);
  });
 }
-export function archiveCapacity(db,a){if(a?.role!=='owner')throw Error('Permission denied');const r=db.rows('SELECT used,stream_used FROM w_archive_capacity WHERE tenant=?',a.tenant)[0]??{used:0,stream_used:0};return {usedBytes:r.used,streamUsedBytes:r.stream_used,budgetBytes:BUSINESS_BUDGET,archiveMaxBytes:STREAM_REPLAY_LIMIT,legacyMaxBytes:ARCHIVE_MAX_BYTES,streamRequired:r.used>LEGACY_BUSINESS_BUDGET,warning:r.stream_used>=BUSINESS_BUDGET*.8};}
+// The host-specific limit is stored with the exact trigger specification.
+// It is derived state, not a fiscal record or portable archive table.
+export function archiveBudget(db){const sig=db.rows('SELECT signature FROM w_archive_capacity_meta WHERE id=1')[0]?.signature,match=/^row-ndjson-v2:(\d+):/.exec(sig??'');const n=Number(match?.[1]);if(!Number.isSafeInteger(n)||n<1||n>BUSINESS_BUDGET)throw Error('Invalid archive capacity policy');return n;}
+export function archiveCapacity(db,a){if(a?.role!=='owner')throw Error('Permission denied');const r=db.rows('SELECT used,stream_used FROM w_archive_capacity WHERE tenant=?',a.tenant)[0]??{used:0,stream_used:0},budget=archiveBudget(db);return {usedBytes:r.used,streamUsedBytes:r.stream_used,budgetBytes:budget,archiveMaxBytes:budget===BUSINESS_BUDGET?STREAM_REPLAY_LIMIT:budget,legacyMaxBytes:Math.min(ARCHIVE_MAX_BYTES,budget),streamRequired:r.used>LEGACY_BUSINESS_BUDGET,warning:r.stream_used>=budget*.8};}
 export function beginCapacityImport(db,a){db.run('INSERT INTO w_archive_capacity_import VALUES(?)',a.tenant);}
 export function endCapacityImport(db,a){db.run('DELETE FROM w_archive_capacity_import WHERE tenant=?',a.tenant);}

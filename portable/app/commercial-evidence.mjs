@@ -1,5 +1,5 @@
 import {ARCHIVE_TABLE_ROWS,StagedRows,groupedRows} from './archive-replay-rows.mjs';
-import {BUSINESS_BUDGET} from './archive-capacity.mjs';
+import {archiveBudget} from './archive-capacity.mjs';
 
 // Customer purchase orders are opaque original evidence, not executable or
 // trusted source documents. File extension and claimed MIME are not inspected.
@@ -48,7 +48,7 @@ export function storeCommercialEvidence(db,a,v){
  if(content){ok(equalData(db,a,content,v),'Commercial evidence digest collision');db.run('INSERT INTO w_commercial_evidence_request VALUES(?,?,?,?)',a.tenant,v.requestId,content.id,v.name);return {id:content.id,replayed:true};}
  ok(!db.rows('SELECT 1 FROM w_trade_link WHERE tenant=? AND order_id=?',a.tenant,v.order).length,'Order already invoiced; evidence locked');
  const used=db.rows('SELECT stream_used used FROM w_archive_capacity WHERE tenant=?',a.tenant)[0]?.used??0;
- ok(used+Math.ceil(v.bytes/3)*4+4096+v.chunks.length*512<=BUSINESS_BUDGET-2*1024*1024,'Workspace archive capacity reserved for financial records');
+ ok(used+Math.ceil(v.bytes/3)*4+4096+v.chunks.length*512<=archiveBudget(db)-2*1024*1024,'Workspace archive capacity reserved for financial records');
  const id='CE-'+crypto.randomUUID(),created=new Date().toISOString();
  db.run('INSERT INTO w_commercial_evidence VALUES(?,?,?,?,?,?,?,?,?,?,?)',a.tenant,id,v.order,v.purpose,v.requestId,v.name,v.bytes,v.sha256,v.chunks.length,a.login,created);
  for(const [i,data] of v.chunks.entries())db.run('INSERT INTO w_commercial_evidence_chunk VALUES(?,?,?,?)',a.tenant,id,i,data);

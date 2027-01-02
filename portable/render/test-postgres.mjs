@@ -39,10 +39,15 @@ try{
  assert.equal(before.user.tenant,b2.user.tenant);assert.equal(before.documents.length,b2.documents.length);assert.equal(before.ledger.reduce((n,x)=>n+x.debit-x.credit,0),0);
  const other=cookies(await request(app,'login',{login:'isolatedowner',key:accounts.isolatedowner.key}));assert.equal((await json(app,'state',undefined,other)).documents.length,0);
  const date=new Date(Date.now()+10800000).toISOString().slice(0,10),cmd={requestId:'pg-race-invoice',kind:'Sales Invoice',date,party:'DEMO-C1',lines:[{item:'DEMO-SVC',quantity:'2',unitPrice:'100'}],included:false,discount:'0'};
- const replies=[];for(let i=0;i<25;i++)replies.push(...await Promise.all([app,second,app,second].map((x,j)=>request(x,'invoice',cmd,j%2?cookie2:cookie))));
+ const t=Date.now();const replies=await Promise.all(Array.from({length:100},(_,i)=>request(i%2?second:app,'invoice',cmd,i%2?cookie2:cookie)));console.log('100 simultaneous requests ms',Date.now()-t);
  for(const v of replies)assert.equal(v.status,200,await v.clone().text());
  const results=await Promise.all(replies.map(x=>x.json()));assert.equal(new Set(results.map(x=>x.result.id)).size,1);
  const after=await json(app,'state',undefined,cookie);assert.equal(after.documents.length,before.documents.length+1);assert.equal(after.ledger.reduce((n,x)=>n+x.debit-x.credit,0),0);
+ const uniqueStarted=Date.now(),uniqueReplies=await Promise.all(Array.from({length:100},(_,i)=>request(i%2?second:app,'invoice',{...cmd,requestId:'pg-unique-invoice-'+i},i%2?cookie2:cookie)));
+ for(const r of uniqueReplies)assert.equal(r.status,200,await r.clone().text());
+ const unique=await Promise.all(uniqueReplies.map(r=>r.json()));assert.equal(new Set(unique.map(x=>x.result.id)).size,100);
+ const afterUnique=await json(second,'state',undefined,cookie2);assert.equal(afterUnique.documents.length,after.documents.length+100);assert.equal(afterUnique.ledger.reduce((n,x)=>n+x.debit-x.credit,0),0);
+ console.log('100 simultaneous distinct invoices ms',Date.now()-uniqueStarted);
  // Fail an actual PostgreSQL page write after local engine execution.
  await pool.query("CREATE OR REPLACE FUNCTION next_test_reject_page() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.space LIKE 'bizmind_test_%' AND current_setting('application_name',true) IS DISTINCT FROM 'allow-test' THEN RAISE EXCEPTION 'synthetic test write failure'; END IF; RETURN NEW; END $$");
  await pool.query("CREATE TRIGGER next_test_reject_page BEFORE INSERT OR UPDATE ON next_runtime_page FOR EACH ROW EXECUTE FUNCTION next_test_reject_page()");
@@ -60,7 +65,7 @@ try{
   const browser=await promisify(execFile)('python3',[fileURLToPath(new URL('../test/workerd/workspace-browser.py',import.meta.url)),app.origin],args);console.log(browser.stdout);
   const brand=await promisify(execFile)('python3',[fileURLToPath(new URL('./brand-browser.py',import.meta.url)),app.origin],args);console.log(brand.stdout);
  }
- console.log('POSTGRES PASS: actual PostgreSQL, isolated owners, developer-only lab, 100 repeated concurrent issuance requests, 1 invoice, balanced ledger, rejected PG write never acknowledged, restart parity.');
+ console.log('POSTGRES PASS: actual PostgreSQL, isolated owners, developer-only lab, 100 repeated concurrent issuance requests, 1 invoice; 100 distinct concurrent invoices; balanced ledger, rejected PG write never acknowledged, restart parity.');
 }finally{
  await app?.close();await second?.close();
  await pool.query('DROP TRIGGER IF EXISTS next_test_reject_page ON next_runtime_page').catch(()=>{});
