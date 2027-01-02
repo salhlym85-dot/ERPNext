@@ -7,6 +7,8 @@ const branch=process.env.WORKERS_CI_BRANCH;
 if(process.env.WORKERS_CI==='1'&&branch!=='dot/next-portable-free-20261231')throw Error('Workspace must build only from the designated test branch');
 rmSync(out,{recursive:true,force:true});mkdirSync(out,{recursive:true});
 cpSync(resolve(here,'web'),out,{recursive:true});
+// The invoice form previews totals with the same module that posts them.
+cpSync(resolve(here,'../src/exact-invoice-calculation.mjs'),resolve(out,'exact-invoice-calculation.mjs'));
 const base=resolve(out,'assets/erpnext'),native=resolve(root,'erpnext/public');
 for(const type of ['css','js','images'])mkdirSync(resolve(base,type),{recursive:true});
 for(const f of ['next_login.css','next_login_transition.css','sumou_native_desk.css','next_internal_desk.css'])cpSync(resolve(native,'css',f),resolve(base,'css',f));

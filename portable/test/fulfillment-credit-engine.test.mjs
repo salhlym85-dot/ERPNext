@@ -44,12 +44,15 @@ test('financial-only cancellation reverses SRBNB/AP/VAT or AR/revenue/VAT, reope
   assert.equal(db.rows("SELECT COUNT(*) n FROM p_stock WHERE id IN ('cn','dn-credit','replacement')")[0].n,0);
  }finally{db.close();}
 });
-test('if native signed rounding cannot reverse full original tax exactly, fail closed and leave every posting untouched',()=>{
+test('a full cancellation reverses the original tax exactly where signed rounding alone would miss it',()=>{
  const db=nodeStore();try{
   initializePosting(db);
   postReferencePhysicalFulfillment(db,auth,{id:'pr',kind:'Purchase Receipt',date:'2026-12-01',order:'po',lines:[{lineIndex:0,item:'A',warehouse:'MAIN',quantity:'10',rateMinor:1}]});
   const bill=postReferenceFulfillmentBilling(db,auth,{id:'pi',kind:'Purchase Invoice',date:'2026-12-02',order:'po',lines:[{item:'A',warehouse:'MAIN',quantity:'10',unitPrice:'0.01'}],allocations:[{lineIndex:0,links:[{doc:'pr',quantity:10}]}]});assert.equal(bill.calculation.taxMinor,2);
-  assert.throws(()=>postReferenceFulfillmentCredit(db,auth,{id:'credit',date:'2026-12-03',original:'pi',lines:[req(0,10)],reason:'Reverse'}),/full credit rounding difference/);
-  assert.equal(db.rows("SELECT COUNT(*) n FROM p_doc WHERE id='credit'")[0].n,0);
+  const command={id:'credit',date:'2026-12-03',original:'pi',lines:[req(0,10)],reason:'Reverse'};
+  // Archives of the former release are still read by its own rule.
+  assert.throws(()=>postReferenceFulfillmentCredit(db,{...auth,legacyRounding:true},command),/full credit rounding difference/);assert.equal(db.rows("SELECT COUNT(*) n FROM p_doc WHERE id='credit'")[0].n,0);
+  const credit=postReferenceFulfillmentCredit(db,auth,command);assert.equal(credit.calculation.taxMinor,-2);assert.equal(credit.calculation.totalMinor,-bill.calculation.totalMinor);
+  assert.ok(db.rows('SELECT SUM(debit-credit) n FROM p_gl WHERE id IN (?,?) GROUP BY account','pi','credit').every(r=>r.n===0));
  }finally{db.close();}
 });

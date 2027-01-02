@@ -1,6 +1,7 @@
 import test from 'node:test';import assert from 'node:assert/strict';
 import {nodeStore} from '../src/node-store.mjs';
 import {createRecoveryKeyFile,readRecoveryKeyFile,encryptMonthlyArchive,decryptMonthlyArchive,answerBackupChallenge,digest} from '../app/web/monthly-backup-crypto.mjs';
+import {initializeWorkspace,saveCompany,saveParty,saveItem,issueInvoice,workspaceStreamExport} from '../app/workspace.mjs';import {streamSnapshotRange} from '../app/archive-stream-snapshot.mjs';import {encodeArchiveFrames,workspaceArchiveFrames,STREAM_REPLAY_LIMIT} from '../app/web/archive-stream-file.mjs';
 import {configureMonthlyBackup,createBackupChallenge,backupPlan,nextMonthlyTime,runMonthlyBackup,storeVaultArtifact,vaultHistory,readVaultArtifact,VAULT_BUDGET} from '../app/monthly-backup-engine.mjs';
 const tenant='WS-11111111-1111-4111-8111-111111111111',a={tenant,role:'owner',login:'owner'},pass='synthetic-recovery-password-123';
 const now=Date.parse('2027-01-15T12:00:00Z'),due=Date.parse('2027-02-01T00:00:00+03:00');
@@ -30,4 +31,15 @@ test('monthly backup uses a public key only, exact ciphertext, retry, date and s
  }finally{source.close();vault.close();}
 });
 
-test('vault capacity retains at least twelve maximum-size encrypted v2 monthly slots with safe staging headroom',()=>{const maxEncrypted=Math.ceil((32*1024*1024+65536)*4/3)+1024*1024;assert.ok(12*maxEncrypted<=VAULT_BUDGET);assert.ok(VAULT_BUDGET+2*maxEncrypted<1024*1024*1024);});
+test('vault keeps twelve full-size copies of ordinary books after compression, and the staging headroom stays safe',async()=>{
+ // Varied names, amounts and random request ids, so the ratio is not that of repeated rows.
+ const db=nodeStore(),date='2026-12-31',rnd=n=>crypto.getRandomValues(new Uint32Array(1))[0]%n;try{
+ initializeWorkspace(db);saveCompany(db,a,{name:'Test',legalName:'شركة الاختبار',vat:'',city:'',openFrom:'2026-01-01',openTo:date,taxRateBps:1500});
+ for(let i=0;i<40;i++){saveParty(db,a,{code:'C'+i,name:'عميل '+crypto.randomUUID().slice(0,12),kind:'Customer',vat:'',city:'الرياض'});saveItem(db,a,{code:'S'+i,name:'خدمة '+crypto.randomUUID().slice(0,12),stock:false,wholeUnit:false,warehouse:''});}
+ for(let i=0;i<300;i++)issueInvoice(db,a,{requestId:crypto.randomUUID(),kind:'Sales Invoice',date:'2026-'+String(1+rnd(12)).padStart(2,'0')+'-'+String(1+rnd(28)).padStart(2,'0'),party:'C'+rnd(40),discount:'0',included:false,lines:Array.from({length:1+rnd(4)},()=>({item:'S'+rnd(40),quantity:String(1+rnd(9)),unitPrice:String(1+rnd(900))+'.'+String(rnd(100)).padStart(2,'0')}))});
+ const shot=workspaceStreamExport(db,a);async function* source(){for(let at=0;at!==null;){const r=streamSnapshotRange(db,a,shot.id,at);yield r.bytes;at=r.next;}}
+ let stored=0;for await(const line of encodeArchiveFrames(workspaceArchiveFrames(shot.manifest,source(),pass)))stored+=line.length;
+ const perByte=stored/shot.manifest.bytes,full=STREAM_REPLAY_LIMIT*perByte;assert.ok(12*full<=VAULT_BUDGET,'stored share '+perByte.toFixed(3));
+ // A copy that does not compress at all must still fit beside a full vault below the 1 GB object limit.
+ assert.ok(VAULT_BUDGET+Math.ceil((STREAM_REPLAY_LIMIT+65536)*4/3)+1024*1024<1e9,'staging headroom');
+ }finally{db.close();}});

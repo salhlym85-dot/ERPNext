@@ -1,4 +1,5 @@
 import {BUSINESS_BUDGET} from './archive-capacity.mjs';
+import {ARCHIVE_TABLE_ROWS,StagedRows} from './archive-replay-rows.mjs';
 // Immutable supporting evidence; never interpreted as a fiscal invoice.
 // Base64 storage participates in the recoverable archive byte budget.
 const ok=(v,m)=>{if(!v)throw Error(m);};
@@ -36,12 +37,13 @@ export async function attachmentBytes(row){const b=evidence(row);ok(b.length===r
 const verifiedArchives=new WeakMap();
 export async function verifyExpenseArchiveAttachments(archive){
  const groups=[archive?.data?.e_attachment,archive?.data?.h_employee_attachment];if(groups.every(rows=>rows===undefined))return;
- for(let i=0;i<groups.length;i++){const rows=groups[i];if(rows===undefined)continue;ok(Array.isArray(rows)&&rows.length<=100000,'Invalid attachment archive');
+ for(let i=0;i<groups.length;i++){const rows=groups[i];if(rows===undefined)continue;ok((Array.isArray(rows)||rows instanceof StagedRows)&&rows.length<=ARCHIVE_TABLE_ROWS,'Invalid attachment archive');
  for(const r of rows){ok(r&&id(r.id)&&id(r.request)&&id(r.actor)&&(i===0?id(r.source_id)&&['direct','claim'].includes(r.source_kind):id(r.employee)&&['Identity','Contract','Certificate','Other'].includes(r.kind))&&typeof r.sha256==='string'&&/^[a-f0-9]{64}$/.test(r.sha256),'Invalid attachment archive metadata');await attachmentBytes(r);}}
  // Keep immutable string references rather than serializing every large attachment again.
- verifiedArchives.set(archive,groups.map(rows=>rows===undefined?undefined:rows.map(r=>({...r}))));
+ // Staged rows cannot change after this check, so the same view is its own proof.
+ verifiedArchives.set(archive,groups.map(rows=>rows===undefined||rows instanceof StagedRows?rows:rows.map(r=>({...r}))));
 }
 export function requireExpenseArchiveProof(archive){
  const groups=[archive?.data?.e_attachment,archive?.data?.h_employee_attachment];if(!groups.some(rows=>rows?.length))return;
- const proof=verifiedArchives.get(archive);ok(proof&&groups.every((rows,i)=>rows===undefined?proof[i]===undefined:Array.isArray(proof[i])&&rows.length===proof[i].length&&rows.every((r,j)=>r&&Object.keys(r).length===Object.keys(proof[i][j]).length&&Object.keys(r).every(k=>Object.hasOwn(proof[i][j],k)&&r[k]===proof[i][j][k]))),'Invalid or unverified attachment archive');
+ const proof=verifiedArchives.get(archive);ok(proof&&groups.every((rows,i)=>rows===undefined||rows instanceof StagedRows?proof[i]===rows:Array.isArray(proof[i])&&rows.length===proof[i].length&&rows.every((r,j)=>r&&Object.keys(r).length===Object.keys(proof[i][j]).length&&Object.keys(r).every(k=>Object.hasOwn(proof[i][j],k)&&r[k]===proof[i][j][k]))),'Invalid or unverified attachment archive');
 }

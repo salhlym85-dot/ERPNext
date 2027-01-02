@@ -2,6 +2,7 @@
 // never changes quantity, FIFO, delivery, fulfillment or inventory. Amounts
 // are integer halalas; tax follows the original invoice's immutable policy.
 // Not a ZATCA clearance/issuance implementation.
+import {creditTax} from './exact-remainder.mjs';
 const ok=(v,m)=>{if(!v)throw Error(m);};
 const LIMIT=1_000_000_000_000;
 const integer=(n,min=0,max=LIMIT)=>Number.isSafeInteger(n)&&n>=min&&n<=max;
@@ -16,7 +17,7 @@ function normalizeLines(lines,count){
   seen.add(r.originalLineIndex);return {originalLineIndex:r.originalLineIndex,netMinor:r.netMinor};
  }).sort((a,b)=>a.originalLineIndex-b.originalLineIndex);
 }
-export function planPriceAdjustment({original,previous=[],direction,lines,reason,date,stockCostPlanner=null}){
+export function planPriceAdjustment({original,previous=[],direction,lines,reason,date,stockCostPlanner=null,legacyRounding=false}){
  ok(original&&['Sales Invoice','Purchase Invoice'].includes(original.kind)&&original.sealed===1&&typeof original.id==='string'&&typeof date==='string'&&date>=original.date,'Invalid original invoice');
  ok(['Credit','Debit'].includes(direction)&&typeof reason==='string'&&reason.trim()===reason&&reason.length>=1&&reason.length<=256&&!/[\u0000-\u001f\u007f]/.test(reason),'Invalid adjustment direction or reason');
  const sales=original.kind==='Sales Invoice',calc=original.calculation,policy=original.policy;
@@ -44,10 +45,12 @@ export function planPriceAdjustment({original,previous=[],direction,lines,reason
   effective[idx]=add(effective[idx],sign*l.netMinor);
   ok(effective[idx]>=0,'Credit exceeds remaining line consideration');
  }
- const after=sum(effective),netMinor=after-before,taxMinor=sign*tax(Math.abs(netMinor),policy.taxRate);
+ const after=sum(effective),netMinor=after-before;
+ let taxMinor=sign*tax(Math.abs(netMinor),policy.taxRate),taxShare=null;
  // VAT is calculated on this note, not an invented effective tax rate.
- // A partial-note rounding remainder must be reconciled explicitly; never
- // issue a document that overcredits the tax or cancels net but leaves VAT.
+ // A credit takes its proportion of the tax still on the invoice, so
+ // repeated credits close the invoice without a halala left or overcredited.
+ if(direction==='Credit'&&!legacyRounding){const exact=creditTax(before,effectiveTax,-netMinor);if(exact!==-taxMinor){taxMinor=0-exact;taxShare={remainingNetMinor:before,remainingTaxMinor:effectiveTax};}}
  const remainingTax=add(effectiveTax,taxMinor);
  ok(remainingTax>=0&&(after!==0||remainingTax===0),'Historical tax rounding needs reconciliation');
  const totalMinor=add(netMinor,taxMinor);
@@ -71,5 +74,5 @@ export function planPriceAdjustment({original,previous=[],direction,lines,reason
  leg(vat,sales?-taxMinor:taxMinor);
  for(const [account,dr] of legs)if(dr!==0)gl.push({account,debit:Math.max(dr,0),credit:Math.max(-dr,0)});
  ok(sum(gl.map(x=>x.debit-x.credit))===0,'Unbalanced adjustment');
- return {kind:(sales?'Sales ':'Purchase ')+direction+' Note',original:original.id,date,reason,direction,lines:input.map(l=>({...l,netMinor:sign*l.netMinor})),netMinor,taxMinor,totalMinor,gl,partyAccount:party,stock:null,...(costAllocation.length?{stockCostAdjustment:true,costAllocation,stocks:stock}:{})};
+ return {kind:(sales?'Sales ':'Purchase ')+direction+' Note',original:original.id,date,reason,direction,lines:input.map(l=>({...l,netMinor:sign*l.netMinor})),netMinor,taxMinor,totalMinor,gl,partyAccount:party,stock:null,...(taxShare?{taxShare}:{}),...(costAllocation.length?{stockCostAdjustment:true,costAllocation,stocks:stock}:{})};
 }

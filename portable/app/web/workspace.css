@@ -781,3 +781,38 @@ body:not(.launcher) .content{padding-block:14px}
 .settings-view>.workspace-panel[hidden]{display:none!important}.settings-navigation [aria-current=page]{background:#885133;color:#fff;border-color:#885133}.settings-nav-shell{position:sticky;top:calc(var(--bar) + 8px);z-index:9}.settings-navigation{background:#f8f0e4;box-shadow:0 5px 15px #593a2614}.settings-view>.workspace-panel{min-width:0}
 
 .settings-navigation{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));align-items:stretch;gap:8px}.settings-nav-group{background:#fffcf6b3;border:1px solid #e5d7c4;border-radius:11px;padding:7px;min-width:0}.settings-nav-group>small{display:block;color:#80664f;font-weight:700;padding:3px 5px 7px}.settings-nav-items{display:grid;gap:4px}.settings-nav-items .btn{justify-content:start;text-align:start;width:100%;min-height:32px;font-size:12px;padding:5px 8px;white-space:normal;overflow-wrap:anywhere}@media(min-width:601px) and (max-width:1050px){.settings-navigation{grid-template-columns:repeat(3,minmax(0,1fr))}}@media(max-width:600px){.settings-navigation{display:block}.settings-nav-group{display:none}.settings-navigation .settings-mobile-navigation{display:block}}
+
+/* Workspace consistency pass: header, control heights, spacing, registers. */
+body:not(.launcher) .top{background:#fffaf0}
+body:not(.launcher) .wordmark,body:not(.launcher) .wordmark strong{flex:none;white-space:nowrap}
+@media(min-width:1051px){body:not(.launcher) .top-name{flex:1 1 0}body:not(.launcher) .search{flex:0 1 400px}}
+body:not(.launcher) #top-company{flex:0 1 auto;min-width:0;max-width:260px}
+@media(min-width:761px){body:not(.launcher) #workspace-context{display:block;flex:0 0 auto;max-width:300px}}
+@media(min-width:761px) and (max-width:1050px){body:not(.launcher) .top-name{flex:0 0 auto}body:not(.launcher) .search{min-width:0}}
+#screen input:not([type=checkbox]):not([type=radio]):not([type=file]):not([type=color]):not([type=range]),#screen select{box-sizing:border-box;height:42px;min-height:42px;padding-block:0;line-height:1.5}
+#screen :is(.workspace-form,.sales-filters,.inventory-filters,.pos-toolbar)>.btn{min-height:42px}
+#screen .pagination{display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:6px 12px;margin-block:12px}
+#screen>.actions,#screen .workspace-panel>.actions{margin-block:10px 12px}
+#screen>.workspace-form,#screen>.btn{margin-bottom:14px}
+#screen .workspace-panel .btn+.workspace-table{margin-top:12px}
+#screen fieldset{min-width:0;border:1px solid #dbccbd;border-radius:12px;padding:10px 14px;margin:0}
+#screen legend{padding-inline:6px;font-size:13px;font-weight:650;color:#63472f}
+#screen input[type=date],#screen input[type=month]{direction:ltr;text-align:right}
+#screen input[data-iso]:not(:focus)::-webkit-datetime-edit{display:none}
+#screen input[data-iso]{display:inline-flex;align-items:center}
+#screen input[data-iso]:not(:focus)::before{content:attr(data-iso);flex:1 1 auto;text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+#screen input[data-iso].iso-empty:not(:focus)::before{color:#806957;direction:rtl}
+.pos-view .pos-editor-grid .workspace-panel>label{display:grid;gap:6px;font-size:13px;font-weight:650;margin-bottom:12px}
+.pos-view .pos-editor-grid .workspace-panel>label select{font:inherit;font-weight:400;width:100%;min-width:0;padding-inline:10px;border:1px solid #dbccbd;border-radius:11px;background:#fffdf9;color:#4a3020}
+.report-number{unicode-bidi:isolate;font-variant-numeric:tabular-nums}
+.reports-view .workspace-table td:has(>.report-number){white-space:nowrap}
+.invoice-line-amount{display:inline-block;min-width:88px;font-weight:650;font-variant-numeric:tabular-nums;white-space:nowrap}
+.invoice-totals{display:grid;gap:6px;justify-self:end;width:min(380px,100%);padding:12px 16px;border:1px solid #e4d3bf;border-radius:13px;background:#fff8ec}
+.invoice-totals>div{display:flex;justify-content:space-between;gap:14px;font-size:13px;color:#63472f}
+.invoice-totals bdi{font-variant-numeric:tabular-nums;white-space:nowrap}
+.invoice-totals .grand{border-top:1px solid #dcc6ab;padding-top:8px;font-size:16px;font-weight:750;color:#4a3020}
+.invoice-totals p{margin:0}
+@media(min-width:601px){.commercial-register-table .actions{flex-wrap:nowrap}.commercial-register-table .actions .btn{white-space:nowrap}.commercial-register-grid:not(.preview-closed) .commercial-register-table .actions .btn:nth-child(3){display:none}}
+@media(min-width:601px) and (max-width:1250px){.commercial-register-grid{grid-template-columns:minmax(0,1fr)}.commercial-register-table td,.commercial-register-table th{padding:8px 5px;font-size:12px}.commercial-register-table td:nth-child(2),.commercial-register-table td:nth-child(4){white-space:normal}.commercial-register-table .actions .btn{padding:5px 6px}}
+@media(max-width:600px){#screen .sales-records .workspace-table td:last-child:not([colspan]){grid-column:1/-1;align-items:stretch}#screen .sales-records .workspace-table td .actions{flex-wrap:wrap;justify-content:stretch;margin-top:6px}#screen .sales-records .workspace-table td .actions .btn{flex:1 1 84px;min-width:84px;min-height:40px;white-space:nowrap;word-break:normal}}
+.commercial-register-grid.preview-closed tr.quick-selected:not(:hover) td{background:transparent}

@@ -3,6 +3,7 @@ import {planPurchaseStockCost} from "./purchase-origin-store.mjs";
 import {allocateReceiptCost,purchaseCostCalculation,purchaseCreditCosts} from "./purchase-receipt-cost.mjs";
 import {allocatedBillingCalculation,remainingConsideration} from './allocated-consideration.mjs';
 import {planPriceAdjustment} from './price-adjustment-note.mjs';
+import {openNet,returnShare,withTaxShare} from './exact-remainder.mjs';
 import {planPaymentAllocation,planCreditAllocation,planCreditRefund} from './payment-allocation-engine.mjs';
 import {planPhysicalReturn} from './physical-return-engine.mjs';
 import {planFulfillmentCredit} from './fulfillment-credit-engine.mjs';
@@ -564,6 +565,9 @@ const priceNoteSealV2=priceNoteSeal
  .replace("OR json_array_length(OLD.result,'$.gl') IS NOT CASE WHEN json_extract(OLD.result,'$.calculation.taxMinor')<>0 THEN 3 ELSE 2 END","OR (json_extract(OLD.result,'$.stockCostAdjustment') IS NOT 1 AND json_array_length(OLD.result,'$.gl') IS NOT CASE WHEN json_extract(OLD.result,'$.calculation.taxMinor')<>0 THEN 3 ELSE 2 END)")
  .replace("OR NOT EXISTS(SELECT 1 FROM p_gl g WHERE g.tenant=OLD.tenant AND g.id=OLD.id AND g.account=json_extract(OLD.payload,CASE WHEN OLD.kind LIKE 'Sales %' THEN '$.policy.accounts.revenue' ELSE '$.policy.accounts.expense' END) AND (CASE WHEN OLD.kind LIKE 'Sales %' THEN g.credit-g.debit ELSE g.debit-g.credit END)=json_extract(OLD.result,'$.calculation.netMinor'))","OR (json_extract(OLD.result,'$.stockCostAdjustment') IS NOT 1 AND NOT EXISTS(SELECT 1 FROM p_gl g WHERE g.tenant=OLD.tenant AND g.id=OLD.id AND g.account=json_extract(OLD.payload,CASE WHEN OLD.kind LIKE 'Sales %' THEN '$.policy.accounts.revenue' ELSE '$.policy.accounts.expense' END) AND (CASE WHEN OLD.kind LIKE 'Sales %' THEN g.credit-g.debit ELSE g.debit-g.credit END)=json_extract(OLD.result,'$.calculation.netMinor')))");
 OK(priceNoteSealV2!==priceNoteSeal,'Stock cost note seal construction mismatch');
+// V3: a credit may take its exact share of the tax still on the invoice.
+const priceNoteSealV3=priceNoteSealV2.replace("OR ABS(json_extract(OLD.result,'$.calculation.taxMinor')) IS NOT (ABS(json_extract(OLD.result,'$.calculation.netMinor'))*json_extract(OLD.payload,'$.policy.taxRate')+5000)/10000","OR (json_type(OLD.result,'$.taxShare') IS NULL AND ABS(json_extract(OLD.result,'$.calculation.taxMinor')) IS NOT (ABS(json_extract(OLD.result,'$.calculation.netMinor'))*json_extract(OLD.payload,'$.policy.taxRate')+5000)/10000)\n OR (json_type(OLD.result,'$.taxShare') IS NOT NULL AND (OLD.kind NOT LIKE '%Credit Note' OR (ABS(json_extract(OLD.result,'$.calculation.taxMinor'))<=json_extract(OLD.result,'$.taxShare.remainingTaxMinor') AND ABS(json_extract(OLD.result,'$.calculation.netMinor'))<=json_extract(OLD.result,'$.taxShare.remainingNetMinor') AND (ABS(json_extract(OLD.result,'$.calculation.netMinor'))<json_extract(OLD.result,'$.taxShare.remainingNetMinor') OR ABS(json_extract(OLD.result,'$.calculation.taxMinor'))=json_extract(OLD.result,'$.taxShare.remainingTaxMinor'))) IS NOT 1))");
+OK(priceNoteSealV3!==priceNoteSealV2,'Price note tax seal construction mismatch');
 const stockNoteSeal=`CREATE TRIGGER p_stock_note_seal BEFORE UPDATE ON p_doc WHEN (
  (EXISTS(SELECT 1 FROM p_stock s WHERE s.tenant=OLD.tenant AND s.id=OLD.id AND s.quantity=0) AND json_extract(OLD.result,'$.stockCostAdjustment') IS NOT 1)
  OR (json_extract(OLD.result,'$.stockCostAdjustment') IS 1 AND (
@@ -603,10 +607,14 @@ const allocatedBillingSeal=`CREATE TRIGGER p_allocated_billing_seal BEFORE UPDAT
  OR json_extract(OLD.result,'$.calculation.taxMinor') IS NOT (json_extract(OLD.result,'$.calculation.netMinor')*json_extract(OLD.payload,'$.policy.taxRate')+5000)/10000
  OR json_extract(OLD.result,'$.calculation.totalMinor') IS NOT json_extract(OLD.result,'$.calculation.netMinor')+json_extract(OLD.result,'$.calculation.taxMinor')
  ) BEGIN SELECT RAISE(ABORT,'Invalid allocated billing seal'); END`;
+// V2: the tax of a partial bill may be its exact share of the order's tax.
+const allocatedBillingSealV2=allocatedBillingSeal.replace("OR json_extract(OLD.result,'$.calculation.taxMinor') IS NOT (json_extract(OLD.result,'$.calculation.netMinor')*json_extract(OLD.payload,'$.policy.taxRate')+5000)/10000","OR (json_type(OLD.result,'$.taxShare') IS NULL AND json_extract(OLD.result,'$.calculation.taxMinor') IS NOT (json_extract(OLD.result,'$.calculation.netMinor')*json_extract(OLD.payload,'$.policy.taxRate')+5000)/10000)\n OR (json_type(OLD.result,'$.taxShare') IS NOT NULL AND (json_extract(OLD.result,'$.calculation.taxMinor') NOT BETWEEN 0 AND MAX(0,json_extract(OLD.result,'$.taxShare.baseTaxMinor')-json_extract(OLD.result,'$.taxShare.priorTaxMinor')) OR json_extract(OLD.result,'$.taxShare.priorNetMinor')+json_extract(OLD.result,'$.calculation.netMinor')>json_extract(OLD.result,'$.taxShare.baseNetMinor') OR (json_extract(OLD.result,'$.taxShare.priorNetMinor')+json_extract(OLD.result,'$.calculation.netMinor')=json_extract(OLD.result,'$.taxShare.baseNetMinor') AND json_extract(OLD.result,'$.calculation.taxMinor')<>MAX(0,json_extract(OLD.result,'$.taxShare.baseTaxMinor')-json_extract(OLD.result,'$.taxShare.priorTaxMinor')))) IS NOT 0)");
+OK(allocatedBillingSealV2!==allocatedBillingSeal,'Allocated tax seal construction mismatch');
 function initializeAllocatedBillingGuard(db){
  const actual=db.rows("SELECT sql FROM sqlite_master WHERE type='trigger' AND name='p_allocated_billing_seal'")[0]?.sql;
- if(actual===undefined){OK(!db.rows("SELECT 1 FROM p_doc WHERE json_type(payload,'$.command.priceAllocation') IS NOT NULL LIMIT 1").length,'Missing allocated billing guard');db.run(allocatedBillingSeal);}
- else OK(actual===allocatedBillingSeal,'Allocated billing guard mismatch');
+ if(actual===undefined){OK(!db.rows("SELECT 1 FROM p_doc WHERE json_type(payload,'$.command.priceAllocation') IS NOT NULL LIMIT 1").length,'Missing allocated billing guard');db.run(allocatedBillingSealV2);}
+ else if(actual===allocatedBillingSeal){db.run('DROP TRIGGER p_allocated_billing_seal');db.run(allocatedBillingSealV2);}
+ else OK(actual===allocatedBillingSealV2,'Allocated billing guard mismatch');
 }
 // Exact purchase receipt/cost witnesses are protected separately from the
 // historical sales-only allocated consideration trigger.
@@ -637,9 +645,9 @@ function initializePurchaseCostGuard(db){
 }
 function initializePriceNoteGuard(db){
  const actual=db.rows("SELECT sql FROM sqlite_master WHERE type='trigger' AND name='p_price_note_seal'")[0]?.sql;
- if(actual===undefined){OK(!db.rows(`SELECT 1 FROM p_doc WHERE kind IN (${priceNoteKinds}) LIMIT 1`).length,'Missing price note integrity guard');db.run(priceNoteSealV2);}
- else if(actual===priceNoteSeal){db.run('DROP TRIGGER p_price_note_seal');db.run(priceNoteSealV2);}
- else OK(actual===priceNoteSealV2,'Price note integrity guard mismatch');
+ if(actual===undefined){OK(!db.rows(`SELECT 1 FROM p_doc WHERE kind IN (${priceNoteKinds}) LIMIT 1`).length,'Missing price note integrity guard');db.run(priceNoteSealV3);}
+ else if(actual===priceNoteSeal||actual===priceNoteSealV2){db.run('DROP TRIGGER p_price_note_seal');db.run(priceNoteSealV3);}
+ else OK(actual===priceNoteSealV3,'Price note integrity guard mismatch');
  const stockActual=db.rows("SELECT sql FROM sqlite_master WHERE type='trigger' AND name='p_stock_note_seal'")[0]?.sql;
  if(stockActual===undefined){OK(!db.rows("SELECT 1 FROM p_doc WHERE json_extract(result,'$.stockCostAdjustment')=1 LIMIT 1").length,'Missing stock note integrity guard');db.run(stockNoteSeal);}
  else OK(stockActual===stockNoteSeal,'Stock note integrity guard mismatch');
@@ -990,7 +998,7 @@ export function postReferenceFulfillmentBilling(db,a,command){
   const balances=new Map();let exactPurchase=false;
   if(!sales)for(const alloc of allocations)for(const link of alloc.links){const balance=purchaseSourceBalance(db,a,order,link.doc,alloc.lineIndex);balances.set(link.doc+'|'+alloc.lineIndex,balance);exactPurchase||=balance.exact;}
   const purchaseCosts=exactPurchase?allocations.map(alloc=>({lineIndex:alloc.lineIndex,links:alloc.links.map(link=>{const b=balances.get(link.doc+'|'+alloc.lineIndex);return {...link,netMinor:allocateReceiptCost(b.quantity,b.value,link.quantity)};})})):null;
-  const calc=purchaseCosts?purchaseCostCalculation(purchaseCosts,taxRate):priceAllocation?allocatedBillingCalculation(priceAllocation,taxRate):calculateReferenceInvoice({lines,wholeUnit:true,taxRateBps:taxRate,discount:'0',included:false});
+  const {calc,share}=withTaxShare(purchaseCosts?purchaseCostCalculation(purchaseCosts,taxRate):priceAllocation?allocatedBillingCalculation(priceAllocation,taxRate):calculateReferenceInvoice({lines,wholeUnit:true,taxRateBps:taxRate,discount:'0',included:false}),a.taxBase);
   OK(calc.netMinor>0&&calc.totalMinor>0,'Zero invoice not supported');
   const payload=JSON.stringify({...base,command:{...base.command,...(purchaseCosts?{purchaseCosts}:{})}});
   for(const [idx,alloc] of allocations.entries()){
@@ -1007,7 +1015,7 @@ export function postReferenceFulfillmentBilling(db,a,command){
 
   const gl=sales?[line(party,calc.totalMinor,0),line(counterAccount,0,calc.netMinor)]:[line(counterAccount,calc.netMinor,0),line(party,0,calc.totalMinor)];
   if(calc.taxMinor)gl.push(sales?line(vat,0,calc.taxMinor):line(vat,calc.taxMinor,0));
-  return persist(db,a,doc,kind,date,payload,{id:doc,kind,date,billingOrder:order,...(priceAllocation?{allocatedConsideration:true}:{}),...(purchaseCosts?{purchaseConsideration:true,purchaseCosts}:{}),calculation:calc,gl,ple:{invoice:doc,account:party,amountMinor:calc.totalMinor},stock:null});
+  return persist(db,a,doc,kind,date,payload,{id:doc,kind,date,billingOrder:order,...(priceAllocation?{allocatedConsideration:true}:{}),...(purchaseCosts?{purchaseConsideration:true,purchaseCosts}:{}),calculation:calc,gl,ple:{invoice:doc,account:party,amountMinor:calc.totalMinor},stock:null,...(share?{taxShare:share}:{})});
  });
 }
 // Financial cancellation only, with explicit reason. The original physical
@@ -1036,8 +1044,11 @@ export function postReferenceFulfillmentCredit(db,a,command){
    return remainingConsideration({ordered:Number(old.lines[r.originalLineIndex].quantity),originalNetMinor:previous.calculation.lines[r.originalLineIndex].netMinor,billedQuantity:creditedQuantity,billedNetMinor:creditedNetMinor,quantity:Number(r.quantity)});
   }):null;
   const purchaseCosts=old.purchaseCosts?purchaseCreditCosts(old.purchaseCosts,prior.flatMap(r=>r.payload.purchaseCosts??[]),allocations):null;
-  const calc=purchaseCosts?purchaseCostCalculation(purchaseCosts,a.taxRateBps,{credit:true}):allocated?allocatedBillingCalculation(allocated,a.taxRateBps,{credit:true}):calculateReferenceReturn({lines:requested.map(r=>({quantity:r.quantity,unitPrice:old.lines[r.originalLineIndex].unitPrice})),wholeUnit:true,taxRateBps:a.taxRateBps,discount:'0',included:false});
+  const own=purchaseCosts?purchaseCostCalculation(purchaseCosts,a.taxRateBps,{credit:true}):allocated?allocatedBillingCalculation(allocated,a.taxRateBps,{credit:true}):calculateReferenceReturn({lines:requested.map(r=>({quantity:r.quantity,unitPrice:old.lines[r.originalLineIndex].unitPrice})),wholeUnit:true,taxRateBps:a.taxRateBps,discount:'0',included:false});
   const n=prior.reduce((sum,r)=>add(sum,-r.result.calculation.netMinor),0),t=prior.reduce((sum,r)=>add(sum,-r.result.calculation.taxMinor),0);
+  // The first partial credit keeps its own tax; later ones share what is left.
+  const first=n===0&&own.netMinor<previous.calculation.netMinor&&own.taxMinor<=previous.calculation.taxMinor;
+  const {calc,share}=withTaxShare(own,first||a.legacyRounding?null:{baseNetMinor:previous.calculation.netMinor,baseTaxMinor:previous.calculation.taxMinor,priorNetMinor:n,priorTaxMinor:t});
   OK(calc.netMinor>0&&calc.totalMinor>0&&add(n,calc.netMinor)<=previous.calculation.netMinor&&add(t,calc.taxMinor)<=previous.calculation.taxMinor,'Return exceeds original financial value');
   const fully=old.lines.every((l,i)=>Number(l.quantity)===prior.flatMap(r=>r.payload.creditAllocations).filter(x=>x.originalLineIndex===i).reduce((s,x)=>s+Number(x.quantity),0)+allocations.filter(x=>x.originalLineIndex===i).reduce((s,x)=>s+Number(x.quantity),0));
   OK(!fully||n+calc.netMinor===previous.calculation.netMinor&&t+calc.taxMinor===previous.calculation.taxMinor,'Unsupported full credit rounding difference');
@@ -1045,7 +1056,7 @@ export function postReferenceFulfillmentCredit(db,a,command){
   if(calc.taxMinor)gl.push(sales?line(vat,calc.taxMinor,0):line(vat,0,calc.taxMinor));
   const signed={subtotalMinor:-calc.subtotalMinor,discountMinor:0,netMinor:-calc.netMinor,taxMinor:0-calc.taxMinor,totalMinor:-calc.totalMinor,lines:calc.lines.map(l=>({amountMinor:0-l.amountMinor,netMinor:0-l.netMinor,netRateMinor:l.netRateMinor,unitMinor:l.unitMinor}))};
   const payload=JSON.stringify({doc,date,original,lines:requested,reason,kind,policy,creditMode:'financial-cancel',creditOrder:old.billingOrder,creditAllocations:allocations,...(allocated?{priceAllocation:allocated}:{}),...(purchaseCosts?{purchaseCosts}:{})});
-  const result={id:doc,kind,nativeType:source.kind,date,original,creditMode:'financial-cancel',creditOrder:old.billingOrder,creditAllocations:allocations,...(allocated?{allocatedConsideration:true}:{}),...(purchaseCosts?{purchaseConsideration:true,purchaseCosts}:{}),reason,returnLink:{original,absoluteTotalMinor:calc.totalMinor,lines:requested.map(r=>({originalLineIndex:r.originalLineIndex,quantityMicros:quantityMicros(r.quantity,true)}))},calculation:signed,gl,ple:{invoice:doc,account:party,amountMinor:-calc.totalMinor},stock:null};
+  const result={id:doc,kind,nativeType:source.kind,date,original,creditMode:'financial-cancel',creditOrder:old.billingOrder,creditAllocations:allocations,...(allocated?{allocatedConsideration:true}:{}),...(purchaseCosts?{purchaseConsideration:true,purchaseCosts}:{}),reason,returnLink:{original,absoluteTotalMinor:calc.totalMinor,lines:requested.map(r=>({originalLineIndex:r.originalLineIndex,quantityMicros:quantityMicros(r.quantity,true)}))},calculation:signed,gl,ple:{invoice:doc,account:party,amountMinor:-calc.totalMinor},stock:null,...(share?{taxShare:share}:{})};
   return persist(db,a,doc,kind,date,payload,result);
  });
 }
@@ -1095,7 +1106,7 @@ function postInvoiceLines(db,a,command){
   return {item,quantity:row.quantity,unitPrice:row.unitPrice,policy,warehouse};
  });
  const taxRate=a.taxRateBps;OK(Number.isInteger(taxRate),"Tax policy unavailable");
- const calc=calculateReferenceInvoice({lines:items.map(r=>({quantity:r.quantity,unitPrice:r.unitPrice,wholeUnit:r.policy.wholeUnit})),wholeUnit:false,taxRateBps:taxRate,discount,included});
+ const {calc,share}=withTaxShare(calculateReferenceInvoice({lines:items.map(r=>({quantity:r.quantity,unitPrice:r.unitPrice,wholeUnit:r.policy.wholeUnit})),wholeUnit:false,taxRateBps:taxRate,discount,included}),a.taxBase);
  OK(calc.netMinor>0&&calc.totalMinor>0,"Zero invoice not supported");
  const payload=JSON.stringify({command:{doc,kind,date,lines:items.map(({item,quantity,unitPrice,warehouse})=>warehouse===undefined?{item,quantity,unitPrice}:{item,quantity,unitPrice,warehouse}),discount,included},policy:{taxRate,accounts:a.accounts,items:items.map(r=>r.policy),currency:a.currency}});
  return db.transaction(()=>{
@@ -1113,7 +1124,7 @@ function postInvoiceLines(db,a,command){
   }
   if(sales)appendCOGS(gl,a,stockCost);
   appendInvoiceGL(gl,a,calc,sales,stockPurchaseMinor,party,vat);
-  const result={id:doc,kind,date,calculation:calc,gl,ple:{invoice:doc,account:party,amountMinor:calc.totalMinor},stock:null};
+  const result={id:doc,kind,date,calculation:calc,gl,ple:{invoice:doc,account:party,amountMinor:calc.totalMinor},stock:null,...(share?{taxShare:share}:{})};
   if(stocks.length)result.stocks=stocks;
   return persist(db,a,doc,kind,date,payload,result);
  });
@@ -1279,8 +1290,8 @@ export function postReferencePriceNote(db,a,command){
   const req={doc,date,original,direction,lines:lines.map(l=>({originalLineIndex:l.originalLineIndex,netMinor:l.netMinor})).sort((x,y)=>x.originalLineIndex-y.originalLineIndex),reason};
   const payload=JSON.stringify({command:req,policy:source.policy});
   const replay=existing(db,a,doc,payload);if(replay)return replay;
-  const note=planPriceAdjustment({original:source,previous:adjustmentHistory(db,a,original),direction,lines:req.lines,reason,date,stockCostPlanner:(index,delta,overlay)=>planPurchaseStockCost(db,a,source,index,delta,date,overlay.map(s=>({...s,doc})))});
-  const result={id:doc,kind:note.kind,original,date,reason,direction,priceAdjustment:true,adjustmentLines:note.lines,calculation:{subtotalMinor:note.netMinor,discountMinor:0,netMinor:note.netMinor,taxMinor:note.taxMinor,totalMinor:note.totalMinor,lines:note.lines.map(l=>({amountMinor:l.netMinor,netMinor:l.netMinor,netRateMinor:Math.abs(l.netMinor),unitMinor:Math.abs(l.netMinor)}))},gl:note.gl,ple:{invoice:doc,account:note.partyAccount,amountMinor:note.totalMinor},stock:null,...(note.stockCostAdjustment?{stockCostAdjustment:true,costAllocation:note.costAllocation,stocks:note.stocks}:{})};
+  const note=planPriceAdjustment({original:source,previous:adjustmentHistory(db,a,original),direction,lines:req.lines,reason,date,legacyRounding:a.legacyRounding===true,stockCostPlanner:(index,delta,overlay)=>planPurchaseStockCost(db,a,source,index,delta,date,overlay.map(s=>({...s,doc})))});
+  const result={id:doc,kind:note.kind,original,date,reason,direction,priceAdjustment:true,adjustmentLines:note.lines,calculation:{subtotalMinor:note.netMinor,discountMinor:0,netMinor:note.netMinor,taxMinor:note.taxMinor,totalMinor:note.totalMinor,lines:note.lines.map(l=>({amountMinor:l.netMinor,netMinor:l.netMinor,netRateMinor:Math.abs(l.netMinor),unitMinor:Math.abs(l.netMinor)}))},gl:note.gl,ple:{invoice:doc,account:note.partyAccount,amountMinor:note.totalMinor},stock:null,...(note.taxShare?{taxShare:note.taxShare}:{}),...(note.stockCostAdjustment?{stockCostAdjustment:true,costAllocation:note.costAllocation,stocks:note.stocks}:{})};
   return persist(db,a,doc,note.kind,date,payload,result);
  });
 }
@@ -1347,7 +1358,7 @@ function stockReturn(db,a,row,originalStock,date,sales,stream){
 // refer to original quantities; the server derives the remaining original
 // net value (including discount or tax-inclusive conversion) without
 // subtracting the entire discount again on each partial return.
-function pricedPurchaseReturnCalculation(db,a,original,previous,rows){
+function pricedPurchaseReturnCalculation(db,a,original,previous,rows,legacy){
  const priorByLine=new Map(),adjustedNet=new Map();let priorTax=0,adjustedTax=previous.calculation.taxMinor;
  for(const d of db.rows(`SELECT result FROM p_doc WHERE tenant=? AND sealed=1 AND kind IN (${priceNoteKinds}) AND json_extract(result,'$.original')=?`,a.tenant,original)){
   const r=JSON.parse(d.result);adjustedTax=add(adjustedTax,r.calculation.taxMinor);
@@ -1366,9 +1377,37 @@ function pricedPurchaseReturnCalculation(db,a,original,previous,rows){
  const money=n=>String(Math.floor(n/100))+'.'+String(n%100).padStart(2,'0');
  const result=calculateReferenceReturn({lines:amounts.map(v=>({quantity:'1',unitPrice:money(v)})),wholeUnit:true,taxRateBps:a.taxRateBps,discount:'0',included:false});
  result.lines=result.lines.map((l,i)=>({...l,netRateMinor:round(BigInt(l.netMinor)*1000000n,BigInt(rows[i].quantityMicros)),unitMinor:round(BigInt(l.netMinor)*1000000n,BigInt(rows[i].quantityMicros))}));
+ if(!legacy)return result;
  OK(priorTax+result.taxMinor<=adjustedTax,'Return tax exceeds original tax; reconcile supplier rounding');
  if(rows.length===previous.calculation.lines.length&&rows.every(r=>r.alreadyReturnedMicros+r.quantityMicros===r.originalQuantity))OK(priorTax+result.taxMinor===adjustedTax,'Full return requires explicit supplier tax rounding reconciliation');
  return result;
+}
+// Same quantities and prices as before; only the halalas change, and only from
+// the second return on, on the return that completes the invoice, or where its
+// own rounding would exceed what is left. Shared with the POS preview.
+export function exactReturnCalculation(db,tenant,original,previous,old,rows,natural,priced=false){
+ const source=previous.calculation,lines=source.lines.map((l,i)=>({quantityMicros:quantityMicros(old.lines[i].quantity,false),returnedMicros:0,netMinor:l.netMinor,amountMinor:l.amountMinor,adjustedNetMinor:0,priorNetMinor:0,priorAmountMinor:0}));
+ let baseTaxMinor=source.taxMinor,priorTaxMinor=0,priorNetMinor=0,returned=false,adjusted=false;
+ for(const d of db.rows("SELECT d.result FROM p_return r JOIN p_doc d ON d.tenant=r.tenant AND d.id=r.id WHERE r.tenant=? AND r.original=? AND d.sealed=1",tenant,original)){
+  const r=JSON.parse(d.result);returned=true;priorTaxMinor+=Math.abs(r.calculation.taxMinor);priorNetMinor+=Math.abs(r.calculation.netMinor);
+  for(const [i,l] of r.returnLink.lines.entries()){const t=lines[l.originalLineIndex],c=r.calculation.lines[i];t.returnedMicros+=l.quantityMicros;t.priorNetMinor+=Math.abs(c.netMinor);t.priorAmountMinor+=Math.abs(c.amountMinor);}
+ }
+ for(const d of db.rows(`SELECT result FROM p_doc WHERE tenant=? AND sealed=1 AND kind IN (${priceNoteKinds}) AND json_extract(result,'$.original')=?`,tenant,original)){
+  const r=JSON.parse(d.result);adjusted=true;baseTaxMinor+=r.calculation.taxMinor;for(const l of r.adjustmentLines)lines[l.originalLineIndex].adjustedNetMinor+=l.netMinor;
+ }
+ const taken=new Map(rows.map(r=>[r.originalLineIndex,r.quantityMicros])),complete=lines.every((l,i)=>l.returnedMicros+(taken.get(i)??0)===l.quantityMicros);
+ const baseNetMinor=lines.reduce((n,l)=>n+l.netMinor+l.adjustedNetMinor,0);
+ if(!returned&&!complete&&natural.taxMinor<=baseTaxMinor&&(natural.netMinor<baseNetMinor||natural.taxMinor===baseTaxMinor)&&rows.every((r,i)=>{const l=lines[r.originalLineIndex],net=l.netMinor+l.adjustedNetMinor,own=natural.lines[i].netMinor;return r.quantityMicros===l.quantityMicros?own===net:own<=(adjusted||priced?net:openNet(l,natural.lines[i].amountMinor));}))return {calc:natural,adjusted};
+ const base={baseNetMinor,baseTaxMinor,priorNetMinor,priorTaxMinor};
+ let calc=natural;
+ if(!priced){
+  const s=returnShare({lines,rows,baseTaxMinor:source.taxMinor,priorTaxMinor,included:old.included});
+  calc={...natural,subtotalMinor:s.subtotalMinor,discountMinor:complete?source.discountMinor:natural.discountMinor,netMinor:s.netMinor,taxMinor:s.taxMinor,totalMinor:s.totalMinor,lines:natural.lines.map((l,i)=>({...l,...s.lines[i]}))};
+ }
+ // After price notes the tax follows the adjusted invoice. A return above the
+ // adjusted value is not a rounding matter and stays refused on posting.
+ if(priced||adjusted)calc=withTaxShare(calc,base).calc;
+ return JSON.stringify(calc)===JSON.stringify(natural)?{calc:natural,adjusted}:{calc,share:base,adjusted};
 }
 function postReferenceReturnLines(db,a,command){
  const {id:doc,date,original,lines}=command;
@@ -1408,8 +1447,9 @@ function postReferenceReturnLines(db,a,command){
    const n=db.rows("SELECT COALESCE(SUM(l.qty_micros),0) AS qty FROM p_return_line l JOIN p_return h ON h.tenant=l.tenant AND h.id=l.id WHERE h.tenant=? AND h.original=? AND l.line_idx=?",a.tenant,original,r.originalLineIndex)[0].qty;
    OK(Number.isSafeInteger(n)&&n+r.quantityMicros<=r.originalQuantity,"Return exceeds original line quantity");r.alreadyReturnedMicros=n;
   }
-  const calc=pricedPurchase?pricedPurchaseReturnCalculation(db,a,original,previous,rows):calculateReferenceReturn({lines:rows.map(r=>({quantity:r.quantity,unitPrice:r.unitPrice,wholeUnit:r.policy.wholeUnit})),wholeUnit:false,taxRateBps:a.taxRateBps,discount:old.discount,included:old.included});
-  OK(calc.netMinor>0&&calc.totalMinor>0&&(hasStockAdjustment||add(totals.total,calc.totalMinor)<=previous.calculation.totalMinor),"Return exceeds original value");
+  const natural=pricedPurchase?pricedPurchaseReturnCalculation(db,a,original,previous,rows,a.legacyRounding):calculateReferenceReturn({lines:rows.map(r=>({quantity:r.quantity,unitPrice:r.unitPrice,wholeUnit:r.policy.wholeUnit})),wholeUnit:false,taxRateBps:a.taxRateBps,discount:old.discount,included:old.included});
+  const {calc,share,adjusted}=a.legacyRounding?{calc:natural}:exactReturnCalculation(db,a.tenant,original,previous,old,rows,natural,pricedPurchase);
+  OK(calc.netMinor>0&&calc.totalMinor>0&&(hasStockAdjustment||adjusted||add(totals.total,calc.totalMinor)<=previous.calculation.totalMinor),"Return exceeds original value");
   const party=account(a,sales?"receivable":"payable"),vat=account(a,sales?"outputTax":"inputTax");
   const gl=[],stocks=[],stream=new Map();let stockValue=0,stockCommercial=0;
   for(const [idx,r] of rows.entries())if(r.policy.stock){
@@ -1432,7 +1472,7 @@ function postReferenceReturnLines(db,a,command){
    gl.push(line(party,calc.totalMinor,0));if(calc.taxMinor)gl.push(line(vat,0,calc.taxMinor));
   }
   const signed={subtotalMinor:-calc.subtotalMinor,discountMinor:0-calc.discountMinor,netMinor:-calc.netMinor,taxMinor:0-calc.taxMinor,totalMinor:-calc.totalMinor,lines:calc.lines.map(l=>({amountMinor:0-l.amountMinor,netMinor:0-l.netMinor,netRateMinor:l.netRateMinor,unitMinor:l.unitMinor}))};
-  const result={id:doc,kind,nativeType:source.kind,date,original,returnLink:{original,absoluteTotalMinor:calc.totalMinor,lines:rows.map(r=>({originalLineIndex:r.originalLineIndex,quantityMicros:r.quantityMicros}))},calculation:signed,gl,ple:{invoice:doc,account:party,amountMinor:-calc.totalMinor},stock:null};
+  const result={id:doc,kind,nativeType:source.kind,date,original,returnLink:{original,absoluteTotalMinor:calc.totalMinor,lines:rows.map(r=>({originalLineIndex:r.originalLineIndex,quantityMicros:r.quantityMicros}))},calculation:signed,gl,ple:{invoice:doc,account:party,amountMinor:-calc.totalMinor},stock:null,...(share?{taxShare:share}:{})};
   if(stocks.length)result.stocks=stocks;
   return persist(db,a,doc,kind,date,payload,result);
  });

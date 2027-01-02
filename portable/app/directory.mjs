@@ -33,6 +33,13 @@ function reserve(db,key,now,limit){
  db.run('DELETE FROM directory_limit WHERE hour<?',window-1);
  return true;
 }
+// Check every limit before counting: an attempt refused by one limit must not
+// use up another, or one blocked caller could exhaust the shared allowance.
+function reserveAll(db,limits,now){
+ const window=Math.floor(now/hour);
+ if(limits.some(([key,limit])=>(db.rows('SELECT n FROM directory_limit WHERE slot=?',key+':'+window)[0]?.n??0)>=limit))return false;
+ return limits.every(([key,limit])=>reserve(db,key,now,limit));
+}
 function sessionRecord(db,login,hash,now){
  db.run('DELETE FROM directory_session WHERE expires<=?',now);
  const active=db.rows('SELECT token_hash FROM directory_session WHERE login=? ORDER BY expires',login);
@@ -86,7 +93,7 @@ export async function signInWorkspace(db,input,now=Date.now(),enforceAdmission=f
  init(db);if(enforceAdmission)initializeEntitlements(db);ok(input&&Object.keys(input).every(k=>['login','key'].includes(k))&&validLogin(input.login)&&validKey(input.key),'Invalid account or access key');
  const login=input.login,keyHash=await digest(input.key),session=token(),hash=await digest(session);
  const result=db.transaction(()=>{
-  if(!reserve(db,'login-global',now,120)||!reserve(db,'login-'+login,now,12))return null;
+  if(!reserveAll(db,[['login-global',120],['login-'+login,12]],now))return null;
   const r=db.rows('SELECT login,tenant,role,key_hash,active FROM directory_user WHERE login=?',login)[0];
   const expected=r?.key_hash??'0'.repeat(64);
   let delta=0;for(let i=0;i<64;i++)delta|=expected.charCodeAt(i)^keyHash.charCodeAt(i);
@@ -104,7 +111,7 @@ export async function verifyPOSSupervisor(db,caller,input,now=Date.now()){
  init(db);ok(caller&&input&&Object.keys(input).length===2&&validLogin(input.login)&&validKey(input.key),'Permission denied');
  const hash=await digest(input.key);
  const approvedActor=db.transaction(()=>{
-  if(!reserve(db,'pos-approval-global',now,120)||!reserve(db,'pos-approval-caller-'+caller.login,now,12)||!reserve(db,'pos-approval-target-'+input.login,now,12))return null;
+  if(!reserveAll(db,[['pos-approval-global',120],['pos-approval-caller-'+caller.login,12],['pos-approval-target-'+input.login,12]],now))return null;
   const r=db.rows('SELECT login,tenant,role,key_hash,active FROM directory_user WHERE login=?',input.login)[0],expected=r?.key_hash??'0'.repeat(64);
   let diff=0;for(let i=0;i<64;i++)diff|=expected.charCodeAt(i)^hash.charCodeAt(i);
   if(diff!==0||r?.active!==1||r.tenant!==caller.tenant||!['owner','accountant'].includes(r.role))return null;

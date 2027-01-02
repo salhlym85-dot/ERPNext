@@ -59,9 +59,9 @@ function calculateReferenceDocument({lines,wholeUnit,taxRateBps,discount,include
   const netRate=roundLegacy(net*r.q.d,r.q.n);
   return {amountMinor:safe(r.gross),netMinor:safe(net),netRateMinor:safe(netRate),unitMinor:safe(r.rate)};
  });
- const tax=roundLegacy(target*bp,10000n,negativeAmounts),grand=target+tax;
- // Native inclusive differences that require a rounding adjustment are
- // intentionally outside this initial posting contract.
- guard(!included||grand===subtotal,"Inclusive rounding adjustment requires native contract");
+ // The agreed tax-inclusive price is never changed. Where net plus rounded tax
+ // misses it by one halala, that halala belongs to the tax (owner's decision;
+ // native ERPNext posts it to a separate rounding account).
+ const tax=included?subtotal-target:roundLegacy(target*bp,10000n,negativeAmounts),grand=target+tax;
  return {subtotalMinor:safe(subtotal),discountMinor:safe(discountMinor),netMinor:safe(target),taxMinor:safe(tax),totalMinor:safe(grand),lines:output};
 }

@@ -16,9 +16,13 @@ output tax; sales debit increases them. The note has its own PLE source,
 which can be allocated or refunded using the existing exact settlement
 engine. There is no stock or COGS change. Amount caps account for previous
 notes and actual returns; later physical returns cannot exceed adjusted
-consideration or tax. Each note calculates its own VAT, and a rounding
-remainder that would leave a cancelled net with nonzero VAT is refused for
-reconciliation; an artificial rate is not used. Notes for service purchases
+consideration or tax. No rounding difference may remain: a credit note takes
+its proportion of the VAT still on the invoice, a return or cancellation its
+cumulative share, and the document that closes the invoice takes exactly what
+is left. In a tax-inclusive invoice the agreed price is fixed and a one-halala
+difference belongs to the VAT. Documents whose share differs from their own
+rounding carry `taxShare` evidence; archives posted before this rule restore
+with their original amounts. Notes for service purchases
 use AP, expense and input tax. Stocked purchase value adjustment is not
 enabled because revaluation / sold-stock COGS attribution requires a
 separate verified valuation contract and is not an ordinary expense.
@@ -40,7 +44,7 @@ Physical stock deliveries, reservations, delivered-quantity billing,
 financial cancellation, and actual physical return use the existing
 whole-unit FIFO and fulfillment engines; they affect inventory only at
 the physical step, not the separate bill. Separate physical fulfillment
-currently supports whole-unit stock orders. Sales delivery billing includes discounted and tax-inclusive source orders via an exact allocated net consideration witness, recalculating VAT on each independently issued bill, preserving the remaining contractual value after cancellation and replacement, and keeping stock movement separate. Purchase stock receipt valuation remains on its original bounded contract. Mixed material/service orders combine this physical workflow with independently bounded service milestones. Contract amendments beyond price adjustment, cancellation or explicit new order require separate workflow. Archive v39 identifies discounted/inclusive partial sales fulfillment. The printed average net unit rate is labeled rounded; line net amounts are authoritative.
+currently supports whole-unit stock orders. Sales delivery billing includes discounted and tax-inclusive source orders via an exact allocated net consideration witness, giving each bill its cumulative share of the order VAT so that all bills together equal the order exactly, preserving the remaining contractual value after cancellation and replacement, and keeping stock movement separate. Purchase stock receipt valuation remains on its original bounded contract. Mixed material/service orders combine this physical workflow with independently bounded service milestones. Contract amendments beyond price adjustment, cancellation or explicit new order require separate workflow. Archive v39 identifies discounted/inclusive partial sales fulfillment. The printed average net unit rate is labeled rounded; line net amounts are authoritative.
 
 ## Evidence and security
 Unit proofs in service-progress.test.mjs and price-adjustment-note.test.mjs

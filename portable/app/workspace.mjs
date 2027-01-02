@@ -33,6 +33,7 @@ import {initializeContactProfiles,contactProfile,reviseContactProfile,restoreCon
 import {initializeFiscalPeriods,fiscalState,activateFiscalPeriod,validateFiscalHistory,previewFiscalClose,closeFiscalPeriod,verifyFiscalClosures,fiscalOpeningBalances} from './fiscal-period-engine.mjs';
 import {initializeArchiveCapacity,beginCapacityImport,endCapacityImport} from './archive-capacity.mjs';
 import {captureStreamSnapshot} from './archive-stream-snapshot.mjs';
+import {ARCHIVE_TABLE_ROWS,StagedRows,rowAt,keyedRows,groupedRows} from './archive-replay-rows.mjs';
 import {initializeServiceBranches,postServiceBranchDocument,insertServiceBranch,serviceBranch} from './service-branch-engine.mjs';
 import {scopedBranch,branchScopedReadStore,branchScopeAllows,businessDocumentBranches,warehouseAllowedByBranch,cartBranches,posDocumentBranches,branchNoticeAllowed} from './branch-scope.mjs';
 import {initializeBranches,registerBranch,reviseBranch,createBranchWarehouse,branchDirectory,HARD_BRANCH_LIMIT} from './branch-engine.mjs';
@@ -133,6 +134,13 @@ const s=[
   "CREATE TRIGGER IF NOT EXISTS "+t+"_update BEFORE UPDATE ON "+t+" BEGIN SELECT RAISE(ABORT,'Immutable workspace record'); END",
   "CREATE TRIGGER IF NOT EXISTS "+t+"_delete BEFORE DELETE ON "+t+" BEGIN SELECT RAISE(ABORT,'Immutable workspace record'); END"])
 ];
+// Posting a document looks up its earlier bills, credits, returns, reversals and
+// reservations. Without these keys every posting reads all documents.
+function initializePostingLookups(db){
+ for(const [name,column,path] of [['next_doc_billing_order','payload','$.command.billingOrder'],['next_doc_credit_order','payload','$.creditOrder'],['next_doc_return_against','payload','$.command.returnAgainst'],['next_doc_original','result','$.original']]){const key=`json_extract(${column},'${path}')`;db.run(`CREATE INDEX IF NOT EXISTS ${name} ON p_doc(tenant,${key}) WHERE ${key} IS NOT NULL`);}
+ db.run('CREATE INDEX IF NOT EXISTS next_reservation_order ON w_reservation(tenant,order_id,date)');
+ db.run('CREATE INDEX IF NOT EXISTS next_reservation_year ON w_reservation(tenant,substr(date,1,4))');
+}
 export function initializeWorkspace(db){
  initializePosting(db);initializeAccounting(db);initializeAccountTree(db);initializeReportingPolicy(db);initializeBank(db);initializeBankBalances(db);initializeExpenses(db);initializeHR(db);initializeAttendance(db);initializePayroll(db);initializePayrollView(db);initializeClaims(db);initializeAssets(db);initializeAssetProfiles(db);initializeAccountingView(db);initializePaymentView(db);initializeProjects(db);initializeProjectTime(db);initializeRentals(db);initializeManufacturing(db);initializePOS(db);initializePOSCarts(db);initializeSettings(db);initializeNotifications(db);initializeAlerts(db);initializeCollaboration(db);
  db.transaction(()=>{
@@ -147,7 +155,7 @@ export function initializeWorkspace(db){
   // Add chart only for previously configured workspaces on migration.
   // The static source-document account labels/rows remain unmodified.
   for(const row of db.rows('SELECT tenant FROM w_company c WHERE NOT EXISTS(SELECT 1 FROM g_account g WHERE g.tenant=c.tenant)'))seedAccountingChart(nested(db),{tenant:row.tenant,login:'system-migration',capabilities:['chart:admin']});
- });initializeBranches(db);initializeServiceBranches(db);initializeFiscalPeriods(db);initializeContactProfiles(db);initializeConfirmations(db);initializeExpenseAttachments(db);initializeHRRecords(db);initializeLeave(db);initializeLeavePolicy(db);initializePOSCatalog(db);initializeFinancialBudgets(db);initializePaymentTerms(db);initializeHROrganization(db);initializeClaimBatches(db);initializeCommercialReadIndex(db);initializeContactReadIndex(db);initializeContactStatementIndex(db);initializeInventoryReadIndex(db);initializeArchiveCapacity(db,RESTORE_TABLES);
+ });initializeBranches(db);initializeServiceBranches(db);initializeFiscalPeriods(db);initializeContactProfiles(db);initializeConfirmations(db);initializeExpenseAttachments(db);initializeHRRecords(db);initializeLeave(db);initializeLeavePolicy(db);initializePOSCatalog(db);initializeFinancialBudgets(db);initializePaymentTerms(db);initializeHROrganization(db);initializeClaimBatches(db);initializeCommercialReadIndex(db);initializeContactReadIndex(db);initializeContactStatementIndex(db);initializeInventoryReadIndex(db);initializePostingLookups(db);initializeArchiveCapacity(db,RESTORE_TABLES);
 }
 function audit(db,a,action,entity){const seq=(db.rows('SELECT MAX(seq) n FROM w_audit WHERE tenant=?',a.tenant)[0]?.n??0)+1;db.run('INSERT INTO w_audit VALUES(?,?,?,?,?,?)',a.tenant,seq,a.login,action,entity,isoNow());}
 function company(db,a,required=true){const c=db.rows('SELECT * FROM w_company WHERE tenant=?',a.tenant)[0];if(required)ok(c,'Complete company setup first');return c??null;}
@@ -531,6 +539,14 @@ function serviceProgressPlan(db,a,order,v,c){
  const display=plan.lines.map((l,i)=>({...stripBillingUnit(shown[l.lineIndex]),quantity:'1',unitPrice:plan.invoiceLines[i].unitPrice,orderLineIndex:l.lineIndex,progressReference:v.reference,uom:'Milestone'}));
  return {plan,display};
 }
+// Bills, cancellations and milestone invoices of one order so far. Their tax is
+// shared from the order, so the last bill closes the agreed total exactly.
+function orderTaxBase(db,a,order){
+ const calc=JSON.parse(order.calculation_json),used=db.rows("SELECT COALESCE(SUM(json_extract(d.result,'$.calculation.netMinor')),0) net,COALESCE(SUM(json_extract(d.result,'$.calculation.taxMinor')),0) tax FROM (SELECT doc id FROM w_fulfillment WHERE tenant=? AND order_id=? AND event='Bill' UNION ALL SELECT doc FROM w_fulfillment_credit WHERE tenant=? AND order_id=? UNION ALL SELECT invoice FROM w_service_progress WHERE tenant=? AND order_id=?) x JOIN p_doc d ON d.tenant=? AND d.id=x.id AND d.sealed=1",a.tenant,order.id,a.tenant,order.id,a.tenant,order.id,a.tenant)[0];
+ return {baseNetMinor:calc.netMinor,baseTaxMinor:calc.taxMinor,priorNetMinor:used.net,priorTaxMinor:Math.max(0,used.tax)};
+}
+// Archived documents posted before exact shares keep the amounts they had.
+const archivedShare=d=>!!JSON.parse(d.result).taxShare;
 function saveServiceProgress(db,a,id,order,v,p){db.run('INSERT INTO w_service_progress VALUES(?,?,?,?,?,?,?)',a.tenant,id,order.id,v.date,v.requestId,v.reference,canonical({lines:p.lines,netMinor:p.netMinor,remaining:p.remaining}));}
 export function issueServiceProgress(db,a,v,purchase=false){
  need(a,purchase?'purchasing':'sales');serviceProgressInput(v);
@@ -539,7 +555,7 @@ export function issueServiceProgress(db,a,v,purchase=false){
   const c=company(db,a),alloc=allocate(db,a,v.requestId,v,purchase?'PI':'SI',v.date);
   if(alloc.prior){const row=db.rows('SELECT g.order_id,d.result FROM w_service_progress g JOIN p_doc d ON d.tenant=g.tenant AND d.id=g.invoice WHERE g.tenant=? AND g.invoice=? AND d.sealed=1',a.tenant,alloc.id)[0];ok(row?.order_id===v.order,'Document ID conflict');return {...JSON.parse(row.result),replayed:true};}
   const {plan,display}=serviceProgressPlan(db,a,order,v,c);
-  const result=postReferenceInvoice(nested(db),authority(db,a,c),{id:alloc.id,kind:purchase?'Purchase Invoice':'Sales Invoice',date:v.date,lines:plan.invoiceLines,discount:'0',included:false});
+  const result=postReferenceInvoice(nested(db),{...authority(db,a,c),taxBase:orderTaxBase(db,a,order)},{id:alloc.id,kind:purchase?'Purchase Invoice':'Sales Invoice',date:v.date,lines:plan.invoiceLines,discount:'0',included:false});
   ok(result.calculation.netMinor===plan.netMinor&&!result.stocks?.length&&!result.stock,'Invalid service progress invoice');
   record(db,a,v.requestId,alloc,JSON.parse(order.party_json),c,display,'progress.post');
   saveServiceProgress(db,a,alloc.id,order,v,plan);return result;
@@ -571,6 +587,8 @@ function reservationSum(db,a,where,args){
  return db.rows("SELECT COALESCE(SUM(CAST(json_extract(l.value,'$.change') AS INTEGER)),0) qty FROM w_reservation r,json_each(r.result,'$.lines') l WHERE r.tenant=? "+where,a.tenant,...args)[0].qty;
 }
 function totalReserved(db,a,item,warehouse,order=null){
+ // The running total is written by the same transaction as each reservation event.
+ if(order===null&&db.rows('SELECT complete FROM w_inventory_reserved_sync WHERE tenant=?',a.tenant)[0]?.complete)return db.rows('SELECT qty FROM w_inventory_reserved WHERE tenant=? AND item=? AND warehouse=?',a.tenant,item,warehouse)[0]?.qty??0;
  return reservationSum(db,a,"AND json_extract(l.value,'$.item')=? AND json_extract(l.value,'$.warehouse')=?"+(order===null?'':' AND r.order_id=?'),order===null?[item,warehouse]:[item,warehouse,order]);
 }
 function lineReserved(db,a,order,index){return reservationSum(db,a,"AND r.order_id=? AND json_extract(l.value,'$.lineIndex')=?",[order,index]);}
@@ -735,7 +753,7 @@ export function issueFulfillment(db,a,v){
    const f=db.rows('SELECT * FROM w_fulfillment WHERE tenant=? AND doc=?',a.tenant,alloc.id)[0],d=db.rows('SELECT result,kind FROM p_doc WHERE tenant=? AND id=? AND sealed=1',a.tenant,alloc.id)[0];
    ok(f?.order_id===order.id&&f.event===v.event&&d?.kind===kind,'Document ID conflict');return visibleFulfillmentResult(a,{...JSON.parse(d.result),replayed:true});
   }
-  const p=fulfillmentPlan(db,a,c,order,v),auth=fulfillmentAuthority(db,a,c,order);
+  const p=fulfillmentPlan(db,a,c,order,v),auth={...fulfillmentAuthority(db,a,c,order),...(v.event==='Bill'?{taxBase:orderTaxBase(db,a,order)}:{})};
   let consumed=[];
   if(v.event==='Deliver'){
    reservationDate(db,a,order,v.date);
@@ -1165,6 +1183,9 @@ export function invoiceWorkspaceRental(db,a,v){
   const prior=rentalProgressReplay(db,auth,v);if(prior)return prior;
   if(Object.hasOwn(v,'through')||rentalProgressHistory(db,auth,v.contract).length){
    const evidence=rentalProgressEvidence(db,auth,v),command=rentalProgressCommand(db,auth,v);
+   // A credited earlier period needs an explicit correction, as the contract view
+   // already reports. Checked on issue only, so older archives stay restorable.
+   if(evidence.periodKind==='Final')ok(!db.rows('SELECT 1 FROM r_progress r JOIN p_return p ON p.tenant=r.tenant AND p.original=r.id JOIN p_return_line l ON l.tenant=p.tenant AND l.id=p.id WHERE r.tenant=? AND r.contract=? AND l.qty_micros>0 LIMIT 1',a.tenant,v.contract).length,'Credited rental quantity requires authorized correction');
    ok(!db.rows('SELECT 1 FROM w_request WHERE tenant=? AND request=?',a.tenant,command.requestId).length,'Rental progress invoice request already used');
    const result=issueInvoice(nested(db),a,command,null,true);
    if(evidence.project){
@@ -1895,20 +1916,27 @@ function assertPartySnapshot(r,tenant){
  ok(allKeys(r,['tenant','code','kind','name','vat','city'])&&r.tenant===tenant&&['Customer','Supplier'].includes(r.kind),'Invalid contact snapshot');
  code(r.code);text(r.name);taxId(r.vat);optional(r.city);
 }
+const restoreColumns=new WeakMap();
 function insertRow(db,table,row){
- const cols=db.rows('PRAGMA table_info('+table+')').map(r=>r.name);
+ let known=restoreColumns.get(db);if(!known)restoreColumns.set(db,known=new Map());let cols=known.get(table);if(!cols)known.set(table,cols=db.rows('PRAGMA table_info('+table+')').map(r=>r.name));
  ok(allKeys(row,cols),'Invalid archive table columns');
  db.run('INSERT INTO '+table+' ('+cols.join(',')+') VALUES ('+cols.map(()=>'?').join(',')+')',...cols.map(k=>row[k]));
 }
 const restoreAllocate=(db,a,req,v,series,date)=>allocate(db,a,req,v,series,date,true);
+// The replay is one ordered sequence of checks and postings. Each yield is a
+// point where a caller may pause it; the yielded number is an approximate
+// work weight. Nothing is usable until the sequence returns its result.
 export function restoreWorkspace(db,a,archive){
+ return db.transaction(()=>{const steps=restoreWorkspaceSteps(db,a,archive);for(;;){const r=steps.next();if(r.done)return r.value;}});
+}
+export function* restoreWorkspaceSteps(db,a,archive){
  need(a,'backup');
  ok(allKeys(archive,['format','schemaVersion','tenant','exportedAt','data'])&&archive.format==='NEXT-workspace-export-v1'&&[3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,61,62,63,64,65,66,67,68,69,70,71,72,73].includes(archive.schemaVersion)&&/^WS-[a-f0-9-]{36}$/.test(archive.tenant)&&validTime(archive.exportedAt)&&allKeys(archive.data,archiveRestoreTables(archive.schemaVersion)),'Invalid workspace archive');
  requireExpenseArchiveProof(archive);
  const src=archive.tenant,data={...(archive.schemaVersion<73?{r_progress:[]}:{}),...(archive.schemaVersion<71?{a_asset_profile:[]}:{}),...(archive.schemaVersion<70?{x_project_milestone:[]}:{}),...(archive.schemaVersion<69?{x_task_dependency:[]}:{}),...(archive.schemaVersion<68?{h_claim_batch:[]}:{}),...(archive.schemaVersion<67?{h_org_event:[]}:{}),...(archive.schemaVersion<66?{p_terms_event:[]}:{}),...(archive.schemaVersion<65?{g_budget_event:[]}:{}),...(archive.schemaVersion<63?{ps_catalog_event:[]}:{}),...(archive.schemaVersion<60?{x_project_revision:[],x_task_revision:[]}:{}),...(archive.schemaVersion<59?{h_payroll_approval:[]}:{}),...(archive.schemaVersion<58?{h_payroll_payment_reversal:[]}:{}),...(archive.schemaVersion<57?{h_leave_category:[],h_leave_quota:[]}:{}),...(archive.schemaVersion<55?{h_compensation_correction:[]}:{}),...(archive.schemaVersion<54?{h_leave_request:[],h_leave_decision:[],h_leave_day:[],h_leave_revoke:[]}:{}),...(archive.schemaVersion<53?{h_profile_correction:[]}:{}),...(archive.schemaVersion<52?{h_employee_record:[],h_employee_attachment:[]}:{}),...(archive.schemaVersion<51?{e_attachment:[]}:{}),...(archive.schemaVersion<50?{h_claim_payment_reversal:[]}:{}),...(archive.schemaVersion<48?{b_balance_event:[]}:{}),...(archive.schemaVersion<47?{g_report_event:[]}:{}),...(archive.schemaVersion<46?{g_group_event:[],g_group_assignment:[]}:{}),...(archive.schemaVersion<44?{ps_settlement:[]}:{}),...(archive.schemaVersion<37?{w_service_progress:[]}:{}),...(archive.schemaVersion<35?{w_confirmation:[],w_confirmation_response:[]}:{}),...(archive.schemaVersion<34?{w_party_profile:[]}:{}),...(archive.schemaVersion<33?{w_fiscal_period:[],w_fiscal_event:[]}:{}),...(archive.schemaVersion<32?{w_service_branch:[]}:{}),...(archive.schemaVersion<31?Object.fromEntries(BRANCH_TABLES.map(t=>[t,[]])):{}),...(archive.schemaVersion<30?Object.fromEntries(COLLAB_TABLES.map(t=>[t,[]])):{}),...(archive.schemaVersion<29?{ps_drawer:[]}:{}),...(archive.schemaVersion<28?Object.fromEntries(CART_TABLES.map(t=>[t,[]])):{}),...(archive.schemaVersion<27?Object.fromEntries(POS_TABLES.map(t=>[t,[]])):{}),...(archive.schemaVersion<26?Object.fromEntries(MANUFACTURING_TABLES.map(t=>[t,[]])):{}),...(archive.schemaVersion<25?Object.fromEntries(RENTAL_TABLES.map(t=>[t,[]])):{}),...(archive.schemaVersion<24?Object.fromEntries(TIME_TABLES.map(t=>[t,[]])):{}),...(archive.schemaVersion<23?Object.fromEntries(PROJECT_TABLES.map(t=>[t,[]])):{}),...(archive.schemaVersion<22?Object.fromEntries(ASSET_TABLES.map(t=>[t,[]])):{}),...(archive.schemaVersion<21?Object.fromEntries(CLAIM_TABLES.map(t=>[t,[]])):{}),...(archive.schemaVersion<20?Object.fromEntries(PAYROLL_TABLES.map(t=>[t,[]])):{}),...(archive.schemaVersion<19?{h_day:[]}:{}),...(archive.schemaVersion<18?{h_employee:[],h_profile:[],h_compensation:[]}:{}),...(archive.schemaVersion<17?{e_expense:[],e_reversal:[]}:{}),...(archive.schemaVersion<14?{b_statement:[],b_event:[],b_line:[]}:{}),...(archive.schemaVersion<12?{w_fulfillment_return:[]}:{}),...(archive.schemaVersion<11?{w_fulfillment_credit:[]}:{}),...(archive.schemaVersion<10?{w_fulfillment:[]}:{}),...(archive.schemaVersion<9?{w_reservation:[]}:{}),...(archive.schemaVersion<8?{w_count:[]}:{}),...(archive.schemaVersion<5?{g_account:[],g_journal:[],g_line:[],g_sequence:[]}:{}),...(archive.schemaVersion===3?{w_trade:[],w_trade_seq:[],w_trade_link:[]}:{}),...archive.data};
  ok(data.w_company.length===1,'Invalid archive workspace size');
  for(const t of RESTORE_TABLES){
-  const rows=data[t];ok(Array.isArray(rows)&&rows.length<=100000&&rows.every(r=>r&&typeof r==='object'&&!Array.isArray(r)&&r.tenant===src),'Invalid archive tenant or table');
+  const rows=data[t];if(rows instanceof StagedRows){ok(rows.table===t&&rows.length<=ARCHIVE_TABLE_ROWS,'Invalid archive tenant or table');continue;}ok(Array.isArray(rows)&&rows.length<=ARCHIVE_TABLE_ROWS&&rows.every(r=>r&&typeof r==='object'&&!Array.isArray(r)&&r.tenant===src),'Invalid archive tenant or table');
  }
  if(archive.schemaVersion<72)ok(!data.r_contract.some(r=>Object.hasOwn(JSON.parse(r.input),'billingUnit'))&&!data.r_event.some(r=>Object.hasOwn(JSON.parse(r.input),'actualQuantity'))&&!data.r_invoice.some(r=>Object.hasOwn(JSON.parse(r.result),'billingUnit')),'Measured rentals require archive v72');
  if(archive.schemaVersion<64)ok(data.ps_cart_rev.every(r=>!Object.hasOwn(JSON.parse(r.input),'table')),'POS table moves require archive v64');
@@ -1927,10 +1955,22 @@ export function restoreWorkspace(db,a,archive){
   ok(data.p_doc.every(d=>{if(d.kind!=='Purchase Invoice'||!stockDocs.has(d.id))return true;const c=JSON.parse(d.payload).command;return !Array.isArray(c.lines)||(!c.included&&JSON.parse(d.result).calculation.discountMinor===0);}), 'Priced direct procurement requires archive v41');
  }
  const mapped=(r)=>({...r,tenant:a.tenant});
- const c=data.w_company[0];assertCompanySnapshot(c,src);
- return db.transaction(()=>{
+ const c=[...data.w_company][0];assertCompanySnapshot(c,src);
+ // Lookups by key instead of scanning a table for every replayed event.
+ const indexes=new Map(),index=(name,make)=>{if(!indexes.has(name))indexes.set(name,make());return indexes.get(name);};
+ const byId=t=>index(t+'.id',()=>keyedRows(data[t],r=>r.id)),byKey=(t,k)=>index(t+'.'+k,()=>keyedRows(data[t],r=>r[k])),byRow=(t,name,key)=>index(t+'~'+name,()=>keyedRows(data[t],key)),rowsBy=(t,k)=>index(t+'*'+k,()=>groupedRows(data[t],r=>r[k])),keySet=(t,k)=>index(t+'#'+k,()=>new Set(data[t].map(r=>r[k])));
+ // Policy and evidence helpers of other modules take complete plain arrays.
+ const whole=t=>data[t] instanceof StagedRows?[...data[t]]:data[t];
+ // Staged tables are compared one primary key at a time. Stage uniqueness plus
+ // equal counts makes this the same complete equality as comparing all rows.
+ function* parity(t,message){
+  if(!(data[t] instanceof StagedRows)){ok(sameRows(db.rows('SELECT * FROM '+t+' WHERE tenant=?',a.tenant),data[t].map(mapped)),message);yield data[t].length/50;return;}
+  ok(db.rows('SELECT COUNT(*) n FROM '+t+' WHERE tenant=?',a.tenant)[0].n===data[t].length,message);
+  const pk=db.rows('PRAGMA table_info('+t+')').filter(r=>r.pk>0).sort((x,y)=>x.pk-y.pk).map(r=>r.name),sql='SELECT * FROM '+t+' WHERE '+pk.map(k=>k+'=?').join(' AND ');
+  for(const r of data[t]){const want=mapped(r),actual=db.rows(sql,...pk.map(k=>want[k]))[0];ok(actual&&same(actual,want),message);yield .05;}
+ }
   for(const t of RESTORE_TABLES)ok(!db.rows('SELECT 1 FROM '+t+' WHERE tenant=? LIMIT 1',a.tenant).length,'Workspace must be empty for recovery');
-  for(const t of RESTORE_TABLES){const cols=db.rows('PRAGMA table_info('+t+')').map(r=>r.name);ok(data[t].every(r=>allKeys(r,cols)),'Invalid archive table columns');}
+  for(const t of RESTORE_TABLES){const cols=db.rows('PRAGMA table_info('+t+')').map(r=>r.name);ok(data[t] instanceof StagedRows||data[t].every(r=>allKeys(r,cols)),'Invalid archive table columns');}
   beginCapacityImport(db,a);insertRow(db,'w_company',mapped(c));
   for(const r of data.w_warehouse){code(r.code);text(r.name);insertRow(db,'w_warehouse',mapped(r));}
   ok(data.w_warehouse.some(r=>r.code==='MAIN'),'Missing primary warehouse');
@@ -1944,8 +1984,12 @@ export function restoreWorkspace(db,a,archive){
   const actions=['company.create','company.update','warehouse.save','party.save','party.profile','confirmation.create','confirmation.response','item.save','invoice.post','receipt.post','supplier.payment','return.post','price-note.post','progress.post','backup.restore','trade.create','trade.invoice','account.create','account.group','account.assign','account.reporting','account.budget','payment.terms','journal.post','stock.post','stock.count','reservation.post','reservation.consume','account.clearing','fulfillment.post','fulfillment.bill','fulfillment.credit','fulfillment.return','payment.allocate','credit.allocate','credit.refund','advance.post','payment.reverse','bank.import','bank.allocate','bank.release','bank.balance','expense.post','expense.reverse','expense.attachment','hr.hire','hr.profile','hr.profile-correction','hr.compensation','hr.compensation-correction','hr.attendance','hr.record','hr.organization','hr.attachment','hr.leave.submit','hr.leave.decision','hr.leave.revoke','hr.leave-category','hr.leave-quota','payroll.run','payroll.approval','payroll.payment','payroll.payment-reverse','payroll.void','claim.submit','claim.decision','claim.batch','claim.payment','claim.payment-reverse','claim.void','asset.register','asset.depreciate','asset.dispose','asset.profile','project.create','project.revise','project.status','project.milestone','project.assign','project.release','task.create','task.revise','task.status','task.dependency','time.record','time.void','rental.unit','rental.book','rental.event','rental.invoice','rental.progress','manufacturing.bom','manufacturing.order','manufacturing.complete','manufacturing.cancel','pos.catalog','pos.terminal','pos.price','pos.open','pos.sale','pos.refund','pos.close','pos.table','pos.cart','pos.cart.revise','pos.cart.cancel','pos.cart.checkout','pos.kitchen','pos.drawer','pos.settlement','settings.save','message.send','message.mark','note.create','note.revise','notice.mark','notice.emit','alert.observe','branch.create','branch.revise','branch.warehouse','branch.trade','branch.document','fiscal.period'];
   ok(auditRows.length>0&&auditRows[0].action==='company.create','Invalid archive audit history');
   for(let i=0;i<auditRows.length;i++){const r=auditRows[i];ok(r.seq===i+1&&actions.includes(r.action)&&typeof r.actor==='string'&&r.actor.length>0&&r.actor.length<=120&&typeof r.entity==='string'&&r.entity.length>0&&r.entity.length<=256&&validTime(r.created),'Invalid archive audit sequence');}
-  restoreContactProfiles(db,a,data.w_party_profile,data.w_party,auditRows,src);
-  const fiscal=validateFiscalHistory(data.w_fiscal_period,data.w_fiscal_event,auditRows,c,src);
+  const eventIndex=new Map();for(const e of auditRows){const k=e.action+'\0'+e.entity;if(!eventIndex.has(k))eventIndex.set(k,e);}
+  const eventFor=(action,id)=>eventIndex.get(action+'\0'+id);
+  const partyKeys=new Set(data.w_party.map(p=>p.kind+'\0'+p.code));
+  yield 1;
+  restoreContactProfiles(db,a,whole('w_party_profile'),whole('w_party'),auditRows,src);
+  const fiscal=validateFiscalHistory(whole('w_fiscal_period'),whole('w_fiscal_event'),auditRows,c,src);
   const periodCompany=(date,seq=null)=>{if(!fiscal.registered)return mapped(c);const p=fiscal.periodFor(date,seq);return {...mapped(c),open_from:p.open_from,open_to:p.open_to};};
   for(const t of FISCAL_TABLES){for(const row of data[t])insertRow(db,t,mapped(row));}
   const events=auditRows.filter(r=>['invoice.post','receipt.post','supplier.payment','return.post','price-note.post','progress.post','stock.post','fulfillment.post','fulfillment.bill','fulfillment.credit','fulfillment.return','payment.allocate','credit.allocate','credit.refund','advance.post','payment.reverse'].includes(r.action));
@@ -1956,31 +2000,31 @@ export function restoreWorkspace(db,a,archive){
   const coreCodes=new Set(CORE_CHART.map(x=>x[0]));
   const custom=data.g_account.filter(r=>!coreCodes.has(r.code));
   ok(customEvents.length===custom.length&&new Set(customEvents.map(e=>e.entity)).size===custom.length,'Invalid account archive audit history');
-  for(const e of customEvents){
+  for(const e of customEvents){yield 1;
    const row=custom.find(r=>r.code===e.entity);ok(row&&row.active===1,'Invalid custom account archive');
    if(e.action==='account.clearing'){const clearing=ensureReceiptClearingAccount(nested(db),chartAuthority);ok(clearing.created&&clearing.code===row.code,'Invalid archived receipt clearing account');}
    else addAccountingAccount(nested(db),chartAuthority,{code:row.code,name:row.name,root:row.root,control:row.control});
   }
-  if(archive.schemaVersion>=5)ok(sameRows(db.rows('SELECT * FROM g_account WHERE tenant=?',a.tenant),data.g_account.map(mapped)),'Invalid archived chart');
+  if(archive.schemaVersion>=5)yield* parity('g_account','Invalid archived chart');
   ok(journalEvents.length===data.g_journal.length&&new Set(journalEvents.map(e=>e.entity)).size===journalEvents.length,'Invalid journal archive audit history');
-  for(const e of journalEvents){
-   const row=data.g_journal.find(r=>r.id===e.entity);ok(row&&row.sealed===1&&row.actor===e.actor&&validTime(row.created),'Invalid archived journal');
+  for(const e of journalEvents){yield 1;
+   const row=byId('g_journal').get(e.entity);ok(row&&row.sealed===1&&row.actor===e.actor&&validTime(row.created),'Invalid archived journal');
    const v=JSON.parse(row.payload);
    if(v.kind==='Opening Balance')ok(!events.some(x=>x.seq<e.seq),'Invalid archived opening chronology');
    const isClosing=fiscal.closingJournalIds.has(row.id);const j=postGeneralJournal(nested(db),{...chartAuthority,...accountingAuthority(a,periodCompany(v.date,isClosing?null:e.seq)),capabilities:[...chartAuthority.capabilities,...(isClosing?['fiscal:close']:[])],login:row.actor},v,row.created);
    ok(j.id===row.id&&!j.replayed,'Invalid archived journal number');
    for(const l of j.lines){const customEvent=customEvents.find(x=>x.entity===l.account);ok(!customEvent||customEvent.seq<e.seq,'Invalid archived account chronology');}
   }
-  for(const t of ['g_journal','g_line','g_sequence'])ok(sameRows(db.rows('SELECT * FROM '+t+' WHERE tenant=?',a.tenant),data[t].map(mapped)),'Invalid accounting archive parity: '+t);
+  for(const t of ['g_journal','g_line','g_sequence'])yield* parity(t,'Invalid accounting archive parity: '+t);
   const commercialEvents=auditRows.filter(r=>r.action==='trade.create');
   ok(commercialEvents.length===data.w_trade.length&&new Set(commercialEvents.map(r=>r.entity)).size===commercialEvents.length,'Invalid commercial audit history');
-  const tradeMap=new Map(data.w_trade.map(r=>[r.id,r]));ok(tradeMap.size===commercialEvents.length,'Invalid commercial archive rows');
-  for(const e of commercialEvents){
+  const tradeMap=byId('w_trade');ok(tradeMap.size===commercialEvents.length,'Invalid commercial archive rows');
+  for(const e of commercialEvents){yield 1;
    const row=tradeMap.get(e.entity);ok(row&&row.actor===e.actor&&validTime(row.created),'Invalid commercial record');
    const v=JSON.parse(row.request_json),party=JSON.parse(row.party_json),snapshot=JSON.parse(row.company_json),display=JSON.parse(row.lines_json);
    ok(row.request_json===canonical(v)&&row.request_id===v.requestId&&row.kind===v.kind&&row.date===v.date&&row.original===v.original,'Invalid commercial request');
    assertCompanySnapshot(snapshot,src);assertPartySnapshot(party,src);
-   ok(party.code===v.party&&party.kind===(v.kind==='Purchase Order'?'Supplier':'Customer')&&data.w_party.some(p=>p.code===party.code&&p.kind===party.kind),'Invalid commercial party snapshot');
+   ok(party.code===v.party&&party.kind===(v.kind==='Purchase Order'?'Supplier':'Customer')&&partyKeys.has(party.kind+'\0'+party.code),'Invalid commercial party snapshot');
    // Commercial records may predate a policy change before the first
    // invoice, so re-evaluate using their own historical tax/period snapshot.
    const tradePeriod=fiscal.registered&&!fiscal.beforeRegistry(e.seq)?periodCompany(v.date,e.seq):snapshot;
@@ -1991,23 +2035,24 @@ export function restoreWorkspace(db,a,archive){
    ok(allocateTrade(db,a,v.kind,v.date)===row.id,'Invalid commercial number');
    insertRow(db,'w_trade',{...mapped(row),party_json:JSON.stringify(mapped(party)),company_json:JSON.stringify(mapped(snapshot))});
   }
-  ok(sameRows(db.rows('SELECT * FROM w_trade_seq WHERE tenant=?',a.tenant),data.w_trade_seq.map(mapped)),'Invalid commercial sequence');
-  const sourceDocs=new Map(data.p_doc.map(r=>[r.id,r])),requests=new Map(data.w_request.map(r=>[r.doc,r])),metas=new Map(data.w_meta.map(r=>[r.id,r]));
+  yield* parity('w_trade_seq','Invalid commercial sequence');
+  const sourceDocs=byId('p_doc'),requests=byKey('w_request','doc'),metas=byId('w_meta');
   ok(sourceDocs.size===events.length&&requests.size===events.length&&metas.size===events.length,'Duplicate archive document metadata');
-  const fulfillmentMap=new Map(data.w_fulfillment.map(r=>[r.doc,r])),fulfillmentEvents=events.filter(e=>['fulfillment.post','fulfillment.bill'].includes(e.action));
+  const fulfillmentMap=byKey('w_fulfillment','doc'),fulfillmentEvents=events.filter(e=>['fulfillment.post','fulfillment.bill'].includes(e.action));
   ok(fulfillmentMap.size===data.w_fulfillment.length&&fulfillmentEvents.length===fulfillmentMap.size,'Invalid fulfillment audit history');
   const creditMap=new Map(data.w_fulfillment_credit.map(r=>[r.doc,r])),creditEvents=events.filter(e=>e.action==='fulfillment.credit');
   ok(creditMap.size===data.w_fulfillment_credit.length&&creditMap.size===creditEvents.length,'Invalid fulfillment credit audit history');
   const physicalReturnMap=new Map(data.w_fulfillment_return.map(r=>[r.doc,r])),physicalReturnEvents=events.filter(e=>e.action==='fulfillment.return');
   ok(physicalReturnMap.size===data.w_fulfillment_return.length&&physicalReturnMap.size===physicalReturnEvents.length,'Invalid physical return audit history');
   const fullOrders=new Set(data.w_trade_link.map(l=>l.order_id));
-  for(const e of events){
+  for(const e of events){yield 1;
    const d=sourceDocs.get(e.entity),req=requests.get(e.entity),m=metas.get(e.entity);
    ok(d&&req&&m&&d.sealed===1&&e.actor===m.actor&&validTime(m.created),'Missing archive document metadata');
+   yield d.result.length/4096;
    const v=JSON.parse(req.payload);ok(req.payload===canonical(v)&&v.requestId===req.request,'Invalid archive request');
    const party=JSON.parse(m.party_json),snapshot=JSON.parse(m.company_json),display=JSON.parse(m.lines_json),periodC=periodCompany(d.date,e.seq),auth=authority(db,a,periodC);
    if(e.action==='stock.post')ok(same(party,internalStockParty({tenant:src})),'Invalid archived internal stock party');else assertPartySnapshot(party,src);assertCompanySnapshot(snapshot,src);
-   ok(party.code===m.party_code&&party.kind===m.party_kind&&(e.action==='stock.post'||data.w_party.some(p=>p.code===party.code&&p.kind===party.kind))&&fiscal.knownSnapshot(snapshot)&&snapshot.tax_bps===c.tax_bps&&Array.isArray(display),'Invalid historical document snapshot');
+   ok(party.code===m.party_code&&party.kind===m.party_kind&&(e.action==='stock.post'||partyKeys.has(party.kind+'\0'+party.code))&&fiscal.knownSnapshot(snapshot)&&snapshot.tax_bps===c.tax_bps&&Array.isArray(display),'Invalid historical document snapshot');
    if(['invoice.post','stock.post','advance.post'].includes(e.action))ok(snapshot.open_from===periodC.open_from&&snapshot.open_to===periodC.open_to,'Invalid fiscal issuance snapshot');
    let alloc,result;
    if(e.action==='stock.post'){
@@ -2037,11 +2082,11 @@ export function restoreWorkspace(db,a,archive){
     const original=JSON.parse(prior.lines_json),derived=v.lines.slice().sort((x,y)=>x.originalLineIndex-y.originalLineIndex).map(l=>{const x=original[l.originalLineIndex];ok(x,'Invalid archived credit line');return {...x,quantity:l.quantity,originalLineIndex:l.originalLineIndex};});
     ok(same(derived,display),'Invalid archived credit lines');
     alloc=restoreAllocate(db,a,req.request,v,order.kind==='Sales Order'?'CN':'DN',iso(v.date));
-    result=postReferenceFulfillmentCredit(nested(db),fulfillmentAuthority(db,a,periodC,order,false),{id:alloc.id,date:v.date,original:v.original,lines:v.lines,reason:v.reason});
+    result=postReferenceFulfillmentCredit(nested(db),{...fulfillmentAuthority(db,a,periodC,order,false),legacyRounding:!archivedShare(d)},{id:alloc.id,date:v.date,original:v.original,lines:v.lines,reason:v.reason});
     ok(row.result===canonical({allocations:result.creditAllocations,reason:v.reason}),'Invalid archived fulfillment credit parity');
     saveFulfillmentCredit(db,a,alloc.id,order,v,result);
    }else if(['fulfillment.post','fulfillment.bill'].includes(e.action)){
-    fulfillmentInputs(v);const row=fulfillmentMap.get(d.id),order=fulfillmentOrder(db,a,v),birth=commercialEvents.find(x=>x.entity===order.id);
+    fulfillmentInputs(v);const row=fulfillmentMap.get(d.id),order=fulfillmentOrder(db,a,v),birth=eventFor('trade.create',order.id);
     ok(row&&birth&&birth.seq<e.seq&&!fullOrders.has(order.id)&&row.order_id===order.id&&row.event===v.event&&row.date===v.date&&(v.event==='Bill')===(e.action==='fulfillment.bill'),'Invalid archived fulfillment reference');
     ok(same(JSON.parse(order.party_json),mapped(party))&&same(JSON.parse(order.company_json),mapped(snapshot)),'Invalid archived fulfillment snapshots');
     ok(archive.schemaVersion>=38||JSON.parse(order.lines_json).every(l=>l.warehouse),'Mixed physical fulfillment requires archive v38');
@@ -2052,26 +2097,26 @@ export function restoreWorkspace(db,a,archive){
     const clearing=customEvents.find(x=>x.action==='account.clearing');
     if(order.kind==='Purchase Order')ok(clearing&&clearing.seq<e.seq,'Invalid archived receipt clearing chronology');
     alloc=restoreAllocate(db,a,req.request,v,fulfillmentSeries(p.command.kind),v.date);
-    result=(v.event==='Bill'?postReferenceFulfillmentBilling:postReferencePhysicalFulfillment)(nested(db),fulfillmentAuthority(db,a,periodC,order,false),{id:alloc.id,...p.command});
+    result=(v.event==='Bill'?postReferenceFulfillmentBilling:postReferencePhysicalFulfillment)(nested(db),{...fulfillmentAuthority(db,a,periodC,order,false),...(v.event==='Bill'&&archivedShare(d)?{taxBase:orderTaxBase(db,a,order)}:{})},{id:alloc.id,...p.command});
     saveFulfillment(db,a,alloc.id,order,v,p);
    }else if(e.action==='invoice.post'){
     ok((allKeys(v,['requestId','kind','date','party','lines','discount','included'])||allKeys(v,['requestId','kind','date','party','lines','discount','included','printDetails']))&&['Sales Invoice','Purchase Invoice'].includes(v.kind)&&d.kind===v.kind&&v.party===party.code&&party.kind===(v.kind==='Sales Invoice'?'Customer':'Supplier')&&Array.isArray(v.lines)&&v.lines.length>0&&v.lines.length<=100,'Invalid archive invoice');
     if(Object.hasOwn(v,'printDetails'))validatePrintDetails(v.printDetails,v.date);
     ok(display.length===v.lines.length,'Invalid archived invoice lines');
     for(let i=0;i<display.length;i++){
-     const row=v.lines[i],shown=display[i],item=data.w_item.find(x=>x.code===row.item);
+     const row=v.lines[i],shown=display[i],item=byKey('w_item','code').get(row.item);
      ok(item&&exact(row,['item','quantity','unitPrice','warehouse','billingUnit'])&&same({...displayCommercialLine(row,{...item,name:shown.name})},shown),'Invalid archived invoice line snapshot');text(shown.name);
     }
     alloc=restoreAllocate(db,a,req.request,v,d.kind==='Sales Invoice'?'SI':'PI',iso(v.date));
     result=postReferenceInvoice(nested(db),auth,{id:alloc.id,kind:v.kind,date:v.date,lines:v.lines.map(stripBillingUnit),discount:v.discount,included:v.included});
    }else if(e.action==='progress.post'){
     ok(archive.schemaVersion>=37&&d.kind==='Sales Invoice'||archive.schemaVersion>=40&&d.kind==='Purchase Invoice','Invalid service progress archive version');serviceProgressInput(v);
-    const order=tradeRow(db,a,v.order),birth=commercialEvents.find(x=>x.entity===v.order),row=data.w_service_progress.find(x=>x.invoice===d.id);
+    const order=tradeRow(db,a,v.order),birth=eventFor('trade.create',v.order),row=byKey('w_service_progress','invoice').get(d.id);
     ok(order&&d.kind===(order.kind==='Purchase Order'?'Purchase Invoice':'Sales Invoice')&&birth&&birth.seq<e.seq&&row&&row.order_id===order.id&&row.date===v.date&&row.request===v.requestId&&row.reference===v.reference&&!fullOrders.has(order.id)&&same(JSON.parse(order.party_json),mapped(party)),'Invalid archived progress source');
     ok(archive.schemaVersion>=38||JSON.parse(order.lines_json).every(l=>!l.warehouse),'Mixed service progress requires archive v38');
     const {plan,display:derived}=serviceProgressPlan(db,a,order,v,periodC);ok(same(derived,display),'Invalid archived progress display');
     alloc=restoreAllocate(db,a,req.request,v,d.kind==='Purchase Invoice'?'PI':'SI',iso(v.date));
-    result=postReferenceInvoice(nested(db),auth,{id:alloc.id,kind:d.kind,date:v.date,lines:plan.invoiceLines,discount:'0',included:false});
+    result=postReferenceInvoice(nested(db),archivedShare(d)?{...auth,taxBase:orderTaxBase(db,a,order)}:auth,{id:alloc.id,kind:d.kind,date:v.date,lines:plan.invoiceLines,discount:'0',included:false});
     ok(result.calculation.netMinor===plan.netMinor,'Invalid archive progress calculation');
     saveServiceProgress(db,a,alloc.id,order,v,plan);
     ok(sameRows(db.rows('SELECT * FROM w_service_progress WHERE tenant=? AND invoice=?',a.tenant,alloc.id),[mapped(row)]),'Invalid progress archive witness');
@@ -2079,20 +2124,20 @@ export function restoreWorkspace(db,a,archive){
     ok(archive.schemaVersion>=36,'Price note requires archive v36');priceNoteInput(v);
     const prior=meta(db,a,v.original),origin=sourceDocs.get(v.original);
     ok(prior&&origin&&['Sales Invoice','Purchase Invoice'].includes(origin.kind)&&PRICE_NOTES.includes(d.kind)&&same(JSON.parse(prior.party_json),mapped(party))&&same(JSON.parse(prior.company_json),mapped(snapshot))&&same(priceNoteDisplay(prior,v),display),'Invalid archived price note source');
-    ok(!data.ps_sale.some(r=>r.invoice===v.original),'Invalid archived price note source workflow');
+    ok(!keySet('ps_sale','invoice').has(v.original),'Invalid archived price note source workflow');
     alloc=restoreAllocate(db,a,req.request,v,priceNoteSeries(origin.kind,v.direction),iso(v.date));
-    result=postReferencePriceNote(nested(db),priceNoteAuthority(db,a,periodC,origin),priceNoteCommand(alloc.id,v));
+    result=postReferencePriceNote(nested(db),{...priceNoteAuthority(db,a,periodC,origin),legacyRounding:!archivedShare(d)},priceNoteCommand(alloc.id,v));
     ok(result.kind===d.kind,'Invalid archived note direction');
    }else if(e.action==='payment.reverse'){
     ok(archive.schemaVersion>=49&&d.kind==='Payment Reversal'&&display.length===0,'Payment reversal requires archive v49');paymentReversalInput(v);
     const original=meta(db,a,v.original);ok(original&&same(JSON.parse(original.party_json),mapped(party))&&same(JSON.parse(original.company_json),mapped(snapshot)),'Invalid archived reversal source');
     const reversalRefs=db.rows('SELECT invoice FROM p_ple WHERE tenant=? AND id=?',a.tenant,v.original).map(x=>x.invoice);
-    ok(!data.ps_sale.some(x=>reversalRefs.includes(x.invoice))&&!data.ps_refund.some(x=>reversalRefs.includes(x.credit))&&!data.ps_payment.some(x=>x.id===v.original)&&!data.ps_settlement.some(x=>x.document===v.original)&&!data.ps_refund.some(x=>JSON.parse(x.result).payments.some(p=>p.id===v.original)),'Invalid archived reversal POS source');
+    ok(!reversalRefs.some(x=>keySet('ps_sale','invoice').has(x)||keySet('ps_refund','credit').has(x))&&!keySet('ps_payment','id').has(v.original)&&!keySet('ps_settlement','document').has(v.original)&&!index('refundPayments',()=>new Set(data.ps_refund.flatMap(x=>JSON.parse(x.result).payments.map(p=>p.id)))).has(v.original),'Invalid archived reversal POS source');
     alloc=restoreAllocate(db,a,req.request,v,'PRV',iso(v.date));
     result=postReferencePaymentReversal(nested(db),paymentReversalAuthority(db,a,periodC),paymentReversalCommand(alloc.id,v));
    }else if(e.action==='advance.post'){
     ok(archive.schemaVersion>=16,'Advance requires archive v16');advanceInput(v);
-    ok(d.kind===(v.direction==='Receive'?'Customer Advance':'Supplier Advance')&&display.length===0&&party.code===v.party&&party.kind===(v.direction==='Receive'?'Customer':'Supplier')&&data.w_party.some(p=>p.code===party.code&&p.kind===party.kind),'Invalid archived advance snapshot');
+    ok(d.kind===(v.direction==='Receive'?'Customer Advance':'Supplier Advance')&&display.length===0&&party.code===v.party&&party.kind===(v.direction==='Receive'?'Customer':'Supplier')&&partyKeys.has(party.kind+'\0'+party.code),'Invalid archived advance snapshot');
     const customEvent=customEvents.find(x=>x.entity===v.account);ok(!customEvent||customEvent.seq<e.seq,'Invalid archived advance account chronology');
     alloc=restoreAllocate(db,a,req.request,v,'ADV',iso(v.date));
     result=postReferenceAdvance(nested(db),advanceAuthority(db,a,periodC,v),advanceCommand(alloc.id,v));
@@ -2122,7 +2167,7 @@ export function restoreWorkspace(db,a,archive){
     const original=JSON.parse(prior.lines_json),derived=v.lines.slice().sort((x,y)=>x.originalLineIndex-y.originalLineIndex).map(l=>{ok(allKeys(l,['originalLineIndex','quantity'])&&Number.isInteger(l.originalLineIndex)&&original[l.originalLineIndex],'Invalid archived return row');return {...original[l.originalLineIndex],quantity:l.quantity,originalLineIndex:l.originalLineIndex};});
     ok(same(derived,display),'Invalid archived return snapshot');
     alloc=restoreAllocate(db,a,req.request,v,d.kind==='Sales Return'?'CN':'DN',iso(v.date));
-    result=postReferenceReturn(nested(db),auth,{id:alloc.id,date:v.date,original:v.original,lines:v.lines});
+    result=postReferenceReturn(nested(db),{...auth,legacyRounding:!archivedShare(d)},{id:alloc.id,date:v.date,original:v.original,lines:v.lines});
    }
    ok(!alloc.prior&&alloc.id===d.id&&d.date===v.date&&result.id===d.id,'Invalid archive document number');
    insertRow(db,'w_meta',{...mapped(m),party_json:JSON.stringify(mapped(party)),company_json:JSON.stringify(mapped(snapshot))});
@@ -2139,7 +2184,11 @@ export function restoreWorkspace(db,a,archive){
   ok(countEvents.length===data.w_count.length&&new Set(countEvents.map(e=>e.entity)).size===countEvents.length,'Invalid count archive audit history');
   const countMap=new Map(data.w_count.map(r=>[r.id,r])),sourceEvents=new Map(events.map(e=>[e.entity,e]));
   const claimed=new Set();
-  for(const e of countEvents){
+  // Newest first per item and warehouse: [movement sequence, audit sequence, row].
+  const stockHistory=()=>index('stock',()=>{const m=new Map();let i=0;for(const s of data.p_stock){const at=sourceEvents.get(s.id)?.seq;if(at!==undefined){const k=s.item+'\0'+s.warehouse;if(!m.has(k))m.set(k,[]);m.get(k).push([s.seq,at,i]);}i++;}for(const l of m.values()){l.sort((x,y)=>y[0]-x[0]);l.ordered=l.every((x,n)=>n===0||l[n-1][1]>=x[1]);}return m;});
+  const stockAt=(item,warehouse,before)=>{const l=stockHistory().get(item+'\0'+warehouse);if(!l)return undefined;let n=0;if(l.ordered){let high=l.length;while(n<high){const mid=(n+high)>>1;if(l[mid][1]<before)high=mid;else n=mid+1;}}else while(n<l.length&&!(l[n][1]<before))n++;return n<l.length?rowAt(data.p_stock,l[n][2]):undefined;};
+  const warehouseUsedBefore=(warehouse,before)=>{for(const [k,l] of stockHistory())if(k.slice(k.indexOf('\0')+1)===warehouse&&l.some(x=>x[1]<before))return true;return false;};
+  for(const e of countEvents){yield 1;
    const row=countMap.get(e.entity);ok(row&&row.actor===e.actor&&validTime(row.created),'Invalid archived count row');
    const v=JSON.parse(row.input),periodC=periodCompany(v.date,e.seq);stockCountInput(v);ok(v.requestId===row.request_id&&v.date===row.date&&row.input===canonical(v)&&v.date>=periodC.open_from&&v.date<=periodC.open_to,'Invalid archived count input');stockAuthority(db,a,periodC,v.differenceAccount);
    const customEvent=customEvents.find(x=>x.entity===v.differenceAccount);ok(!customEvent||customEvent.seq<e.seq,'Invalid archived count account chronology');
@@ -2149,7 +2198,7 @@ export function restoreWorkspace(db,a,archive){
    const cutoff=e.seq-links.length;
    const plan=planStockCount(v.date,v.lines,(item,warehouse)=>{
     checkCountScope(db,a,item,warehouse);
-    const previous=data.p_stock.filter(s=>s.item===item&&s.warehouse===warehouse&&sourceEvents.get(s.id)?.seq<cutoff).sort((x,y)=>y.seq-x.seq)[0];
+    const previous=stockAt(item,warehouse,cutoff);
     return countBalance(previous);
    });
    function linkedCount(doc,purpose,lines){
@@ -2166,7 +2215,7 @@ export function restoreWorkspace(db,a,archive){
   }
   const linkEvents=auditRows.filter(r=>r.action==='trade.invoice');ok(linkEvents.length===data.w_trade_link.length&&new Set(linkEvents.map(r=>r.entity)).size===linkEvents.length,'Invalid commercial invoice history');
   for(const l of data.w_trade_link){
-   const e=linkEvents.find(x=>x.entity===l.order_id),order=tradeRow(db,a,l.order_id),req=requests.get(l.invoice_id),doc=sourceDocs.get(l.invoice_id);
+   const e=eventFor('trade.invoice',l.order_id),order=tradeRow(db,a,l.order_id),req=requests.get(l.invoice_id),doc=sourceDocs.get(l.invoice_id);
    ok(e&&order&&['Sales Order','Purchase Order'].includes(order.kind)&&req&&doc&&req.request===l.request_id&&doc.date>=order.date&&req.payload===canonical(invoiceCommandForOrder(order,l.request_id,doc.date))&&same(JSON.parse(doc.result).calculation,JSON.parse(order.calculation_json))&&!db.rows('SELECT 1 FROM w_fulfillment WHERE tenant=? AND order_id=?',a.tenant,order.id).length,'Invalid archived order invoice link');
    insertRow(db,'w_trade_link',mapped(l));
   }
@@ -2176,16 +2225,16 @@ export function restoreWorkspace(db,a,archive){
   // before it, allowing only a matching linked order's own consumption.
   const reservationEvents=auditRows.filter(e=>['reservation.post','reservation.consume'].includes(e.action));
   ok(reservationEvents.length===data.w_reservation.length&&new Set(reservationEvents.map(e=>e.entity)).size===reservationEvents.length,'Invalid reservation archive history');
-  const resMap=new Map(data.w_reservation.map(r=>[r.id,r])),auditBySeq=new Map(auditRows.map(e=>[e.seq,e]));
-  const linkedByInvoice=new Map(data.w_trade_link.map(l=>[l.invoice_id,l]));
-  const stockAt=(item,warehouse,before)=>data.p_stock.filter(s=>s.item===item&&s.warehouse===warehouse&&sourceEvents.get(s.id)?.seq<before).sort((x,y)=>y.seq-x.seq)[0];
+  const resMap=byId('w_reservation'),auditBySeq=new Map(auditRows.map(e=>[e.seq,e]));
+  const linkedByInvoice=byKey('w_trade_link','invoice_id');
+  const orderRows=t=>index(t+'.orders',()=>groupedRows(data[t],r=>r.order_id)),moveRows=index('moves',()=>groupedRows(reservationEvents.length?data.p_stock:[],r=>r.id));
   const historicalBalance=(i,w,before)=>({physical:stockAt(i,w,before)?.balance_qty??0,totalReserved:totalReserved(db,a,i,w)});
-  const fulfilledAt=(order,index,before)=>data.w_fulfillment.filter(f=>f.order_id===order&&f.event!=='Bill'&&sourceEvents.get(f.doc)?.seq<before).reduce((n,f)=>n+(JSON.parse(f.result).lines.find(l=>l.lineIndex===index)?.quantity??0),0)-data.w_fulfillment_return.filter(f=>f.order_id===order&&sourceEvents.get(f.doc)?.seq<before).reduce((n,f)=>n+(JSON.parse(f.result).lines.find(l=>l.lineIndex===index)?.quantity??0),0);
+  const fulfilledAt=(order,index,before)=>orderRows('w_fulfillment').get(order).filter(f=>f.event!=='Bill'&&sourceEvents.get(f.doc)?.seq<before).reduce((n,f)=>n+(JSON.parse(f.result).lines.find(l=>l.lineIndex===index)?.quantity??0),0)-orderRows('w_fulfillment_return').get(order).filter(f=>sourceEvents.get(f.doc)?.seq<before).reduce((n,f)=>n+(JSON.parse(f.result).lines.find(l=>l.lineIndex===index)?.quantity??0),0);
 
-  if(reservationEvents.length)for(const e of auditRows){
+  if(reservationEvents.length)for(const e of auditRows){yield .5;
    if(e.action==='reservation.post'||e.action==='reservation.consume'){
     const row=resMap.get(e.entity);ok(row&&row.actor===e.actor&&validTime(row.created),'Invalid archived reservation');
-    const v=JSON.parse(row.input),order=tradeRow(db,a,row.order_id),created=commercialEvents.find(x=>x.entity===row.order_id),linkEvent=linkEvents.find(x=>x.entity===row.order_id);
+    const v=JSON.parse(row.input),order=tradeRow(db,a,row.order_id),created=eventFor('trade.create',row.order_id),linkEvent=eventFor('trade.invoice',row.order_id);
     ok(allKeys(v,['requestId','order','date','event','lines'])&&v.requestId===row.request_id&&v.order===row.order_id&&v.date===row.date&&v.event===row.event&&row.input===canonical(v)&&order?.kind==='Sales Order'&&created&&created.seq<e.seq&&(!linkEvent||linkEvent.seq>e.seq),'Invalid archived reservation input');
     code(v.requestId);reservationDate(db,a,order,v.date,periodCompany(v.date,e.seq));
     const orderLines=reservationOrderLines(db,a,order);let lines;
@@ -2202,7 +2251,7 @@ export function restoreWorkspace(db,a,archive){
     ok(nextReservationId(db,a,v.date)===row.id&&row.result===canonical({lines}),'Invalid archived reservation parity');
     insertRow(db,'w_reservation',mapped(row));
    }else if(sourceEvents.has(e.entity)&&sourceEvents.get(e.entity).seq===e.seq){
-    const moves=data.p_stock.filter(x=>x.id===e.entity).sort((x,y)=>x.line_idx-y.line_idx);
+    const moves=moveRows.get(e.entity).sort((x,y)=>x.line_idx-y.line_idx);
     if(!moves.some(x=>x.quantity<0))continue;
     const linked=linkedByInvoice.get(e.entity),physical=fulfillmentMap.get(e.entity),order=linked||physical?.event==='Deliver'?tradeRow(db,a,(linked??physical).order_id):null;
     const ownOrder=order?.kind==='Sales Order'?order.id:null;let outstanding=[];
@@ -2228,18 +2277,18 @@ export function restoreWorkspace(db,a,archive){
   for(const row of db.rows("SELECT DISTINCT json_extract(l.value,'$.item') item,json_extract(l.value,'$.warehouse') warehouse FROM w_reservation r,json_each(r.result,'$.lines') l WHERE r.tenant=?",a.tenant)){
    const b=reservationBalance(db,a,row.item,row.warehouse);ok(b.totalReserved>=0&&b.totalReserved<=b.physical,'Invalid restored reservation balance');
   }
-  ok(sameRows(db.rows('SELECT * FROM w_fulfillment_return WHERE tenant=?',a.tenant),data.w_fulfillment_return.map(mapped)),'Invalid archived physical return parity');
-  ok(sameRows(db.rows('SELECT * FROM w_fulfillment_credit WHERE tenant=?',a.tenant),data.w_fulfillment_credit.map(mapped)),'Invalid archived fulfillment credit parity');
-  ok(sameRows(db.rows('SELECT * FROM w_fulfillment WHERE tenant=?',a.tenant),data.w_fulfillment.map(mapped)),'Invalid archived fulfillment parity');
-  ok(sameRows(db.rows('SELECT * FROM w_service_progress WHERE tenant=?',a.tenant),data.w_service_progress.map(mapped)),'Invalid service progress history');
-  for(const t of FINANCIAL_TABLES)ok(sameRows(db.rows('SELECT * FROM '+t+' WHERE tenant=?',a.tenant),data[t].map(mapped)),'Invalid archive financial parity: '+t);
+  yield* parity('w_fulfillment_return','Invalid archived physical return parity');
+  yield* parity('w_fulfillment_credit','Invalid archived fulfillment credit parity');
+  yield* parity('w_fulfillment','Invalid archived fulfillment parity');
+  yield* parity('w_service_progress','Invalid service progress history');
+  for(const t of FINANCIAL_TABLES)yield* parity(t,'Invalid archive financial parity: '+t);
   // Rebuild bank evidence in its original audit order, never trust imported
   // allocation totals. All referenced GL legs must have existed at that point.
   const bankEvents=auditRows.filter(e=>['bank.import','bank.allocate','bank.release'].includes(e.action));
   ok(bankEvents.length===data.b_statement.length+data.b_event.length&&new Set(bankEvents.map(e=>e.entity)).size===bankEvents.length,'Invalid archived bank history');
   const bankStatements=new Map(data.b_statement.map(r=>[r.id,r])),bankRecords=new Map(data.b_event.map(r=>[r.id,r]));
   const journalById=new Map(journalEvents.map(e=>[e.entity,e]));
-  for(const e of bankEvents){
+  for(const e of bankEvents){yield 1;
    const row=(e.action==='bank.import'?bankStatements:bankRecords).get(e.entity);
    ok(row&&row.actor===e.actor&&validTime(row.created),'Invalid bank archive event');
    const ba=bankAuthority({...a,login:row.actor});let result;
@@ -2258,31 +2307,31 @@ export function restoreWorkspace(db,a,archive){
    }else{result=releaseBankAllocation(nested(db),ba,{requestId:row.request,...JSON.parse(row.input)},row.created);}
    const {replayed,...produced}=result;ok(!replayed&&same(produced,mapped(row)),'Invalid archived bank event parity');
   }
-  for(const t of BANK_TABLES)ok(sameRows(db.rows('SELECT * FROM '+t+' WHERE tenant=?',a.tenant),data[t].map(mapped)),'Invalid bank archive parity '+t);
+  for(const t of BANK_TABLES)yield* parity(t,'Invalid bank archive parity '+t);
   const expenseEvents=auditRows.filter(e=>['expense.post','expense.reverse'].includes(e.action));
   ok(expenseEvents.length===data.e_expense.length+data.e_reversal.length&&new Set(expenseEvents.map(e=>e.entity)).size===expenseEvents.length,'Invalid expense archive history');
-  for(const e of expenseEvents){
-   const posting=journalById.get(e.entity),row=(e.action==='expense.post'?data.e_expense:data.e_reversal).find(r=>r.id===e.entity);
+  for(const e of expenseEvents){yield 1;
+   const posting=journalById.get(e.entity),row=byId(e.action==='expense.post'?'e_expense':'e_reversal').get(e.entity);
    ok(row&&posting&&posting.seq===e.seq-1&&row.actor===posting.actor&&validTime(row.created),'Invalid expense journal chronology');
    const original=e.action==='expense.reverse'?db.rows('SELECT * FROM e_expense WHERE tenant=? AND id=?',a.tenant,row.original)[0]:null;
    ok(e.action!=='expense.reverse'||original,'Missing archived expense original');
    verifyExpenseArchive(db,{...expenseAuthority(a,periodCompany(JSON.parse(row.input).date,posting.seq)),login:row.actor},row,e,original);
    insertRow(db,e.action==='expense.post'?'e_expense':'e_reversal',mapped(row));
   }
-  for(const expense of data.e_expense){const reversal=data.g_journal.find(j=>j.original===expense.id&&j.kind==='Reversal');ok(!reversal||data.e_reversal.some(r=>r.id===reversal.id&&r.original===expense.id),'Missing expense reversal evidence');}
-  for(const t of EXPENSE_TABLES)ok(sameRows(db.rows('SELECT * FROM '+t+' WHERE tenant=?',a.tenant),data[t].map(mapped)),'Invalid expense archive parity '+t);
+  for(const expense of data.e_expense){const reversal=index('reversals',()=>keyedRows(data.g_journal,j=>j.kind==='Reversal'?j.original:undefined)).get(expense.id);ok(!reversal||byId('e_reversal').get(reversal.id)?.original===expense.id,'Missing expense reversal evidence');}
+  for(const t of EXPENSE_TABLES)yield* parity(t,'Invalid expense archive parity '+t);
   const originalReceipts=[...data.e_expense,...data.h_claim,...data.a_asset].filter(r=>r.receipt_key&&!Object.hasOwn(JSON.parse(r.input),'corrects')).map(r=>r.receipt_key);
   ok(new Set(originalReceipts).size===originalReceipts.length,'Duplicate archived expense or asset receipt');
   // HR snapshots are private and replay effective-dated events exactly.
   const hrEvents=auditRows.filter(e=>['hr.hire','hr.profile','hr.profile-correction','hr.compensation','hr.compensation-correction','hr.attendance','payroll.run','payroll.approval','payroll.payment','payroll.payment-reverse','payroll.void','claim.submit','claim.decision','claim.payment','claim.payment-reverse','claim.void'].includes(e.action));
   ok(hrEvents.length===data.h_profile.length+data.h_profile_correction.length+data.h_compensation.length+data.h_compensation_correction.length+data.h_day.length+data.h_payroll_run.length+data.h_payroll_approval.length+data.h_payroll_payment.length+data.h_payroll_payment_reversal.length+data.h_payroll_void.length+data.h_claim.length+data.h_claim_decision.length+data.h_claim_payment.length+data.h_claim_payment_reversal.length+data.h_claim_void.length&&new Set(hrEvents.map(e=>e.action+':'+e.entity)).size===hrEvents.length,'Invalid HR audit history');
   const hp=new Map(data.h_profile.map(r=>[r.employee+':'+r.revision,r])),hc=new Map(data.h_compensation.map(r=>[r.employee+':'+r.effective,r])),hd=new Map(data.h_day.map(r=>[r.employee+':'+r.date+':'+r.revision,r]));
-  for(const e of hrEvents){
-   if(e.action==='hr.compensation-correction'){const row=data.h_compensation_correction.find(r=>r.employee+':'+r.effective+':'+r.revision===e.entity);ok(row&&row.actor===e.actor&&validTime(row.created),'Invalid archived compensation correction');const {replayed,...produced}=correctCompensation(nested(db),{...hrAuthority(a),login:row.actor},JSON.parse(row.input),row.created);ok(!replayed&&same(produced,mapped(row)),'Invalid compensation correction archive parity');continue;}
-   if(e.action==='hr.profile-correction'){const row=data.h_profile_correction.find(r=>r.employee+':'+r.profile_revision+':'+r.revision===e.entity);ok(row&&row.actor===e.actor&&validTime(row.created),'Invalid archived employment correction');const {replayed,...produced}=correctEmployment(nested(db),{...hrAuthority(a),login:row.actor},JSON.parse(row.input),row.created);ok(!replayed&&same(produced,mapped(row)),'Invalid employment correction archive parity');continue;}
+  for(const e of hrEvents){yield 1;
+   if(e.action==='hr.compensation-correction'){const row=byRow('h_compensation_correction','entity',r=>r.employee+':'+r.effective+':'+r.revision).get(e.entity);ok(row&&row.actor===e.actor&&validTime(row.created),'Invalid archived compensation correction');const {replayed,...produced}=correctCompensation(nested(db),{...hrAuthority(a),login:row.actor},JSON.parse(row.input),row.created);ok(!replayed&&same(produced,mapped(row)),'Invalid compensation correction archive parity');continue;}
+   if(e.action==='hr.profile-correction'){const row=byRow('h_profile_correction','entity',r=>r.employee+':'+r.profile_revision+':'+r.revision).get(e.entity);ok(row&&row.actor===e.actor&&validTime(row.created),'Invalid archived employment correction');const {replayed,...produced}=correctEmployment(nested(db),{...hrAuthority(a),login:row.actor},JSON.parse(row.input),row.created);ok(!replayed&&same(produced,mapped(row)),'Invalid employment correction archive parity');continue;}
    if(['claim.submit','claim.decision','claim.payment','claim.payment-reverse','claim.void'].includes(e.action)){
     const submit=e.action==='claim.submit',decision=e.action==='claim.decision',pay=e.action==='claim.payment',correction=e.action==='claim.payment-reverse';
-    const row=(submit?data.h_claim:decision?data.h_claim_decision:pay?data.h_claim_payment:correction?data.h_claim_payment_reversal:data.h_claim_void).find(r=>(decision?r.claim:r.id)===e.entity);
+    const row=byKey(submit?'h_claim':decision?'h_claim_decision':pay?'h_claim_payment':correction?'h_claim_payment_reversal':'h_claim_void',decision?'claim':'id').get(e.entity);
     ok(row&&row.actor===e.actor&&validTime(row.created),'Invalid claim archive event');
     const j=submit?null:decision?row.journal:row.id,posting=j?journalById.get(j):null;
     ok(j?posting&&posting.seq===e.seq-1&&posting.actor===e.actor:submit||row.kind==='Reject','Invalid claim journal chronology');
@@ -2294,9 +2343,9 @@ export function restoreWorkspace(db,a,archive){
     const result=submit?submitEmployeeClaim(nested(db),auth,v,row.created):(decision?decideEmployeeClaim:pay?payEmployeeClaim:correction?reverseEmployeeClaimPayment:voidEmployeeClaim)(nested(db),auth,v,{journal:j,created:row.created});
     const {replayed,...produced}=result;ok(!replayed&&same(produced,mapped(row)),'Invalid claim archive event parity');continue;
    }
-   if(e.action==='payroll.approval'){const row=data.h_payroll_approval.find(r=>r.run+':'+r.preparer===e.entity),run=row&&data.h_payroll_run.find(r=>r.id===row.run),event=run&&hrEvents.find(x=>x.action==='payroll.run'&&x.entity===run.id);ok(row&&run&&event&&event.seq===e.seq-1&&event.actor===e.actor&&row.approver===e.actor&&run.actor===row.approver&&row.request===run.request&&row.created===run.created&&/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,95}$/.test(row.preparer),'Invalid payroll approval evidence');db.run('INSERT INTO h_payroll_approval VALUES(?,?,?,?,?,?)',a.tenant,row.run,row.preparer,row.approver,row.request,row.created);continue;}
+   if(e.action==='payroll.approval'){const row=byRow('h_payroll_approval','entity',r=>r.run+':'+r.preparer).get(e.entity),run=row&&byId('h_payroll_run').get(row.run),event=run&&hrEvents.find(x=>x.action==='payroll.run'&&x.entity===run.id);ok(row&&run&&event&&event.seq===e.seq-1&&event.actor===e.actor&&row.approver===e.actor&&run.actor===row.approver&&row.request===run.request&&row.created===run.created&&/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,95}$/.test(row.preparer),'Invalid payroll approval evidence');db.run('INSERT INTO h_payroll_approval VALUES(?,?,?,?,?,?)',a.tenant,row.run,row.preparer,row.approver,row.request,row.created);continue;}
    if(['payroll.run','payroll.payment','payroll.payment-reverse','payroll.void'].includes(e.action)){
-    const run=e.action==='payroll.run',row=(run?data.h_payroll_run:e.action==='payroll.void'?data.h_payroll_void:e.action==='payroll.payment-reverse'?data.h_payroll_payment_reversal:data.h_payroll_payment).find(r=>r.id===e.entity),posting=journalById.get(e.entity);
+    const run=e.action==='payroll.run',row=byId(run?'h_payroll_run':e.action==='payroll.void'?'h_payroll_void':e.action==='payroll.payment-reverse'?'h_payroll_payment_reversal':'h_payroll_payment').get(e.entity),posting=journalById.get(e.entity);
     ok(row&&posting&&posting.seq===e.seq-1&&posting.actor===e.actor&&row.actor===e.actor&&validTime(row.created),'Invalid payroll archive journal chronology');
     const v=JSON.parse(row.input),auth={...workspacePayrollAuthority({...a,entitlement:null,roleProfile:null},periodCompany(v.date,posting.seq)),login:row.actor};
     if(run){
@@ -2316,28 +2365,28 @@ export function restoreWorkspace(db,a,archive){
   const pc=db.rows('SELECT account FROM h_payroll_control WHERE tenant=?',a.tenant)[0];
   if(pc){
    const intents=new Map(data.h_payroll_intent.map(r=>[r.request,r.payload])),payrollJournals=new Set([...data.h_payroll_run,...data.h_payroll_payment,...data.h_payroll_payment_reversal,...data.h_payroll_void].map(r=>r.id));
-   for(const l of data.g_line.filter(l=>l.account===pc.account)){const j=data.g_journal.find(j=>j.id===l.id);ok(j&&payrollJournals.has(j.id)&&intents.get(j.request)===j.payload,'Unauthorized archived payroll control posting');}
+   for(const l of data.g_line)if(l.account===pc.account){const j=byId('g_journal').get(l.id);ok(j&&payrollJournals.has(j.id)&&intents.get(j.request)===j.payload,'Unauthorized archived payroll control posting');}
    ok(!data.g_journal.some(j=>j.kind==='Reversal'&&payrollJournals.has(j.original)&&![...data.h_payroll_void,...data.h_payroll_payment_reversal].some(v=>v.id===j.id&&v.original===j.original)),'Unauthorized archived payroll reversal');
   }
   const cc=db.rows('SELECT account FROM h_claim_control WHERE tenant=?',a.tenant)[0];
   if(cc){
    const intents=new Map(data.h_claim_intent.map(r=>[r.request,r.payload])),claimJournals=new Set([...data.h_claim_decision.map(r=>r.journal).filter(Boolean),...data.h_claim_payment.map(r=>r.id),...data.h_claim_payment_reversal.map(r=>r.id),...data.h_claim_void.map(r=>r.id)]);
-   for(const l of data.g_line.filter(l=>l.account===cc.account)){const j=data.g_journal.find(j=>j.id===l.id);ok(j&&claimJournals.has(j.id)&&intents.get(j.request)===j.payload,'Unauthorized archived reimbursement posting');}
+   for(const l of data.g_line)if(l.account===cc.account){const j=byId('g_journal').get(l.id);ok(j&&claimJournals.has(j.id)&&intents.get(j.request)===j.payload,'Unauthorized archived reimbursement posting');}
    ok(!data.g_journal.some(j=>j.kind==='Reversal'&&claimJournals.has(j.original)&&!data.h_claim_void.some(v=>v.id===j.id)&&!data.h_claim_payment_reversal.some(v=>v.id===j.id&&v.original===j.original)),'Unauthorized archived claim reversal');
   }
   const recordEvents=auditRows.filter(e=>e.action==='hr.record'),fileEvents=auditRows.filter(e=>e.action==='hr.attachment');
   ok(recordEvents.length===data.h_employee_record.length&&fileEvents.length===data.h_employee_attachment.length&&new Set(recordEvents.map(e=>e.entity)).size===recordEvents.length&&new Set(fileEvents.map(e=>e.entity)).size===fileEvents.length,'Invalid private HR audit history');
-  for(const e of recordEvents){const r=data.h_employee_record.find(x=>x.employee+':'+x.revision===e.entity),hire=r&&auditRows.find(x=>x.action==='hr.hire'&&x.entity===r.employee+':1');ok(r&&hire&&hire.seq<e.seq&&r.actor===e.actor&&validTime(r.created),'Invalid employee record archive chronology');const {replayed,...produced}=saveHRRecord(nested(db),{...a,login:r.actor},JSON.parse(r.input),r.created);ok(!replayed&&same(produced,mapped(r)),'Invalid employee record archive parity');}
-  for(const e of fileEvents){const r=data.h_employee_attachment.find(x=>x.id===e.entity),hire=r&&auditRows.find(x=>x.action==='hr.hire'&&x.entity===r.employee+':1');ok(r&&hire&&hire.seq<e.seq&&r.actor===e.actor&&validTime(r.created)&&/^HA-[a-f0-9-]{36}$/.test(r.id)&&/^[a-f0-9]{64}$/.test(r.sha256),'Invalid employee file archive chronology');insertRow(db,'h_employee_attachment',mapped(r));}
-  ok(sameRows(db.rows('SELECT * FROM h_employee_record WHERE tenant=?',a.tenant),data.h_employee_record.map(mapped))&&attachmentParity(db,a.tenant,'h_employee_attachment',data.h_employee_attachment,mapped),'Invalid private HR archive parity');
-  restoreLeaveEvidence(db,a,data,auditRows,src);
-  for(const t of [...HR_TABLES,'h_claim_payment_reversal','h_profile_correction','h_compensation_correction','h_payroll_payment_reversal','h_payroll_approval'])ok(sameRows(db.rows('SELECT * FROM '+t+' WHERE tenant=?',a.tenant),data[t].map(mapped)),'Invalid HR archive parity '+t);
+  for(const e of recordEvents){yield 1;const r=byRow('h_employee_record','entity',x=>x.employee+':'+x.revision).get(e.entity),hire=r&&eventFor('hr.hire',r.employee+':1');ok(r&&hire&&hire.seq<e.seq&&r.actor===e.actor&&validTime(r.created),'Invalid employee record archive chronology');const {replayed,...produced}=saveHRRecord(nested(db),{...a,login:r.actor},JSON.parse(r.input),r.created);ok(!replayed&&same(produced,mapped(r)),'Invalid employee record archive parity');}
+  for(const e of fileEvents){yield 1;const r=byId('h_employee_attachment').get(e.entity),hire=r&&eventFor('hr.hire',r.employee+':1');ok(r&&hire&&hire.seq<e.seq&&r.actor===e.actor&&validTime(r.created)&&/^HA-[a-f0-9-]{36}$/.test(r.id)&&/^[a-f0-9]{64}$/.test(r.sha256),'Invalid employee file archive chronology');insertRow(db,'h_employee_attachment',mapped(r));}
+  yield* parity('h_employee_record','Invalid private HR archive parity');ok(attachmentParity(db,a.tenant,'h_employee_attachment',data.h_employee_attachment,mapped),'Invalid private HR archive parity');
+  restoreLeaveEvidence(db,a,{h_leave_request:whole('h_leave_request'),h_leave_decision:whole('h_leave_decision'),h_leave_day:whole('h_leave_day'),h_leave_revoke:whole('h_leave_revoke'),h_leave_category:whole('h_leave_category'),h_leave_quota:whole('h_leave_quota'),h_day:whole('h_day'),h_payroll_run:whole('h_payroll_run')},auditRows,src);
+  for(const t of [...HR_TABLES,'h_claim_payment_reversal','h_profile_correction','h_compensation_correction','h_payroll_payment_reversal','h_payroll_approval'])yield* parity(t,'Invalid HR archive parity '+t);
   const assetEvents=auditRows.filter(e=>['asset.register','asset.depreciate','asset.dispose','asset.profile'].includes(e.action));
   ok(assetEvents.length===data.a_asset.length+data.a_asset_event.length+data.a_asset_profile.length&&new Set(assetEvents.map(e=>e.entity)).size===assetEvents.length,'Invalid asset archive history');
-  for(const e of assetEvents){
-   if(e.action==='asset.profile'){const row=data.a_asset_profile.find(r=>r.id===e.entity);ok(row&&row.actor===e.actor&&validTime(row.created),'Invalid asset profile archive event');const v=JSON.parse(row.input),day=new Date(Date.parse(row.created)+10800000).toISOString().slice(0,10),prior=v.custodian?data.h_profile.filter(p=>p.employee===v.custodian&&p.effective<=day&&hrEvents.some(h=>h.entity===p.employee+':'+p.revision&&h.seq<e.seq&&['hr.hire','hr.profile'].includes(h.action))).sort((x,y)=>y.revision-x.revision)[0]:null;
+  for(const e of assetEvents){yield 1;
+   if(e.action==='asset.profile'){const row=byId('a_asset_profile').get(e.entity);ok(row&&row.actor===e.actor&&validTime(row.created),'Invalid asset profile archive event');const v=JSON.parse(row.input),day=new Date(Date.parse(row.created)+10800000).toISOString().slice(0,10),prior=v.custodian?rowsBy('h_profile','employee').get(v.custodian).filter(p=>p.effective<=day&&hrEvents.some(h=>h.entity===p.employee+':'+p.revision&&h.seq<e.seq&&['hr.hire','hr.profile'].includes(h.action))).sort((x,y)=>y.revision-x.revision)[0]:null;
     const r=changeAssetProfile(nested(db),{...workspaceAssetAuthority(a,company(db,a)),login:row.actor},v,{created:row.created,allowCustodian:true,historicalActive:!!prior&&prior.kind!=='End'}),{replayed,...produced}=r;ok(!replayed&&same(produced,mapped(row)),'Invalid asset profile archive parity');continue;}
-   const create=e.action==='asset.register',row=(create?data.a_asset:data.a_asset_event).find(r=>r.id===e.entity);
+   const create=e.action==='asset.register',row=byId(create?'a_asset':'a_asset_event').get(e.entity);
    ok(row&&row.actor===e.actor&&validTime(row.created),'Invalid asset archive event');
    const v=JSON.parse(row.input),posting=row.journal?journalById.get(row.journal):null,opening=create&&v.source==='Existing Opening';
    ok(row.journal?(posting&&(opening?posting.seq<e.seq:posting.seq===e.seq-1&&posting.actor===e.actor)):e.action==='asset.depreciate','Invalid asset journal chronology');
@@ -2351,19 +2400,19 @@ export function restoreWorkspace(db,a,archive){
    const {replayed,...produced}=r;ok(!replayed&&same(produced,mapped(row)),'Invalid asset archive event parity');
   }
   const assetControls=new Set(data.a_asset_control.map(r=>r.account)),assetJournals=new Set([...data.a_asset,...data.a_asset_event].map(r=>r.journal).filter(Boolean));
-  for(const l of data.g_line.filter(l=>assetControls.has(l.account)))ok(assetJournals.has(l.id),'Unauthorized archived asset control posting');
+  for(const l of data.g_line)if(assetControls.has(l.account))ok(assetJournals.has(l.id),'Unauthorized archived asset control posting');
   ok(!data.g_journal.some(j=>j.kind==='Reversal'&&assetJournals.has(j.original)),'Unauthorized archived asset reversal');
-  for(const t of [...ASSET_TABLES,'a_asset_profile'])ok(sameRows(db.rows('SELECT * FROM '+t+' WHERE tenant=?',a.tenant),data[t].map(mapped)),'Invalid asset archive parity '+t);
+  for(const t of [...ASSET_TABLES,'a_asset_profile'])yield* parity(t,'Invalid asset archive parity '+t);
   const projectEvents=auditRows.filter(e=>['project.create','project.revise','project.status','project.milestone','project.assign','project.release','task.create','task.revise','task.status','task.dependency','time.record','time.void'].includes(e.action));
   ok(projectEvents.length===[...PROJECT_TABLES,...TIME_TABLES,...PROJECT_REVISION_TABLES,'x_task_dependency','x_project_milestone'].reduce((n,t)=>n+data[t].length,0)&&new Set(projectEvents.map(e=>e.entity)).size===projectEvents.length,'Invalid project archive history');
-  for(const e of projectEvents){
+  for(const e of projectEvents){yield 1;
    const [table,op]=e.action==='project.create'?['x_project',createProject]:e.action==='project.revise'?['x_project_revision',reviseProject]:e.action==='project.status'?['x_project_status',setProjectStatus]:e.action==='project.milestone'?['x_project_milestone',changeProjectMilestone]:e.action==='project.assign'?['x_project_alloc',assignProjectGL]:e.action==='project.release'?['x_project_release',releaseProjectGL]:e.action==='task.create'?['x_task',createProjectTask]:e.action==='task.revise'?['x_task_revision',reviseProjectTask]:e.action==='task.status'?['x_task_status',setTaskStatus]:e.action==='task.dependency'?['x_task_dependency',changeTaskDependency]:e.action==='time.record'?['x_time',recordProjectTime]:['x_time_void',voidProjectTime];
-   const row=data[table].find(r=>r.id===e.entity);ok(row&&row.actor===e.actor&&validTime(row.created),'Invalid project archive event');
+   const row=byId(table).get(e.entity);ok(row&&row.actor===e.actor&&validTime(row.created),'Invalid project archive event');
    const v=JSON.parse(row.input);
    if(e.action==='project.assign'){const [source,doc]=v.leg.split(':'),posting=source==='P'?sourceEvents.get(doc):source==='G'?journalById.get(doc):null;ok(posting&&posting.seq<e.seq,'Project GL leg did not exist when allocated');}
    let historicalActive=null;
    if(e.action==='time.record'){
-    const prior=data.h_profile.filter(p=>p.employee===v.employee&&p.effective<=v.date&&hrEvents.some(h=>h.entity===p.employee+':'+p.revision&&h.seq<e.seq&&['hr.hire','hr.profile'].includes(h.action))).sort((x,y)=>y.revision-x.revision)[0];
+    const prior=rowsBy('h_profile','employee').get(v.employee).filter(p=>p.effective<=v.date&&hrEvents.some(h=>h.entity===p.employee+':'+p.revision&&h.seq<e.seq&&['hr.hire','hr.profile'].includes(h.action))).sort((x,y)=>y.revision-x.revision)[0];
     ok(prior&&prior.kind!=='End','Employee not active in historical time event');historicalActive=true;
    }
    const auth=e.action.startsWith('time.')?workspaceTimeAuthority(a):projectAuthority(a,true);
@@ -2371,23 +2420,22 @@ export function restoreWorkspace(db,a,archive){
 
    const {replayed,...produced}=r;ok(!replayed&&same(produced,mapped(row)),'Invalid project archive event parity');
   }
-  for(const t of [...PROJECT_TABLES,...TIME_TABLES,...PROJECT_REVISION_TABLES,'x_task_dependency','x_project_milestone'])ok(sameRows(db.rows('SELECT * FROM '+t+' WHERE tenant=?',a.tenant),data[t].map(mapped)),'Invalid project archive parity '+t);
+  for(const t of [...PROJECT_TABLES,...TIME_TABLES,...PROJECT_REVISION_TABLES,'x_task_dependency','x_project_milestone'])yield* parity(t,'Invalid project archive parity '+t);
   ok(!db.rows("SELECT 1 FROM x_time t JOIN h_profile p ON p.tenant=t.tenant AND p.employee=t.employee AND p.kind='End' AND p.effective<=t.date WHERE t.tenant=? AND NOT EXISTS(SELECT 1 FROM x_time_void z WHERE z.tenant=t.tenant AND z.original=t.id) LIMIT 1",a.tenant).length,'Invalid active time after employment ended');
   const rentalEvents=auditRows.filter(e=>['rental.unit','rental.book','rental.event','rental.invoice','rental.progress'].includes(e.action));
   ok(rentalEvents.length===[...RENTAL_TABLES,'r_progress'].reduce((n,t)=>n+data[t].length,0)&&new Set(rentalEvents.map(e=>e.entity)).size===rentalEvents.length,'Invalid rental archive history');
-  const eventFor=(action,id)=>auditRows.find(e=>e.action===action&&e.entity===id);
   const availableAt=(asset,seq)=>{
    if(!asset)return;
-   const created=eventFor('asset.register',asset),disposal=data.a_asset_event.find(r=>r.asset===asset&&r.kind==='Dispose'),disposed=disposal&&eventFor('asset.dispose',disposal.id);
+   const created=eventFor('asset.register',asset),disposal=rowsBy('a_asset_event','asset').get(asset).find(r=>r.kind==='Dispose'),disposed=disposal&&eventFor('asset.dispose',disposal.id);
    ok(created&&created.seq<seq&&(!disposed||disposed.seq>seq),'Invalid historical rental asset availability');
   };
   const projectAt=(id,seq)=>{
    if(!id)return;
-   const created=eventFor('project.create',id),status=data.x_project_status.filter(r=>r.project===id&&eventFor('project.status',r.id)?.seq<seq).sort((x,y)=>y.id.localeCompare(x.id))[0];
+   const created=eventFor('project.create',id),status=rowsBy('x_project_status','project').get(id).filter(r=>eventFor('project.status',r.id)?.seq<seq).sort((x,y)=>y.id.localeCompare(x.id))[0];
    ok(created&&created.seq<seq&&(!status||JSON.parse(status.input).status==='Open'),'Invalid historical rental project');
   };
-  for(const e of rentalEvents){
-   const t={'rental.unit':'r_unit','rental.book':'r_contract','rental.event':'r_event','rental.invoice':'r_invoice','rental.progress':'r_progress'}[e.action],row=data[t].find(r=>r.id===e.entity);
+  for(const e of rentalEvents){yield 1;
+   const t={'rental.unit':'r_unit','rental.book':'r_contract','rental.event':'r_event','rental.invoice':'r_invoice','rental.progress':'r_progress'}[e.action],row=byId(t).get(e.entity);
    ok(row&&row.actor===e.actor&&validTime(row.created),'Invalid rental archive event');
    const v=JSON.parse(row.input),auth={...rentalAuthority(a),login:row.actor};let r;
    if(t==='r_unit'){availableAt(v.asset,e.seq);r=registerRentalUnit(nested(db),auth,v,row.created,true);}
@@ -2396,51 +2444,52 @@ export function restoreWorkspace(db,a,archive){
    if(t==='r_progress'){
     const evidence=rentalProgressEvidence(db,auth,v,v.date),command=rentalProgressCommand(db,auth,v,v.date),posting=eventFor('invoice.post',row.id);
     ok(posting&&posting.actor===e.actor&&posting.seq===e.seq-(evidence.project?2:1),'Invalid periodic rental invoice chronology');
-    const dispatch=data.r_event.find(x=>x.contract===v.contract&&x.kind==='Dispatch');ok(dispatch&&eventFor('rental.event',dispatch.id)?.seq<posting.seq,'Rental progress predates dispatch');
-    if(evidence.project){projectAt(evidence.project,e.seq);const allocation=data.x_project_alloc.find(x=>x.request===command.requestId),entry=allocation&&eventFor('project.assign',allocation.id);ok(entry&&entry.seq===e.seq-1&&entry.actor===e.actor&&allocation.project===evidence.project&&allocation.amount===evidence.netMinor&&allocation.leg.startsWith('P:'+row.id+':')&&JSON.parse(allocation.result).root==='Income','Invalid periodic rental project attribution');}
+    const dispatch=rowsBy('r_event','contract').get(v.contract).find(x=>x.kind==='Dispatch');ok(dispatch&&eventFor('rental.event',dispatch.id)?.seq<posting.seq,'Rental progress predates dispatch');
+    if(evidence.project){projectAt(evidence.project,e.seq);const allocation=byKey('x_project_alloc','request').get(command.requestId),entry=allocation&&eventFor('project.assign',allocation.id);ok(entry&&entry.seq===e.seq-1&&entry.actor===e.actor&&allocation.project===evidence.project&&allocation.amount===evidence.netMinor&&allocation.leg.startsWith('P:'+row.id+':')&&JSON.parse(allocation.result).root==='Income','Invalid periodic rental project attribution');}
     r=linkRentalProgress(nested(db),auth,v,row.id,row.created,v.date);
    }
    if(t==='r_invoice'){
     const evidence=rentalBillEvidence(db,auth,v.contract),posting=eventFor('invoice.post',row.id);
     ok(posting&&posting.actor===e.actor&&posting.seq===e.seq-(evidence.project?2:1),'Invalid rental invoice chronology');
-    const ret=data.r_event.find(x=>x.contract===v.contract&&x.kind==='Return');ok(ret&&eventFor('rental.event',ret.id)?.seq<posting.seq,'Rental invoice predates return event');
+    const ret=rowsBy('r_event','contract').get(v.contract).find(x=>x.kind==='Return');ok(ret&&eventFor('rental.event',ret.id)?.seq<posting.seq,'Rental invoice predates return event');
     if(evidence.project){
      projectAt(evidence.project,e.seq);
-     const allocation=data.x_project_alloc.find(x=>x.request==='rental:'+v.contract),entry=allocation&&eventFor('project.assign',allocation.id);
+     const allocation=byKey('x_project_alloc','request').get('rental:'+v.contract),entry=allocation&&eventFor('project.assign',allocation.id);
      ok(entry&&entry.seq===e.seq-1&&entry.actor===e.actor&&allocation.project===evidence.project&&allocation.amount===evidence.netMinor&&allocation.leg.startsWith('P:'+row.id+':')&&JSON.parse(allocation.result).root==='Income','Invalid rental project attribution');
     }
     r=linkRentalInvoice(nested(db),auth,v,row.id,row.created);
    }
    const {replayed,...produced}=r;ok(!replayed&&same(produced,mapped(row)),'Invalid rental archive event parity');
   }
-  for(const t of [...RENTAL_TABLES,'r_progress'])ok(sameRows(db.rows('SELECT * FROM '+t+' WHERE tenant=?',a.tenant),data[t].map(mapped)),'Invalid rental archive parity '+t);
-  for(const link of [...data.r_invoice,...data.r_progress]){
+  for(const t of [...RENTAL_TABLES,'r_progress'])yield* parity(t,'Invalid rental archive parity '+t);
+  const rentalLinks=[...data.r_invoice,...data.r_progress],originals=groupedRows(rentalLinks.length?data.p_doc:[],d=>['Sales Return','Sales Credit Note','Sales Debit Note'].includes(d.kind)?JSON.parse(d.result).original:undefined);
+  for(const link of rentalLinks){
    const e=JSON.parse(link.result);if(!e.project)continue;
-   for(const ret of data.p_doc.filter(d=>d.kind==='Sales Return'&&JSON.parse(d.result).original===link.id)){
-    const posting=eventFor('return.post',ret.id),allocation=data.x_project_alloc.find(x=>x.request==='rental-credit:'+ret.id),entry=allocation&&eventFor('project.assign',allocation.id);
+   for(const ret of originals.get(link.id).filter(d=>d.kind==='Sales Return')){
+    const posting=eventFor('return.post',ret.id),allocation=byKey('x_project_alloc','request').get('rental-credit:'+ret.id),entry=allocation&&eventFor('project.assign',allocation.id);
     ok(posting&&(eventFor('rental.invoice',link.id)??eventFor('rental.progress',link.id)).seq<posting.seq&&entry&&entry.seq===posting.seq+1&&entry.actor===posting.actor&&allocation.project===e.project&&allocation.amount===-JSON.parse(ret.result).calculation.netMinor&&allocation.leg.startsWith('P:'+ret.id+':')&&JSON.parse(allocation.result).root==='Income','Invalid rental credit project attribution');
    }
-   for(const note of data.p_doc.filter(d=>['Sales Credit Note','Sales Debit Note'].includes(d.kind)&&JSON.parse(d.result).original===link.id)){
-    const posting=eventFor('price-note.post',note.id),allocation=data.x_project_alloc.find(x=>x.request==='rental-price:'+note.id),entry=allocation&&eventFor('project.assign',allocation.id);
+   for(const note of originals.get(link.id).filter(d=>d.kind!=='Sales Return')){
+    const posting=eventFor('price-note.post',note.id),allocation=byKey('x_project_alloc','request').get('rental-price:'+note.id),entry=allocation&&eventFor('project.assign',allocation.id);
     ok(posting&&(eventFor('rental.invoice',link.id)??eventFor('rental.progress',link.id)).seq<posting.seq&&entry&&entry.seq===posting.seq+1&&entry.actor===posting.actor&&allocation.project===e.project&&allocation.amount===Math.abs(JSON.parse(note.result).calculation.netMinor)&&allocation.leg.startsWith('P:'+note.id+':')&&JSON.parse(allocation.result).root==='Income','Invalid rental price adjustment project attribution');
    }
   }
   if(archive.schemaVersion>=25){
-   const linked=new Set([...data.r_invoice,...data.r_progress].map(r=>r.id));for(const req of data.w_request.filter(r=>r.request.startsWith('rental:')))ok(linked.has(req.doc),'Orphan rental invoice');
+   const linked=new Set([...data.r_invoice,...data.r_progress].map(r=>r.id));for(const req of data.w_request)if(req.request.startsWith('rental:'))ok(linked.has(req.doc),'Orphan rental invoice');
   }
   for(const u of data.r_unit.filter(u=>u.asset)){
-   const disposal=data.a_asset_event.find(x=>x.asset===u.asset&&x.kind==='Dispose');
+   const disposal=rowsBy('a_asset_event','asset').get(u.asset).find(x=>x.kind==='Dispose');
    if(disposal){const seq=eventFor('asset.dispose',disposal.id).seq;
-    for(const c of data.r_contract.filter(c=>c.unit===u.id)){
-     const terminal=data.r_event.find(x=>x.contract===c.id&&['Return','Cancel'].includes(x.kind));
+    for(const c of rowsBy('r_contract','unit').get(u.id)){
+     const terminal=rowsBy('r_event','contract').get(c.id).find(x=>['Return','Cancel'].includes(x.kind));
      ok(terminal&&eventFor('rental.event',terminal.id).seq<seq&&(terminal.kind==='Cancel'||JSON.parse(terminal.input).date<=JSON.parse(disposal.input).date),'Asset disposed during rental');
     }
    }
   }
   const mEvents=auditRows.filter(e=>['manufacturing.bom','manufacturing.order','manufacturing.complete','manufacturing.cancel'].includes(e.action));
   ok(mEvents.length===MANUFACTURING_TABLES.reduce((n,t)=>n+data[t].length,0)&&new Set(mEvents.map(e=>e.entity)).size===mEvents.length,'Invalid manufacturing archive history');
-  for(const e of mEvents){
-   const t={'manufacturing.bom':'m_bom','manufacturing.order':'m_order','manufacturing.complete':'m_completion','manufacturing.cancel':'m_cancel'}[e.action],row=data[t].find(r=>r.id===e.entity);
+  for(const e of mEvents){yield 1;
+   const t={'manufacturing.bom':'m_bom','manufacturing.order':'m_order','manufacturing.complete':'m_completion','manufacturing.cancel':'m_cancel'}[e.action],row=byId(t).get(e.entity);
    ok(row&&row.actor===e.actor&&validTime(row.created),'Invalid manufacturing archive event');
    const v=JSON.parse(row.input),auth={...manufacturingAuthority(a),login:row.actor};let r;
    if(t==='m_bom')r=createManufacturingBOM(nested(db),auth,v,row.created);
@@ -2452,7 +2501,7 @@ export function restoreWorkspace(db,a,archive){
     const order=eventFor('manufacturing.order',row.work_order);ok(order&&order.seq<issue.seq,'Manufacturing posting precedes work order');
     let index=0;
     r=completeManufacturingOrder(nested(db),auth,v,command=>{
-     const id=[row.issue_doc,row.receipt_doc][index++],req=data.w_request.find(x=>x.doc===id),doc=sourceDocs.get(id);
+     const id=[row.issue_doc,row.receipt_doc][index++],req=requests.get(id),doc=sourceDocs.get(id);
      ok(req&&req.payload===canonical(command)&&doc?.kind==='Stock Entry','Invalid manufacture source command');
      return JSON.parse(doc.result);
     },row.created);
@@ -2460,37 +2509,37 @@ export function restoreWorkspace(db,a,archive){
    }
    const {replayed,...produced}=r;ok(!replayed&&same(produced,mapped(row)),'Invalid manufacturing archive event parity');
   }
-  for(const t of MANUFACTURING_TABLES)ok(sameRows(db.rows('SELECT * FROM '+t+' WHERE tenant=?',a.tenant),data[t].map(mapped)),'Invalid manufacturing archive parity '+t);
-  if(archive.schemaVersion>=26){const sources=new Set(data.m_completion.flatMap(r=>[r.issue_doc,r.receipt_doc]));for(const req of data.w_request.filter(r=>r.request.startsWith('MFG-')))ok(sources.has(req.doc),'Orphan manufacturing source');}
+  for(const t of MANUFACTURING_TABLES)yield* parity(t,'Invalid manufacturing archive parity '+t);
+  if(archive.schemaVersion>=26){const sources=new Set(data.m_completion.flatMap(r=>[r.issue_doc,r.receipt_doc]));for(const req of data.w_request)if(req.request.startsWith('MFG-'))ok(sources.has(req.doc),'Orphan manufacturing source');}
   const groupEvents=auditRows.filter(e=>['account.group','account.assign'].includes(e.action));
   ok(groupEvents.length===data.g_group_event.length+data.g_group_assignment.length&&new Set(groupEvents.map(e=>e.entity)).size===groupEvents.length,'Invalid account hierarchy archive history');
-  for(const e of groupEvents){
-   const group=e.action==='account.group',row=data[group?'g_group_event':'g_group_assignment'].find(r=>r.id===e.entity);ok(row&&row.actor===e.actor&&validTime(row.created),'Invalid account hierarchy archive event');
+  for(const e of groupEvents){yield 1;
+   const group=e.action==='account.group',row=byId(group?'g_group_event':'g_group_assignment').get(e.entity);ok(row&&row.actor===e.actor&&validTime(row.created),'Invalid account hierarchy archive event');
    const auth={...a,login:row.actor,capabilities:['chart:admin']},v=JSON.parse(row.input);if(!group&&!coreCodes.has(v.account))ok(customEvents.some(x=>x.entity===v.account&&x.seq<e.seq),'Invalid hierarchy account chronology');const r=(group?reviseAccountGroup:assignAccountGroup)(nested(db),auth,v,row.created),{replayed,...produced}=r;ok(!replayed&&same(produced,mapped(row)),'Invalid account hierarchy archive parity');
   }
-  for(const t of ['g_group_event','g_group_assignment'])ok(sameRows(db.rows('SELECT * FROM '+t+' WHERE tenant=?',a.tenant),data[t].map(mapped)),'Invalid account hierarchy table parity');
+  for(const t of ['g_group_event','g_group_assignment'])yield* parity(t,'Invalid account hierarchy table parity');
   const balanceEvents=auditRows.filter(e=>e.action==='bank.balance');
   ok(balanceEvents.length===data.b_balance_event.length&&new Set(balanceEvents.map(e=>e.entity)).size===balanceEvents.length,'Invalid bank balance archive history');
-  for(const e of balanceEvents){const row=data.b_balance_event.find(r=>r.id===e.entity);ok(row&&row.actor===e.actor&&validTime(row.created),'Invalid bank balance archive event');const v=JSON.parse(row.input);if(!coreCodes.has(v.account))ok(customEvents.some(x=>x.entity===v.account&&x.seq<e.seq),'Invalid bank balance account chronology');const r=saveBankBalance(nested(db),{...a,login:row.actor,capabilities:['bank:write']},v,row.created),{replayed,...produced}=r;ok(!replayed&&same(produced,mapped(row)),'Invalid bank balance archive parity');}
-  ok(sameRows(db.rows('SELECT * FROM b_balance_event WHERE tenant=?',a.tenant),data.b_balance_event.map(mapped)),'Invalid bank balance table parity');
+  for(const e of balanceEvents){yield 1;const row=byId('b_balance_event').get(e.entity);ok(row&&row.actor===e.actor&&validTime(row.created),'Invalid bank balance archive event');const v=JSON.parse(row.input);if(!coreCodes.has(v.account))ok(customEvents.some(x=>x.entity===v.account&&x.seq<e.seq),'Invalid bank balance account chronology');const r=saveBankBalance(nested(db),{...a,login:row.actor,capabilities:['bank:write']},v,row.created),{replayed,...produced}=r;ok(!replayed&&same(produced,mapped(row)),'Invalid bank balance archive parity');}
+  yield* parity('b_balance_event','Invalid bank balance table parity');
   const reportEvents=auditRows.filter(e=>e.action==='account.reporting');
   ok(reportEvents.length===data.g_report_event.length&&new Set(reportEvents.map(e=>e.entity)).size===reportEvents.length,'Invalid reporting archive history');
-  for(const e of reportEvents){const row=data.g_report_event.find(r=>r.id===e.entity);ok(row&&row.actor===e.actor&&validTime(row.created),'Invalid reporting archive event');const v=JSON.parse(row.input);
+  for(const e of reportEvents){yield 1;const row=byId('g_report_event').get(e.entity);ok(row&&row.actor===e.actor&&validTime(row.created),'Invalid reporting archive event');const v=JSON.parse(row.input);
    if(v.kind==='Mapping'&&!coreCodes.has(v.account))ok(customEvents.some(x=>x.entity===v.account&&x.seq<e.seq),'Invalid reporting account chronology');
    if(v.kind==='Cash')ok((v.source==='P'?events:journalEvents).some(x=>x.entity===v.id&&x.seq<e.seq),'Invalid reporting cash chronology');
    const r=saveReportingEvent(nested(db),{...a,login:row.actor,capabilities:['chart:admin']},v,row.created),{replayed,...produced}=r;ok(!replayed&&same(produced,mapped(row)),'Invalid reporting archive parity');
   }
-  ok(sameRows(db.rows('SELECT * FROM g_report_event WHERE tenant=?',a.tenant),data.g_report_event.map(mapped)),'Invalid reporting table parity');
+  yield* parity('g_report_event','Invalid reporting table parity');
   // The presentation basis acknowledged at close must be the revision that
   // existed then, not a later classification/revision on the restored tenant.
   for(const close of fiscal.closures){const check=close.report?.checks.find(x=>x.id==='POLICY'),claimed=check?.metrics?.basis;if(!claimed)continue;
-   const seq=auditRows.find(x=>x.action==='fiscal.period'&&x.entity===close.event.id)?.seq,prior=reportEvents.filter(x=>x.seq<seq).map(e=>data.g_report_event.find(r=>r.id===e.entity)).filter(r=>r.kind==='Policy'&&r.period_from===close.period.open_from&&r.period_to===close.period.open_to).at(-1);ok(prior,'Invalid archived closing presentation chronology');const policy=JSON.parse(prior.input);ok(policy.basis===claimed&&prior.revision===check.metrics.revision&&policy.compareFrom===check.metrics.comparativeFrom&&policy.compareTo===check.metrics.comparativeTo,'Invalid archived closing presentation policy');
+   const seq=eventFor('fiscal.period',close.event.id)?.seq,prior=reportEvents.filter(x=>x.seq<seq).map(e=>byId('g_report_event').get(e.entity)).filter(r=>r.kind==='Policy'&&r.period_from===close.period.open_from&&r.period_to===close.period.open_to).at(-1);ok(prior,'Invalid archived closing presentation chronology');const policy=JSON.parse(prior.input);ok(policy.basis===claimed&&prior.revision===check.metrics.revision&&policy.compareFrom===check.metrics.comparativeFrom&&policy.compareTo===check.metrics.comparativeTo,'Invalid archived closing presentation policy');
   }
 
   const posEvents=auditRows.filter(e=>['pos.terminal','pos.price','pos.open','pos.sale','pos.refund','pos.close','pos.table','pos.cart','pos.cart.revise','pos.cart.cancel','pos.cart.checkout','pos.kitchen','pos.drawer','pos.settlement'].includes(e.action));
   ok(posEvents.length===[...POS_TABLES.filter(t=>t!=='ps_payment'),...CART_TABLES.filter(t=>t!=='ps_kitchen'),...DRAWER_TABLES,'ps_settlement'].reduce((n,t)=>n+data[t].length,0)+data.ps_kitchen.filter(r=>r.kind==='Dispatch').length&&new Set(posEvents.map(e=>e.entity)).size===posEvents.length,'Invalid POS archive history');
-  for(const e of posEvents){
-   const t={'pos.terminal':'ps_terminal','pos.price':'ps_price','pos.open':'ps_shift','pos.sale':'ps_sale','pos.refund':'ps_refund','pos.close':'ps_close','pos.table':'ps_table','pos.cart':'ps_cart','pos.cart.revise':'ps_cart_rev','pos.cart.cancel':'ps_cart_final','pos.cart.checkout':'ps_cart_final','pos.kitchen':'ps_kitchen','pos.drawer':'ps_drawer','pos.settlement':'ps_settlement'}[e.action],row=data[t].find(r=>r.id===e.entity);
+  for(const e of posEvents){yield 1;
+   const t={'pos.terminal':'ps_terminal','pos.price':'ps_price','pos.open':'ps_shift','pos.sale':'ps_sale','pos.refund':'ps_refund','pos.close':'ps_close','pos.table':'ps_table','pos.cart':'ps_cart','pos.cart.revise':'ps_cart_rev','pos.cart.cancel':'ps_cart_final','pos.cart.checkout':'ps_cart_final','pos.kitchen':'ps_kitchen','pos.drawer':'ps_drawer','pos.settlement':'ps_settlement'}[e.action],row=byId(t).get(e.entity);
    ok(row&&row.actor===e.actor&&validTime(row.created),'Invalid POS archive event');
    const v=JSON.parse(row.input),auth={...posAuthority(a),login:row.actor};let r;
    if(t==='ps_terminal')r=createPOSTerminal(nested(db),auth,v,row.created);
@@ -2505,7 +2554,7 @@ export function restoreWorkspace(db,a,archive){
    if(t==='ps_settlement'){
     const action=v.direction==='Collect'?'payment.allocate':'credit.refund',source=sourceEvents.get(row.document),shift=eventFor('pos.open',row.shift);
     ok(source?.action===action&&source.seq===e.seq-1&&source.actor===row.actor&&shift&&shift.seq<source.seq,'Invalid POS settlement chronology');
-    const callback=command=>{const req=data.w_request.find(r=>r.doc===row.document),doc=sourceDocs.get(row.document);ok(req&&req.payload===canonical(command)&&doc,'Invalid POS settlement source command');return JSON.parse(doc.result);};
+    const callback=command=>{const req=requests.get(row.document),doc=sourceDocs.get(row.document);ok(req&&req.payload===canonical(command)&&doc,'Invalid POS settlement source command');return JSON.parse(doc.result);};
     r=postPOSSettlement(nested(db),auth,v,callback,callback,row.created);
    }
    if(t==='ps_table')r=createPOSTable(nested(db),auth,v,row.created);
@@ -2527,24 +2576,24 @@ export function restoreWorkspace(db,a,archive){
     for(let index=0;index<ids.length;index++){const src=sourceEvents.get(ids[index]);ok(src?.action===sourceKinds[index]&&src.seq===e.seq-ids.length+index&&src.actor===e.actor,'Invalid POS source chronology');}
     const shift=eventFor('pos.open',row.shift);ok(shift&&shift.seq<e.seq-ids.length,'POS source precedes shift');
     let index=0;
-    const callback=command=>{const id=ids[index++],req=data.w_request.find(r=>r.doc===id),doc=sourceDocs.get(id);ok(req&&req.payload===canonical(command)&&doc,'Invalid POS source command');return JSON.parse(doc.result);};
+    const callback=command=>{const id=ids[index++],req=requests.get(id),doc=sourceDocs.get(id);ok(req&&req.payload===canonical(command)&&doc,'Invalid POS source command');return JSON.parse(doc.result);};
     r=refund?postPOSRefund(nested(db),auth,v,callback,callback,row.created,callback):postPOSSale(nested(db),auth,v,callback,callback,row.created);
     ok(index===ids.length,'Invalid POS source replay count');
    }
    const {replayed,...produced}=r;ok(!replayed&&same(produced,mapped(row)),'Invalid POS archive event parity');
   }
-  for(const t of [...POS_TABLES,...CART_TABLES,...DRAWER_TABLES,'ps_settlement'])ok(sameRows(db.rows('SELECT * FROM '+t+' WHERE tenant=?',a.tenant),data[t].map(mapped)),'Invalid POS archive parity '+t);
+  for(const t of [...POS_TABLES,...CART_TABLES,...DRAWER_TABLES,'ps_settlement'])yield* parity(t,'Invalid POS archive parity '+t);
   if(archive.schemaVersion>=27){
    const sources=new Set([...data.ps_sale.map(r=>r.invoice),...data.ps_refund.map(r=>r.credit),...data.ps_payment.map(r=>r.id),...data.ps_settlement.map(r=>r.document),...data.ps_refund.flatMap(r=>JSON.parse(r.result).payments.filter(p=>p.kind==='Credit'&&p.id).map(p=>p.id))]);
-   for(const req of data.w_request.filter(r=>/^pos-(sale|pay|credit|refund|credit-allocate|settlement):/.test(r.request)))ok(sources.has(req.doc),'Orphan POS source');
+   for(const req of data.w_request)if(/^pos-(sale|pay|credit|refund|credit-allocate|settlement):/.test(req.request))ok(sources.has(req.doc),'Orphan POS source');
   }
-  if(archive.schemaVersion>=28){const sales=new Set(data.ps_cart_final.filter(r=>r.kind==='Checkout').map(r=>r.sale));for(const r of data.ps_sale.filter(r=>r.request.startsWith('pos-cart:')))ok(sales.has(r.id),'Orphan POS draft checkout');}
-  if(archive.schemaVersion>=29){const sources=new Set(data.ps_drawer.map(r=>r.journal));for(const j of data.g_journal.filter(j=>j.request.startsWith('pos-drawer:')))ok(sources.has(j.id),'Orphan POS drawer journal');ok(!data.g_journal.some(j=>j.kind==='Reversal'&&sources.has(j.original)),'Unauthorized POS drawer journal reversal');}
+  if(archive.schemaVersion>=28){const sales=new Set(data.ps_cart_final.filter(r=>r.kind==='Checkout').map(r=>r.sale));for(const r of data.ps_sale)if(r.request.startsWith('pos-cart:'))ok(sales.has(r.id),'Orphan POS draft checkout');}
+  if(archive.schemaVersion>=29){const sources=new Set(data.ps_drawer.map(r=>r.journal));for(const j of data.g_journal)if(j.request.startsWith('pos-drawer:'))ok(sources.has(j.id),'Orphan POS drawer journal');ok(!data.g_journal.some(j=>j.kind==='Reversal'&&sources.has(j.original)),'Unauthorized POS drawer journal reversal');}
   const collabEvents=auditRows.filter(e=>['settings.save','message.send','message.mark','note.create','note.revise','notice.mark','notice.emit','alert.observe'].includes(e.action));
   const derivedNoticeStates=data.z_notice_state.filter(r=>r.request.startsWith('msg-notice:')).length;
   ok(collabEvents.length===data.z_setting.length+data.z_message.length+data.z_message_state.length+data.z_note.length+data.z_note_rev.length+data.z_notice_state.length-derivedNoticeStates+data.z_alert.length+data.z_notice.filter(r=>r.source_type==='POSClose').length&&new Set(collabEvents.map(e=>e.entity)).size===collabEvents.length,'Invalid collaboration archive history');
-  for(const e of collabEvents){
-   const t={'settings.save':'z_setting','message.send':'z_message','message.mark':'z_message_state','note.create':'z_note','note.revise':'z_note_rev','notice.mark':'z_notice_state','notice.emit':'z_notice','alert.observe':'z_alert'}[e.action],row=data[t].find(r=>r.id===e.entity),historicalActor=row?.actor??row?.sender??row?.author;
+  for(const e of collabEvents){yield 1;
+   const t={'settings.save':'z_setting','message.send':'z_message','message.mark':'z_message_state','note.create':'z_note','note.revise':'z_note_rev','notice.mark':'z_notice_state','notice.emit':'z_notice','alert.observe':'z_alert'}[e.action],row=byId(t).get(e.entity),historicalActor=row?.actor??row?.sender??row?.author;
    ok(row&&historicalActor===e.actor&&validTime(row.created),'Invalid collaboration archive event');
    const v=JSON.parse(row.input),aHistorical={...a,entitlement:undefined,roleProfile:undefined,login:historicalActor};let r;
    if(t==='z_setting')r=saveSettings(nested(db),settingsAuthority(aHistorical),v,row.created);
@@ -2560,97 +2609,96 @@ export function restoreWorkspace(db,a,archive){
     ok(row.created<=e.created,'Alert observation after audit event');
     const sources={
      stock:(item,warehouse)=>stockAt(item,warehouse,e.seq),
-     cart:id=>{const c=data.ps_cart.find(r=>r.id===id),origin=c&&eventFor('pos.cart',c.id);if(!origin||origin.seq>=e.seq)return null;const f=data.ps_cart_final.find(r=>r.cart===id),end=f&&eventFor(f.kind==='Checkout'?'pos.cart.checkout':'pos.cart.cancel',f.id);return {created:c.created,final:end&&end.seq<e.seq?f.id:null};}
+     cart:id=>{const c=byId('ps_cart').get(id),origin=c&&eventFor('pos.cart',c.id);if(!origin||origin.seq>=e.seq)return null;const f=byKey('ps_cart_final','cart').get(id),end=f&&eventFor(f.kind==='Checkout'?'pos.cart.checkout':'pos.cart.cancel',f.id);return {created:c.created,final:end&&end.seq<e.seq?f.id:null};}
     };
     r=recordAlertEvent(nested(db),{...noticeAuthority(aHistorical),capabilities:['notice:emit']},v.target,settingsState(db,settingsAuthority(aHistorical)).company.value.alerts,sources,row.created);
     ok(r,'Invalid business alert transition');r={...r,replayed:false};
    }
    if(t==='z_notice'){
-    const close=data.ps_close.find(c=>c.id===v.sourceId),source=close&&eventFor('pos.close',close.id);
+    const close=byId('ps_close').get(v.sourceId),source=close&&eventFor('pos.close',close.id);
     ok(v.sourceType==='POSClose'&&v.recipient===historicalActor&&source&&source.seq<e.seq&&JSON.parse(close.result).differenceMinor!==0&&settingsState(db,settingsAuthority(aHistorical)).company.value.alerts.drawerVariance&&same(v,drawerVarianceNotice(close.id,historicalActor)),'Invalid business notification source');
     r=emitNotification(nested(db),{...noticeAuthority(aHistorical),capabilities:['notice:emit']},v,row.created);
    }
    const {replayed,...produced}=r;ok(!replayed&&same(produced,mapped(row)),'Invalid collaboration archive parity');
   }
-  for(const t of COLLAB_TABLES)ok(sameRows(db.rows('SELECT * FROM '+t+' WHERE tenant=?',a.tenant),data[t].map(mapped)),'Invalid collaboration archive parity '+t);
+  for(const t of COLLAB_TABLES)yield* parity(t,'Invalid collaboration archive parity '+t);
   const branchEvents=auditRows.filter(e=>['branch.create','branch.revise','branch.warehouse'].includes(e.action));
   ok(branchEvents.length===BRANCH_TABLES.reduce((n,t)=>n+data[t].length,0)&&new Set(branchEvents.map(e=>e.action+':'+e.entity)).size===branchEvents.length,'Invalid branch archive history');
-  for(const e of branchEvents){
-   const table={'branch.create':'w_branch','branch.revise':'w_branch_rev','branch.warehouse':'w_branch_warehouse'}[e.action],row=data[table].find(r=>(table==='w_branch'?r.code:r.id)===e.entity);
+  for(const e of branchEvents){yield 1;
+   const table={'branch.create':'w_branch','branch.revise':'w_branch_rev','branch.warehouse':'w_branch_warehouse'}[e.action],row=byKey(table,table==='w_branch'?'code':'id').get(e.entity);
    ok(row&&row.actor===e.actor&&validTime(row.created)&&row.created<=e.created,'Invalid branch archive event');
    const v=JSON.parse(row.input),auth={...a,login:row.actor,capabilities:['branch:manage','branch:read'],maxBranches:HARD_BRANCH_LIMIT};let r;
    if(table==='w_branch')r=registerBranch(nested(db),auth,v,row.created);
    if(table==='w_branch_rev')r=reviseBranch(nested(db),auth,v,row.created);
    if(table==='w_branch_warehouse'){
-    const first=auditRows.find(x=>x.action==='warehouse.save'&&x.entity===v.warehouse),master=data.w_warehouse.find(x=>x.code===v.warehouse);
+    const first=eventFor('warehouse.save',v.warehouse),master=data.w_warehouse.find(x=>x.code===v.warehouse);
     ok(first&&first.seq===e.seq-1&&first.actor===e.actor&&master,'Invalid branch warehouse creation history');
-    ok(!data.p_stock.some(x=>x.warehouse===v.warehouse&&sourceEvents.get(x.id)?.seq<e.seq),'Branch warehouse has prior stock history');
-    ok(!data.w_trade.some(x=>auditRows.find(y=>y.action==='trade.create'&&y.entity===x.id)?.seq<e.seq&&JSON.parse(x.request_json).lines.some(l=>l.warehouse===v.warehouse)),'Branch warehouse has prior commercial history');
-    ok(!data.ps_terminal.some(x=>auditRows.find(y=>y.action==='pos.terminal'&&y.entity===x.id)?.seq<e.seq&&JSON.parse(x.input).warehouse===v.warehouse),'Branch warehouse has prior terminal history');
+    ok(!warehouseUsedBefore(v.warehouse,e.seq),'Branch warehouse has prior stock history');
+    ok(!data.w_trade.some(x=>eventFor('trade.create',x.id)?.seq<e.seq&&JSON.parse(x.request_json).lines.some(l=>l.warehouse===v.warehouse)),'Branch warehouse has prior commercial history');
+    ok(!data.ps_terminal.some(x=>eventFor('pos.terminal',x.id)?.seq<e.seq&&JSON.parse(x.input).warehouse===v.warehouse),'Branch warehouse has prior terminal history');
     ok(master.name===v.name||auditRows.some(x=>x.action==='warehouse.save'&&x.entity===v.warehouse&&x.seq>e.seq),'Invalid branch warehouse name history');
     r=createBranchWarehouse(nested(db),auth,v,cmd=>cmd,row.created,true);
    }
    const {replayed,...produced}=r;ok(!replayed&&same(produced,mapped(row)),'Invalid branch archive parity');
   }
-  for(const t of BRANCH_TABLES)ok(sameRows(db.rows('SELECT * FROM '+t+' WHERE tenant=?',a.tenant),data[t].map(mapped)),'Invalid branch archive parity '+t);
+  for(const t of BRANCH_TABLES)yield* parity(t,'Invalid branch archive parity '+t);
   const serviceEvents=auditRows.filter(e=>e.action==='branch.trade'||e.action==='branch.document');
   ok(serviceEvents.length===data.w_service_branch.length&&new Set(serviceEvents.map(e=>e.action+':'+e.entity)).size===serviceEvents.length,'Invalid service branch history');
-  for(const e of serviceEvents){
-   const type=e.action==='branch.trade'?'Trade':'Document',r=data.w_service_branch.find(x=>x.source_type===type&&x.source_id+':'+x.branch===e.entity);
+  for(const e of serviceEvents){yield 1;
+   const type=e.action==='branch.trade'?'Trade':'Document',r=index('serviceBranches',()=>keyedRows(data.w_service_branch,x=>x.source_type+'\0'+x.source_id+':'+x.branch)).get(type+'\0'+e.entity);
    ok(r&&r.actor===e.actor&&validTime(r.created)&&r.created<=e.created,'Invalid service branch audit witness');
    const auth={...a,login:r.actor},branch=r.branch;
    if(branch!=='MAIN'){
     const start=branchEvents.find(x=>x.action==='branch.create'&&x.entity===branch);
-    const latest=branchEvents.filter(x=>x.action==='branch.revise'&&x.seq<e.seq&&data.w_branch_rev.find(y=>y.id===x.entity)?.branch===branch).at(-1);
-    ok(start&&start.seq<e.seq&&(!latest||JSON.parse(data.w_branch_rev.find(y=>y.id===latest.entity).input).active),'Inactive service branch at posting');
+    const latest=branchEvents.filter(x=>x.action==='branch.revise'&&x.seq<e.seq&&byId('w_branch_rev').get(x.entity)?.branch===branch).at(-1);
+    ok(start&&start.seq<e.seq&&(!latest||JSON.parse(byId('w_branch_rev').get(latest.entity).input).active),'Inactive service branch at posting');
    }
    if(type==='Trade'){
-    const t=data.w_trade.find(x=>x.id===r.source_id),source=auditRows[e.seq-2];
+    const t=byId('w_trade').get(r.source_id),source=auditRows[e.seq-2];
     ok(t&&t.request_id===r.request&&source?.action==='trade.create'&&source.entity===t.id&&source.actor===e.actor&&JSON.parse(t.lines_json).some(l=>data.w_item.some(i=>i.code===l.item&&i.stock===0)),'Invalid service commercial source');
     if(r.origin==='Quotation'){const original=serviceBranch(db,a,'Trade',t.original);ok(original&&original.branch===r.branch,'Invalid inherited quotation branch');}
     else ok(r.origin==='Explicit'&&!t.original,'Invalid explicit commercial branch');
    }else{
-    const d=sourceDocs.get(r.source_id),req=requests.get(r.source_id),meta=data.w_meta.find(x=>x.id===r.source_id),source=sourceEvents.get(r.source_id),previous=auditRows[e.seq-2];
+    const d=sourceDocs.get(r.source_id),req=requests.get(r.source_id),meta=byId('w_meta').get(r.source_id),source=sourceEvents.get(r.source_id),previous=auditRows[e.seq-2];
     ok(d&&req&&req.request===r.request&&source&&source.seq<e.seq&&source.actor===e.actor&&(['Customer Advance','Supplier Advance'].includes(d.kind)||['Sales Invoice','Purchase Invoice'].includes(d.kind)&&JSON.parse(meta.lines_json).some(l=>data.w_item.some(i=>i.code===l.item&&i.stock===0))),'Invalid service document source');
     if(r.origin==='Order'){
-     const link=data.w_trade_link.find(x=>x.invoice_id===r.source_id),original=link&&serviceBranch(db,a,'Trade',link.order_id);
+     const link=byKey('w_trade_link','invoice_id').get(r.source_id),original=link&&serviceBranch(db,a,'Trade',link.order_id);
      ok(original&&original.branch===r.branch&&previous?.action==='trade.invoice'&&previous.entity===link.order_id&&previous.actor===e.actor,'Invalid inherited order branch');
-    }else ok(r.origin==='Explicit'&&source.seq===e.seq-1&&!data.w_trade_link.some(x=>x.invoice_id===r.source_id),'Invalid explicit document branch');
+    }else ok(r.origin==='Explicit'&&source.seq===e.seq-1&&!byKey('w_trade_link','invoice_id').has(r.source_id),'Invalid explicit document branch');
    }
    const produced=insertServiceBranch(db,auth,type,r.source_id,r.request,branch,r.origin,r.created);ok(same(produced,mapped(r)),'Invalid service branch archive parity');
   }
-  ok(sameRows(db.rows('SELECT * FROM w_service_branch WHERE tenant=?',a.tenant),data.w_service_branch.map(mapped)),'Invalid service branch archive parity');
+  yield* parity('w_service_branch','Invalid service branch archive parity');
   const attachmentEvents=auditRows.filter(e=>e.action==='expense.attachment');ok(attachmentEvents.length===data.e_attachment.length&&new Set(attachmentEvents.map(e=>e.entity)).size===attachmentEvents.length,'Invalid attachment audit history');
-  for(const e of attachmentEvents){const r=data.e_attachment.find(x=>x.id===e.entity),source=r&&auditRows.find(x=>x.entity===r.source_id&&x.action===(r.source_kind==='direct'?'expense.post':'claim.submit'));ok(r&&source&&source.seq<e.seq&&r.actor===e.actor&&validTime(r.created)&&/^AT-[a-f0-9-]{36}$/.test(r.id)&&/^[a-f0-9]{64}$/.test(r.sha256),'Invalid attachment archive chronology');insertRow(db,'e_attachment',mapped(r));}
+  for(const e of attachmentEvents){yield 1;const r=byId('e_attachment').get(e.entity),source=r&&auditRows.find(x=>x.entity===r.source_id&&x.action===(r.source_kind==='direct'?'expense.post':'claim.submit'));ok(r&&source&&source.seq<e.seq&&r.actor===e.actor&&validTime(r.created)&&/^AT-[a-f0-9-]{36}$/.test(r.id)&&/^[a-f0-9]{64}$/.test(r.sha256),'Invalid attachment archive chronology');insertRow(db,'e_attachment',mapped(r));}
   ok(attachmentParity(db,a.tenant,'e_attachment',data.e_attachment,mapped),'Invalid attachment archive parity');
-  for(const r of auditRows)insertRow(db,'w_audit',mapped(r));
+  for(const r of auditRows){insertRow(db,'w_audit',mapped(r));yield .05;}
   const batchEvents=auditRows.filter(e=>e.action==='claim.batch');
   ok(batchEvents.length===data.h_claim_batch.length&&new Set(batchEvents.map(e=>e.entity)).size===batchEvents.length,'Invalid claim batch archive history');
-  for(const e of batchEvents){const row=data.h_claim_batch.find(x=>x.id===e.entity);ok(row&&row.actor===e.actor&&validTime(row.created)&&row.created<=e.created,'Invalid claim batch archive event');const cmd=JSON.parse(row.input);ok(Array.isArray(cmd.claims)&&cmd.claims.every(id=>auditRows.some(x=>x.seq<e.seq&&x.action==='claim.decision'&&x.entity===id&&x.actor===row.actor)),'Invalid claim batch archive chronology');restoreClaimBatch(nested(db),a,mapped(row));}
-  ok(sameRows(db.rows('SELECT * FROM h_claim_batch WHERE tenant=?',a.tenant),data.h_claim_batch.map(mapped)),'Invalid claim batch archive parity');
+  for(const e of batchEvents){yield 1;const row=byId('h_claim_batch').get(e.entity);ok(row&&row.actor===e.actor&&validTime(row.created)&&row.created<=e.created,'Invalid claim batch archive event');const cmd=JSON.parse(row.input);ok(Array.isArray(cmd.claims)&&cmd.claims.every(id=>auditRows.some(x=>x.seq<e.seq&&x.action==='claim.decision'&&x.entity===id&&x.actor===row.actor)),'Invalid claim batch archive chronology');restoreClaimBatch(nested(db),a,mapped(row));}
+  yield* parity('h_claim_batch','Invalid claim batch archive parity');
   const orgEvents=auditRows.filter(e=>e.action==='hr.organization');
   ok(orgEvents.length===data.h_org_event.length&&new Set(orgEvents.map(e=>e.entity)).size===orgEvents.length,'Invalid organization archive history');
-  for(const e of orgEvents){const row=data.h_org_event.find(x=>x.id===e.entity);ok(row&&row.actor===e.actor&&validTime(row.created)&&row.created<=e.created&&db.rows('SELECT 1 FROM h_employee WHERE tenant=? AND id=? AND created<=?',a.tenant,row.employee,row.created).length&&(!row.manager||db.rows('SELECT 1 FROM h_employee WHERE tenant=? AND id=? AND created<=?',a.tenant,row.manager,row.created).length),'Invalid organization archive event');const {replayed,...produced}=saveHROrganization(nested(db),{...a,login:row.actor,capabilities:['hr:admin']},JSON.parse(row.input),row.created);ok(!replayed&&same(produced,mapped(row)),'Invalid organization archive parity');}
-  ok(sameRows(db.rows('SELECT * FROM h_org_event WHERE tenant=?',a.tenant),data.h_org_event.map(mapped)),'Invalid organization archive parity');
+  for(const e of orgEvents){yield 1;const row=byId('h_org_event').get(e.entity);ok(row&&row.actor===e.actor&&validTime(row.created)&&row.created<=e.created&&db.rows('SELECT 1 FROM h_employee WHERE tenant=? AND id=? AND created<=?',a.tenant,row.employee,row.created).length&&(!row.manager||db.rows('SELECT 1 FROM h_employee WHERE tenant=? AND id=? AND created<=?',a.tenant,row.manager,row.created).length),'Invalid organization archive event');const {replayed,...produced}=saveHROrganization(nested(db),{...a,login:row.actor,capabilities:['hr:admin']},JSON.parse(row.input),row.created);ok(!replayed&&same(produced,mapped(row)),'Invalid organization archive parity');}
+  yield* parity('h_org_event','Invalid organization archive parity');
   const termEvents=auditRows.filter(e=>e.action==='payment.terms');
   ok(termEvents.length===data.p_terms_event.length&&new Set(termEvents.map(e=>e.entity)).size===termEvents.length,'Invalid payment terms archive history');
-  for(const e of termEvents){const row=data.p_terms_event.find(x=>x.id===e.entity);ok(row&&row.actor===e.actor&&validTime(row.created)&&row.created<=e.created&&auditRows.some(w=>w.seq<e.seq&&w.entity===row.document&&['invoice.post','price-note.post','progress.post','fulfillment.bill'].includes(w.action)&&w.created<=row.created),'Invalid payment terms archive event');const {replayed,...produced}=savePaymentTerms(nested(db),{...a,login:row.actor,capabilities:['terms:write']},JSON.parse(row.input),row.created);ok(!replayed&&same(produced,mapped(row)),'Invalid payment terms archive parity');}
-  ok(sameRows(db.rows('SELECT * FROM p_terms_event WHERE tenant=?',a.tenant),data.p_terms_event.map(mapped)),'Invalid payment terms archive parity');
+  for(const e of termEvents){yield 1;const row=byId('p_terms_event').get(e.entity);ok(row&&row.actor===e.actor&&validTime(row.created)&&row.created<=e.created&&auditRows.some(w=>w.seq<e.seq&&w.entity===row.document&&['invoice.post','price-note.post','progress.post','fulfillment.bill'].includes(w.action)&&w.created<=row.created),'Invalid payment terms archive event');const {replayed,...produced}=savePaymentTerms(nested(db),{...a,login:row.actor,capabilities:['terms:write']},JSON.parse(row.input),row.created);ok(!replayed&&same(produced,mapped(row)),'Invalid payment terms archive parity');}
+  yield* parity('p_terms_event','Invalid payment terms archive parity');
   const budgetEvents=auditRows.filter(e=>e.action==='account.budget');
   ok(budgetEvents.length===data.g_budget_event.length&&new Set(budgetEvents.map(e=>e.entity)).size===budgetEvents.length,'Invalid financial budget archive history');
-  for(const e of budgetEvents){const row=data.g_budget_event.find(x=>x.id===e.entity);ok(row&&row.actor===e.actor&&validTime(row.created)&&row.created<=e.created,'Invalid financial budget archive event');const {replayed,...produced}=saveFinancialBudget(nested(db),{...a,login:row.actor,capabilities:['budget:write']},JSON.parse(row.input),row.created);ok(!replayed&&same(produced,mapped(row)),'Invalid financial budget archive parity');}
-  ok(sameRows(db.rows('SELECT * FROM g_budget_event WHERE tenant=?',a.tenant),data.g_budget_event.map(mapped)),'Invalid financial budget archive parity');
+  for(const e of budgetEvents){yield 1;const row=byId('g_budget_event').get(e.entity);ok(row&&row.actor===e.actor&&validTime(row.created)&&row.created<=e.created,'Invalid financial budget archive event');const {replayed,...produced}=saveFinancialBudget(nested(db),{...a,login:row.actor,capabilities:['budget:write']},JSON.parse(row.input),row.created);ok(!replayed&&same(produced,mapped(row)),'Invalid financial budget archive parity');}
+  yield* parity('g_budget_event','Invalid financial budget archive parity');
   const catalogEvents=auditRows.filter(e=>e.action==='pos.catalog');
   ok(catalogEvents.length===data.ps_catalog_event.length&&new Set(catalogEvents.map(e=>e.entity)).size===catalogEvents.length,'Invalid POS catalog archive history');
-  for(const e of catalogEvents){
-   const row=data.ps_catalog_event.find(x=>x.id===e.entity),firstItem=row&&auditRows.find(x=>x.action==='item.save'&&x.entity===row.item);
+  for(const e of catalogEvents){yield 1;
+   const row=byId('ps_catalog_event').get(e.entity),firstItem=row&&eventFor('item.save',row.item);
    ok(row&&row.actor===e.actor&&firstItem&&firstItem.seq<e.seq&&validTime(row.created)&&row.created<=e.created,'Invalid POS catalog archive event');
    const {replayed,...produced}=savePOSCatalog(nested(db),{...a,login:row.actor,capabilities:['pos:operate','pos:admin']},JSON.parse(row.input),row.created);
    ok(!replayed&&same(produced,mapped(row)),'Invalid POS catalog archive parity');
   }
-  ok(sameRows(db.rows('SELECT * FROM ps_catalog_event WHERE tenant=?',a.tenant),data.ps_catalog_event.map(mapped)),'Invalid POS catalog archive parity');
-  restoreBalanceConfirmations(db,a,data.w_confirmation,data.w_confirmation_response,auditRows,data.w_party,src,confirmationStatement(db,{...a,entitlement:null,roleProfile:null}));
+  yield* parity('ps_catalog_event','Invalid POS catalog archive parity');
+  restoreBalanceConfirmations(db,a,whole('w_confirmation'),whole('w_confirmation_response'),auditRows,whole('w_party'),src,confirmationStatement(db,{...a,entitlement:null,roleProfile:null}));
   audit(db,a,'backup.restore',src);
-  verifyFiscalClosures(db,a,fiscal);endCapacityImport(db,a);return {restored:events.length,items:data.w_item.length,parties:data.w_party.length};
- });
+  verifyFiscalClosures(db,a,fiscal,auditRows);endCapacityImport(db,a);return {restored:events.length,items:data.w_item.length,parties:data.w_party.length};
 }

@@ -2,6 +2,7 @@
 // is implemented. Its invoice/settlement sources are created by the shared
 // workspace posting services inside one store transaction.
 import {calculateReferenceInvoice,calculateReferenceReturn} from '../src/exact-invoice-calculation.mjs';
+import {exactReturnCalculation} from '../src/reference-posting.mjs';
 import {minorPrice,planPOSTenders,planPOSRefund,planPOSClose} from './pos-calculation.mjs';
 const ok=(v,m)=>{if(!v)throw Error(m);};
 const key=v=>typeof v==='string'&&/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,95}$/.test(v);
@@ -142,7 +143,8 @@ export function POSRefundQuote(db,a,v){
  const micros=x=>{ok(typeof x==='string'&&/^\d{1,9}(\.\d{1,6})?$/.test(x),'Invalid return quantity');const [q,r='']=x.split('.');return Number(BigInt(q)*1000000n+BigInt(r.padEnd(6,'0')));};
  const returned=new Map(db.rows('SELECT l.line_idx,SUM(l.qty_micros) qty FROM p_return_line l JOIN p_return h ON h.tenant=l.tenant AND h.id=l.id WHERE h.tenant=? AND h.original=? GROUP BY l.line_idx',a.tenant,sale.invoice).map(r=>[r.line_idx,r.qty]));
  const lines=v.lines.slice().sort((a,b)=>a.originalLineIndex-b.originalLineIndex).map(r=>{ok(exact(r,['originalLineIndex','quantity'])&&Number.isSafeInteger(r.originalLineIndex)&&!seen.has(r.originalLineIndex),'Invalid return line');const i=r.originalLineIndex,l=original.command.lines[i],policy=original.policy.items[i];ok(l&&policy,'Invalid return line');seen.add(i);const qty=micros(r.quantity);ok(qty>0&&qty+(returned.get(i)??0)<=micros(l.quantity),'Return exceeds original line quantity');return {quantity:r.quantity,unitPrice:l.unitPrice,wholeUnit:!!policy.wholeUnit};});
- const calc=calculateReferenceReturn({lines,wholeUnit:false,taxRateBps:original.policy.taxRate,discount:original.command.discount,included:original.command.included});
+ const natural=calculateReferenceReturn({lines,wholeUnit:false,taxRateBps:original.policy.taxRate,discount:original.command.discount,included:original.command.included});
+ const rows=v.lines.slice().sort((a,b)=>a.originalLineIndex-b.originalLineIndex).map(r=>({originalLineIndex:r.originalLineIndex,quantityMicros:micros(r.quantity)})),{calc}=exactReturnCalculation(db,a.tenant,sale.invoice,{calculation},original.command,rows,natural);
  const before=db.rows('SELECT COALESCE(SUM(total),0) n FROM p_return WHERE tenant=? AND original=?',a.tenant,sale.invoice)[0].n;
  ok(calc.totalMinor>0&&before+calc.totalMinor<=calculation.totalMinor,'Return exceeds original value');
  const prior=new Map();for(const r of db.rows('SELECT result FROM ps_refund WHERE tenant=? AND sale=?',a.tenant,sale.id))for(const p of JSON.parse(r.result).payments)prior.set(p.method,(prior.get(p.method)??0)+p.amountMinor);
