@@ -5,6 +5,7 @@
 import pg from 'pg';
 import {createHash} from 'node:crypto';
 import {Storage} from './sqlite-runtime.mjs';
+import {initializeNativeVault,nativeVaultFactory,guardedLegacyVaultFactory} from './postgres-vault.mjs';
 const {Pool}=pg;
 const sha=b=>createHash('sha256').update(b).digest('hex');
 const idFor=(kind,name)=>sha(kind+'\0'+name);
@@ -37,7 +38,7 @@ function validateHead(h,max){
  if(generation<1n||!Number.isSafeInteger(length)||length<512||length>max||page<512||page>65536||(page&(page-1))||length%page||!objectId.test(h.image_hash))throw Error('Invalid persisted runtime metadata');
  return {length,page,generation};
 }
-export async function createPostgresRuntime({connectionString,space,classes,env,maxImageBytes=64*1024*1024,poolOptions={}}){
+export async function createPostgresRuntime({connectionString,space,classes,env,maxImageBytes=64*1024*1024,poolOptions={},nativeVault=false}){
  if(!connectionString||!spaceId.test(space??''))throw Error('DATABASE_URL and a valid NEXT_DB_NAMESPACE are required');
  if(!Number.isSafeInteger(maxImageBytes)||maxImageBytes<1024*1024||maxImageBytes>256*1024*1024)throw Error('Invalid runtime image capacity');
  const pool=new Pool({connectionString,max:12,connectionTimeoutMillis:10000,idleTimeoutMillis:30000,...poolOptions});
@@ -51,10 +52,12 @@ export async function createPostgresRuntime({connectionString,space,classes,env,
    await client.query('BEGIN');
    await client.query("SELECT pg_advisory_xact_lock(hashtextextended('bizmind:runtime-schema:v1',0))");
    await client.query(SCHEMA);
+   await initializeNativeVault(client,space,nativeVault);
    await client.query('COMMIT');
   }catch(e){await client.query('ROLLBACK').catch(()=>{});throw e;}
   finally{client.release();}
  }catch(e){await pool.end();throw e;}
+ env.NEXT_NATIVE_VAULT=nativeVault?nativeVaultFactory({pool,space,legacyObjectId:name=>idFor('workspace',name)}):guardedLegacyVaultFactory({pool,space});
  const entries=new Map(),readyAlarms=new Set();let closed=false,runningAlarms=0;
  // A monthly alarm holds its workspace transaction while it calls the
  // separate encrypted-vault object. Unbounded overdue alarms can reserve
