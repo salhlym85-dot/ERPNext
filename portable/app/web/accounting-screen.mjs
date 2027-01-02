@@ -20,9 +20,10 @@ export function renderAccountingScreen(ctx){
  async function reload(patch={}){if(ui.busy||pendingWrite())return;if(ui.bankDirty){if(!confirm(translate(uiMessage("مغادرة تخصيصات المطابقة غير المحفوظة؟"))))return;ui.bankDirty=false;ui.bankSelected=null;}if(ui.budgetDirty){if(!confirm(translate(uiMessage("مغادرة الموازنة غير المحفوظة؟"))))return;ui.budgetEditing=null;ui.budgetDirty=false;}const old={...ui};Object.assign(ui,patch);ui.busy=true;try{setState(await api('accounting-view',accountingQueryFor(ui,state.company)));ui.detail=null;ui.detailStack=[];ui.showPreview=false;draw();}catch(e){Object.assign(ui,old);error(e);}finally{ui.busy=false;}}
  function navigate(tab,patch={}){if(ui.budgetDirty&&!confirm(translate(uiMessage("مغادرة الموازنة غير المحفوظة؟"))))return;ui.budgetEditing=null;ui.budgetDirty=false;if(ui.editing&&!confirm(translate(uiMessage("هل تريد مغادرة القيد غير المحفوظ؟"))))return;void reload({tab,page:1,query:'',editing:false,...patch});}
  const tabs=[['overview','نظرة عامة'],['chart','دليل الحسابات'],['journals','القيود اليومية'],['ledger','دفتر الأستاذ'],['reports','التقارير المالية'],['budgets','الموازنات'],['presentation','سياسة العرض'],...(moduleAccess('bank')&&operation('bank-state')?[['bank','المطابقة البنكية']]:[]),...(can('profile')?[['fiscal','الفترات والإقفال']]:[])];
- if(ui.detail&&['journals','ledger'].includes(ui.tab)){showDetail();return;}
+ if(ui.detail){showDetail();return;}
  root.append(heading(uiMessage("المحاسبة"),uiMessage("القيود الفعلية والمستندات المترابطة والأرصدة المالية")));
  const nav=E('nav',null,'sales-workflow');for(const [k,l] of tabs)nav.append(btn(uiLabel(l),()=>navigate(k),ui.tab===k));root.append(nav);
+ if(ui.editing){journalEditor();return;}
  if(m){const metrics=E('section',null,'insights');for(const [l,v] of [['الأصول',money(m.assets)],['الالتزامات',money(m.liabilities)],['صافي نتيجة الفترة',money(m.profit)],['دفتر الأستاذ',m.balanced?'متوازن':'غير متوازن']])metrics.append(add(E('div'),E('span',uiLabel(l)),E('strong',uiLabel(v))));root.append(metrics);}
  const filters=E('div',null,'accounting-filters'),f=[]
  if(!['bank','fiscal'].includes(ui.tab)){
@@ -35,8 +36,10 @@ export function renderAccountingScreen(ctx){
  }
  const reportTabs=['chart','journals','ledger','reports','budgets'];
  if(reportTabs.includes(ui.tab)&&!(ui.tab==='ledger'&&!ui.account)){
-  const actions=E('div',null,'actions');if(operation('print'))actions.append(btn(uiMessage("معاينة وطباعة"),()=>window.open('/api/accounting-print?'+new URLSearchParams(accountingQueryFor(ui,state.company)),'_blank','noopener')));
-  if(['owner','accountant'].includes(state.user.role)&&operation('export'))actions.append(btn(uiMessage("تصدير Excel / CSV"),async()=>{try{const r=await fetch('/api/accounting-export',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(accountingQueryFor(ui,state.company))});if(!r.ok)throw Error('تعذر تصدير التقرير');const u=URL.createObjectURL(await r.blob()),a=E('a');a.href=u;a.download='NEXT-accounting-'+ui.tab+'.csv';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),2000);}catch(e){error(e);}}));root.append(actions);
+  const actions=E('div',null,'actions accounting-register-actions');
+  if(ui.tab==='journals'&&can('journal')&&permit('journal'))actions.append(btn(uiMessage('قيد يومية جديد'),()=>{ui.editing=true;draw();},true));
+  if(operation('print'))actions.append(btn(uiMessage("معاينة وطباعة"),()=>window.open('/api/accounting-print?'+new URLSearchParams(accountingQueryFor(ui,state.company)),'_blank','noopener')));
+  if(['owner','accountant'].includes(state.user.role)&&operation('export'))actions.append(btn(uiMessage("تصدير Excel / CSV"),async()=>{try{const r=await fetch('/api/accounting-export',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(accountingQueryFor(ui,state.company))});if(!r.ok)throw Error('تعذر تصدير التقرير');const u=URL.createObjectURL(await r.blob()),a=E('a');a.href=u;a.download='NEXT-accounting-'+ui.tab+'.csv';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),2000);}catch(e){error(e);}}));if(actions.childElementCount)filters.append(actions);
  }
  function pager(x){const bar=E('div',null,'pagination'),prev=btn(uiMessage("السابق"),()=>reload({page:x.page-1})),next=btn(uiMessage("التالي"),()=>reload({page:x.page+1}));prev.disabled=x.page<=1;next.disabled=x.page>=x.pages;bar.append(prev,E('span',uiMessage("{0} سجل · {1} / {2}",x.count,x.page,x.pages)),next);return bar;}
  const amountRows=(rows,cols)=>rows.map(r=>cols.map(k=>money(r[k])));
@@ -46,14 +49,39 @@ export function renderAccountingScreen(ctx){
   const back=()=>{ui.detail=ui.detailStack?.pop()??null;ui.showPreview=false;draw();};
   const type=x.closing?uiMessage('إقفال مالي'):uiLabel(kinds[x.kind]??x.kind);
   const actions=[];
-  if(can('journal')&&permit('journal')){
-   actions.push({label:uiMessage('قيد يومية جديد'),run:()=>navigate('journals',{editing:true})});
-   if(x.canReverse)actions.push({label:uiMessage('تصحيح القيد'),panel:add(E('div'),E('p',uiMessage('القيد المرحل ثابت؛ أي تصحيح يتم بقيد عكسي أو من المصدر الأصلي.'),'field-note'),form([field('date',uiMessage("تاريخ التصحيح"),date(),'date'),field('memo',uiMessage("سبب التصحيح"))],v=>{if(!confirm(translate(uiMessage("اعتماد قيد عكسي مستقل؟ سيبقى القيد الأصلي محفوظًا."))))return;save('journal',{requestId:rid(),kind:'Reversal',date:v.date,memo:v.memo.trim(),lines:[],original:x.id},()=>{ui.detail=null;ui.detailStack=[];});},uiMessage("ترحيل قيد عكسي")))});
+  const allowed=can('journal')&&permit('journal');
+  const operational=x.source==='P'||x.protectedSource;
+  const blocked=operational?uiMessage('تصحيح هذا القيد يتم من المستند الأصلي.'):
+   x.reversedBy?uiMessage('تم عكس هذا القيد بالفعل.'):
+   !x.canReverse||x.closing?uiMessage('العكس غير متاح لهذا النوع من القيود.'):
+   !allowed?uiMessage('صلاحياتك الحالية لا تسمح بعكس القيد.'):null;
+  const eligible=['Manual Journal','Cash Transfer'].includes(x.kind)&&!operational&&!x.closing&&allowed;
+  const canCopy=eligible&&x.lines.every(l=>view.accounts?.some(a=>a.manualAllowed&&a.code===l.code));
+  const draftBlocked=blocked||(!canCopy?uiMessage('لا يمكن فتح مسودة لأن بعض الحسابات غير متاحة للإدخال اليدوي.'):null);
+  function finishCorrection(copy,postingDate){
+   ui.detail=null;ui.detailStack=[];ui.showPreview=false;
+   ui.editing=copy?{id:x.id,kind:x.kind,memo:x.memo,date:postingDate,lines:x.lines}:false;
   }
+  function correction(copy){
+   const note=copy?uiMessage('سيُرحّل قيد عكسي مستقل ثم تُفتح نسخة غير محفوظة للتعديل. يبقى الأصل محفوظًا، ولا تُرحّل النسخة إلا بعد اعتمادك.'):uiMessage('القيد المرحل ثابت؛ أي تصحيح يتم بقيد عكسي أو من المصدر الأصلي.');
+   const initial=[date(),x.date,state.company?.open_from].filter(Boolean).sort().at(-1);
+   return add(E('div'),E('p',note,'field-note'),form([
+    field('date',uiMessage('تاريخ التصحيح'),initial,'date'),field('memo',uiMessage('سبب التصحيح'))
+   ],v=>{
+    if(!confirm(translate(copy?uiMessage('تأكيد عكس القيد وفتح نسخة غير محفوظة؟'):uiMessage('اعتماد قيد عكسي مستقل؟ سيبقى القيد الأصلي محفوظًا.'))))return;
+    save('journal',{requestId:rid(),kind:'Reversal',date:v.date,memo:v.memo.trim(),lines:[],original:x.id},()=>finishCorrection(copy,v.date));
+   },copy?uiMessage('عكس وفتح مسودة'):uiMessage('ترحيل قيد عكسي')));
+  }
+  actions.push({label:uiMessage('عكس القيد'),key:'reverse',disabled:blocked,panel:blocked?null:correction(false)},
+   {label:uiMessage('إرجاع لمسودة'),key:'redraft',disabled:draftBlocked,panel:draftBlocked?null:correction(true)});
+  if(x.reversedBy&&canCopy)actions.push({label:uiMessage('فتح نسخة للتعديل'),run:()=>{finishCorrection(true,x.date);draw();}});
+  const origin=sourceAction?.(x);
+  if(origin)actions.push({label:uiMessage('فتح المستند التشغيلي'),run:()=>origin.click(),primary:true});
+  if(allowed)actions.push({label:uiMessage('قيد يومية جديد'),run:()=>navigate('journals',{editing:true})});
   if(operation('print'))actions.push(
    {label:ui.showPreview?uiMessage('إخفاء المعاينة'):uiMessage('معاينة القيد'),run:()=>{ui.showPreview=!ui.showPreview;draw();}},
    {label:uiMessage('طباعة القيد'),run:()=>window.open('/api/accounting-journal-print?'+query,'_blank','noopener')});
-  const related=E('div',null,'inventory-linked-records'),source=sourceAction?.(x);if(source)related.append(source);
+  const related=E('div',null,'inventory-linked-records'),source=origin;if(source)related.append(source);
   for(const [label,id] of [['القيد الأصلي',x.original],['القيد العكسي',x.reversedBy]])if(id){const b=openRecord({source:'G',id},true);setUiText(b,uiMessage('{0} · {1}',uiLabel(label),id));related.append(b);}
   if(!related.childElementCount)related.append(E('p',uiMessage("لا توجد مستندات مرتبطة متاحة لهذا القيد."),'field-note'));
   const lines=table([uiMessage('الحساب'),uiMessage('مدين'),uiMessage('دائن')],[
@@ -66,7 +94,7 @@ export function renderAccountingScreen(ctx){
   const page={
    register:{label:uiMessage(ui.tab==='ledger'?'دفتر الأستاذ':'القيود اليومية'),open:()=>{if(q.tab!==ui.tab){navigate(ui.tab);return;}ui.detailStack=[];back();}},
    type,actions,steps:[[uiMessage('مسودة'),false],[uiMessage('مرحل'),!x.reversedBy],...(x.reversedBy?[[uiMessage('معكوس'),true]]:[])],
-   notice:x.protectedSource?uiMessage('هذا القيد مرتبط بمستند تشغيلي؛ التصحيح من الوحدة الأصلية.'):null,
+   notice:draftBlocked,
    facts:[[[uiMessage('المرجع'),x.reference||x.id],[uiMessage('البيان'),x.memo||'—']],
     [[uiMessage('تاريخ القيد'),x.date],[uiMessage('المصدر'),uiMessage(x.source==='P'?'مستند تشغيلي':'قيد دفتر اليومية')]]],
    tabs:[{key:'lines',label:uiMessage('بنود القيد المحاسبي'),nodes:[lines]},
@@ -78,12 +106,16 @@ export function renderAccountingScreen(ctx){
   if(operation('print')&&ui.showPreview){const side=E('aside',null,'card document-preview-card accounting-preview-card'),frame=E('iframe'),area=E('div',null,'document-preview-area'),tools=E('div',null,'document-preview-toolbar');setUiProperty(frame,"title",uiMessage("معاينة قيد {0}",x.id));frame.setAttribute('sandbox','');frame.src='/api/accounting-journal-preview?'+query;area.append(frame);let scale=1,expanded=false;const label=E('small','100%'),zoom=n=>{scale=Math.max(.75,Math.min(1.5,n));frame.style.transform='scale('+scale+')';setUiText(label,Math.round(scale*100)+'%');},expand=btn(uiMessage("توسيع"),()=>setExpanded(!expanded));function setExpanded(v){expanded=v;side.classList.toggle('preview-expanded',v);setUiText(expand,(v?uiMessage("إغلاق التوسيع"):uiMessage("توسيع")));}side.addEventListener('keydown',e=>{if(e.key==='Escape'&&expanded){setExpanded(false);expand.focus();}});tools.append(btn('−',()=>zoom(scale-.25)),uiTextNode(uiLabel(label)),btn('+',()=>zoom(scale+.25)),btn(uiMessage("ملاءمة"),()=>zoom(1)),expand,btn(uiMessage("طباعة القيد"),print));side.append(add(E('div',null,'document-preview-head'),E('strong',uiMessage("معاينة القيد")),btn(uiMessage("إغلاق المعاينة"),()=>{ui.showPreview=false;draw();})),E('div',x.id,'document-preview-name'),area,tools);layout.insertBefore(side,history);history.classList.add('journal-preview-history');}
  }
  function journalEditor(){
-  const accounts=view.accounts.filter(x=>x.manualAllowed),panel=section(uiMessage("قيد يومية جديد")),kindSelect=select('kind',uiMessage("نوع القيد"),[['Manual Journal',uiMessage("قيد يدوي")],['Opening Balance',uiMessage("أرصدة افتتاحية (مرة واحدة)")],['Cash Transfer',uiMessage("تحويل بين حسابين نقديين")]],'Manual Journal'),dateField=field('date',uiMessage("تاريخ القيد"),date(),'date'),memo=field('memo',uiMessage("البيان")),lines=E('div',null,'accounting-line-editor'),total=E('p','', 'field-note'),submit=btn(uiMessage("ترحيل القيد"),()=>{},true);submit.type='submit';const formEl=E('form',null,'accounting-journal-form');
+  const draft=typeof ui.editing==='object'?ui.editing:null;
+  const accounts=view.accounts.filter(x=>x.manualAllowed),panel=section(draft?uiMessage('مسودة تصحيح للقيد {0}',draft.id):uiMessage('قيد يومية جديد')),kindSelect=select('kind',uiMessage("نوع القيد"),[['Manual Journal',uiMessage("قيد يدوي")],['Opening Balance',uiMessage("أرصدة افتتاحية (مرة واحدة)")],['Cash Transfer',uiMessage("تحويل بين حسابين نقديين")]],draft?.kind??'Manual Journal'),dateField=field('date',uiMessage("تاريخ القيد"),draft?.date??date(),'date'),memo=field('memo',uiMessage("البيان"),draft?.memo??""),lines=E('div',null,'accounting-line-editor'),total=E('p','', 'field-note'),submit=btn(uiMessage("ترحيل القيد"),()=>{},true);submit.type='submit';const formEl=E('form',null,'accounting-journal-form');
   function recalc(){try{const rows=[...lines.children];let dr=0,cr=0,valid=rows.length>=2;for(const row of rows){const d=minor(row.querySelector('[name=debit]').value),c=minor(row.querySelector('[name=credit]').value);dr+=d;cr+=c;valid&&=!!row.querySelector('select').value&&((d>0)!==(c>0));}setUiText(total,uiMessage("المدين {0} · الدائن {1} · الفرق {2}",money(dr),money(cr),money(dr-cr)));submit.disabled=!valid||dr<=0||dr!==cr||pendingWrite();}catch(e){setUiText(total,e.message);submit.disabled=true;}}
-  function line(){const box=E('div',null,'accounting-line'),account=select('account',uiMessage("الحساب"),[['',uiMessage("اختر حسابًا")],...accounts.map(x=>[x.code,x.code+' · '+x.name])],''),dr=field('debit',uiMessage("مدين"),'0'),cr=field('credit',uiMessage("دائن"),'0');for(const el of [dr,cr])el.querySelector('input').inputMode='decimal';box.append(account,dr,cr,btn(uiMessage("حذف"),()=>{if(lines.children.length>2){box.remove();recalc();}}));box.addEventListener('input',recalc);lines.append(box);recalc();}
+  const decimal=n=>Math.floor(n/100)+'.'+String(n%100).padStart(2,'0');
+  function line(item){const box=E('div',null,'accounting-line'),account=select('account',uiMessage("الحساب"),[['',uiMessage("اختر حسابًا")],...accounts.map(x=>[x.code,x.code+' · '+x.name])],item?.code??''),dr=field('debit',uiMessage("مدين"),item?decimal(item.debit):'0'),cr=field('credit',uiMessage("دائن"),item?decimal(item.credit):'0');for(const el of [dr,cr])el.querySelector('input').inputMode='decimal';box.append(account,dr,cr,btn(uiMessage("حذف"),()=>{if(lines.children.length>2){box.remove();recalc();}}));box.addEventListener('input',recalc);lines.append(box);recalc();}
   kindSelect.querySelector('select').onchange=()=>{if(kindSelect.querySelector('select').value==='Opening Balance')dateField.querySelector('input').value=state.company.open_from;};
-  const more=btn(uiMessage("إضافة سطر"),()=>{if(lines.children.length<100)line();});line();line();
-  formEl.append(add(E('div',null,'workspace-form'),kindSelect,dateField,memo),lines,more,total,submit,btn(uiMessage("إلغاء"),()=>{ui.editing=false;draw();}));formEl.onsubmit=e=>{e.preventDefault();try{const rows=[...lines.children].map(row=>({account:row.querySelector('select').value,debit:minor(row.querySelector('[name=debit]').value),credit:minor(row.querySelector('[name=credit]').value)}));if(!confirm(translate(uiMessage("اعتماد القيد وترحيله؟"))))return;save('journal',{requestId:rid(),kind:kindSelect.querySelector('select').value,date:dateField.querySelector('input').value,memo:memo.querySelector('input').value.trim(),lines:rows,original:null},()=>{ui.editing=false;});}catch(e){error(e);}};panel.append(formEl);root.append(panel);
+  const more=btn(uiMessage("إضافة سطر"),()=>{if(lines.children.length<100)line();});
+  if(draft){panel.append(E('p',uiMessage('تم عكس الأصل. هذه المسودة غير محفوظة وستُفقد عند المغادرة.'),'field-note'));draft.lines.forEach(line);}
+  else{line();line();}
+  formEl.append(add(E('div',null,'workspace-form'),kindSelect,dateField,memo),lines,more,total,submit,btn(uiMessage("إلغاء"),()=>{if(draft&&!confirm(translate(uiMessage("هل تريد مغادرة القيد غير المحفوظ؟"))))return;ui.editing=false;draw();}));formEl.onsubmit=e=>{e.preventDefault();try{const rows=[...lines.children].map(row=>({account:row.querySelector('select').value,debit:minor(row.querySelector('[name=debit]').value),credit:minor(row.querySelector('[name=credit]').value)}));if(!confirm(translate(uiMessage("اعتماد القيد وترحيله؟"))))return;save('journal',{requestId:rid(),kind:kindSelect.querySelector('select').value,date:dateField.querySelector('input').value,memo:memo.querySelector('input').value.trim(),lines:rows,original:null},()=>{ui.editing=false;});}catch(e){error(e);}};panel.append(formEl);root.append(panel);
  }
  if(ui.tab==='overview'){
   root.append(section(uiMessage("الملخص الدفتري"),table([uiMessage("افتتاحي مدين"),uiMessage("افتتاحي دائن"),uiMessage("حركة مدين"),uiMessage("حركة دائن"),uiMessage("ختامي مدين"),uiMessage("ختامي دائن")],[[...['openingDebit','openingCredit','debit','credit','endingDebit','endingCredit'].map(k=>money(m[k]))]]),E('p',uiMessage("النطاق {0} إلى {1}",q.from,q.to))),section(uiMessage("آخر القيود في الفترة"),table([uiMessage("الرقم"),uiMessage("التاريخ"),uiMessage("النوع"),uiMessage("البيان"),uiMessage("مدين"),uiMessage("دائن"),''],d.recent.map(r=>[r.id,r.date,(r.closing?uiMessage("إقفال مالي"):(uiLabel(kinds[r.kind])??r.kind)),r.memo,money(r.debit),money(r.credit),openRecord(r)]))));
@@ -110,7 +142,6 @@ export function renderAccountingScreen(ctx){
   root.append(section(uiMessage("دليل الحسابات حسب التصنيف"),table([uiMessage("الرمز"),uiMessage("الحساب"),uiMessage("التصنيف"),uiMessage("المجموعة"),uiMessage("النوع"),uiMessage("مدين"),uiMessage("دائن"),uiMessage("الرصيد"),''],d.rows.map(r=>[r.code,r.name,uiLabel(roots[r.root]),view.tree?.groups.find(g=>g.group_id===view.tree.assignments.find(x=>x.account===r.code)?.group_id)?.name??'—',uiLabel(controls[r.control]),money(r.debit),money(r.credit),money(r.endingMinor),btn('دفتر الحساب',()=>navigate('ledger',{account:r.code}))])),pager(d)));return;
  }
  if(ui.tab==='journals'){
-  if(ui.editing)journalEditor();else if(can('journal')&&permit('journal'))root.append(btn(uiMessage("قيد يومية جديد"),()=>{ui.editing=true;draw();},true));
   root.append(section(uiMessage("القيود المرحلة"),table([uiMessage("الرقم"),uiMessage("التاريخ"),uiMessage("النوع"),uiMessage("المصدر"),uiMessage("البيان"),uiMessage("المدين"),uiMessage("الدائن"),''],d.rows.map(r=>[r.id,r.date,(r.closing?uiMessage("إقفال مالي"):(uiLabel(kinds[r.kind])??r.kind)),(r.source==='P'?uiMessage("مستند تشغيلي"):(r.reversed?uiMessage("معكوس"):uiMessage("دفتر اليومية"))),r.memo,money(r.debit),money(r.credit),openRecord(r)])),pager(d)));showDetail();return;
  }
  if(ui.tab==='ledger'){

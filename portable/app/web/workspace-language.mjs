@@ -2,6 +2,17 @@ import {uiCatalog} from './ui-catalog.mjs';
 // Exact, explicitly maintained interface strings only. Never translate a
 // document's values, customer names, product descriptions, or print data.
 const originalTranslations=Object.freeze({
+ 'عكس القيد':'Reverse entry','إرجاع لمسودة':'Return to draft','عكس وفتح مسودة':'Reverse and open draft',
+ 'سيُرحّل قيد عكسي مستقل ثم تُفتح نسخة غير محفوظة للتعديل. يبقى الأصل محفوظًا، ولا تُرحّل النسخة إلا بعد اعتمادك.':'A separate reversal will be posted. An unsaved copy will open for editing. The original stays on record and the copy requires separate approval.',
+ 'تأكيد عكس القيد وفتح نسخة غير محفوظة؟':'Confirm reversal and open an unsaved copy?',
+ 'مسودة تصحيح للقيد {0}':'Correction draft for {0}',
+ 'تم عكس الأصل. هذه المسودة غير محفوظة وستُفقد عند المغادرة.':'The original was reversed. This unsaved draft will be lost if you leave.',
+ 'تم عكس هذا القيد بالفعل.':'This entry has already been reversed.',
+ 'العكس غير متاح لهذا النوع من القيود.':'Reversal is unavailable for this type of entry.',
+ 'لا يمكن فتح مسودة لأن بعض الحسابات غير متاحة للإدخال اليدوي.':'Some accounts are unavailable for manual entry. A draft cannot be opened.',
+ 'صلاحياتك الحالية لا تسمح بعكس القيد.':'Your current permissions do not allow reversal.',
+ 'تصحيح هذا القيد يتم من المستند الأصلي.':'Correct this entry through its source document.',
+ 'فتح نسخة للتعديل':'Open editable copy',
  'تم ترحيل القيد':'Journal entry posted','توقيت الرياض':'Riyadh time','منفّذ غير محدد':'Unknown user',
  'الرئيسية':'Home','الصفحة الرئيسية':'Home','مساحة العمل':'Workspace','قائمة الوحدات':'Module menu','وحدات النظام':'System modules','مسار الشاشة':'Screen location','إغلاق القائمة':'Close menu',
  'الإشعارات':'Notifications','الإشعارات والرسائل والملاحظات':'Notifications, messages and notes','الرسائل':'Messages','الملاحظات':'Notes','تحديث':'Refresh','خروج':'Sign out','مسح البحث':'Clear search','ابحث عن وحدة أو مستند…':'Search for a module or document…','البحث في الوحدات والمستندات':'Search modules and documents','المستندات':'Documents','لا توجد وحدات مطابقة متاحة لحسابك':'No matching modules are available to your account','لا توجد مستندات مطابقة':'No matching documents','جارٍ تحميل مساحة العمل…':'Loading workspace…',

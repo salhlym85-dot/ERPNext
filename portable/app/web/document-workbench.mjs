@@ -51,7 +51,7 @@ export function mountDocumentWorkbench({root,d,page,E,add,btn,table,money,kind,a
   const top=task.getBoundingClientRect().top;if(top<70||top>innerHeight-220)task.scrollIntoView({block:'start',behavior:'smooth'});
  }
  const run=(action,trigger)=>action.panel?openTask(action,trigger):action.run();
- for(const action of page.actions??[]){const b=btn(action.label,()=>run(action,b),!!action.primary);if(action.panel)b.setAttribute('aria-expanded','false');if(action.key)b.dataset.documentAction=action.key;buttons.append(b);}
+ for(const action of page.actions??[]){const b=btn(action.label,()=>run(action,b),!!action.primary);if(action.disabled){b.disabled=true;setUiProperty(b,'title',action.disabled);}if(action.panel)b.setAttribute('aria-expanded','false');if(action.key)b.dataset.documentAction=action.key;buttons.append(b);}
  const more=(page.more??[]).filter(Boolean);
  if(more.length){const menu=E('details',null,'document-more'),list=E('div',null,'document-more-list');menu.append(E('summary',uiMessage('المزيد'),'btn'),list);for(const action of more){const b=btn(action.label,()=>{menu.open=false;run(action,b);});if(action.data)Object.assign(b.dataset,action.data);list.append(b);}
   menu.addEventListener('keydown',e=>{if(e.key==='Escape'&&menu.open){e.stopPropagation();menu.open=false;menu.querySelector('summary').focus();}});menu.addEventListener('focusout',e=>{if(e.relatedTarget&&!menu.contains(e.relatedTarget))menu.open=false;});buttons.append(menu);}

@@ -1,5 +1,6 @@
 // Small, consistent line icons complement (never replace) the existing Arabic labels.
 const paths={
+ reverse:"M4 10h10a6 6 0 0 1 0 12h-3M9 5l-5 5 5 5",draft:"M14 2H5v20h14v-8M9 15l1-4 8-8 3 3-8 8-4 1Z",
  add:'M12 5v14M5 12h14',open:'M5 12h14m-6-6 6 6-6 6',back:'M19 12H5m6-6-6 6 6 6',
  print:'M7 8V3h10v5M7 17H4V9h16v8h-3M7 14h10v7H7zM17 11h.01',
  export:'M12 3v12m-4-4 4 4 4-4M5 16v5h14v-5',edit:'m4 16 12-12 4 4-12 12H4zM13 7l4 4',
@@ -10,6 +11,8 @@ const paths={
  trash:'M4 6h16M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7M14 10v7',
 };
 export function actionKind(label){
+ if(String(label)==="عكس القيد")return "reverse";
+ if(String(label)==="إرجاع لمسودة")return "draft";
  if(/طباعة|^طباعة|معاينة وطباعة/.test(label))return 'print';
  if(/تصدير|تنزيل/.test(label))return 'export';
  if(/^(إضافة|إنشاء) | جديد(?:ة)?$/.test(label))return 'add';
