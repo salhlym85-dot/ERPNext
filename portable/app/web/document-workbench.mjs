@@ -1,6 +1,7 @@
 // Document workspace uses server-authorized workflow records and exact print
 // rendering in a sandboxed same-origin frame. No client-calculated totals.
 import {commercialRecordRoute} from './workspace-navigation.mjs';
+import {ROLE_POLICY,DOCUMENT_TERMS} from './commercial-roles.mjs';
 const eventLabels={'trade.create':'إنشاء المستند التجاري','trade.revise':'تعديل عرض السعر','trade.invoice':'تحويل إلى فاتورة','invoice.post':'ترحيل الفاتورة','fulfillment.post':'تنفيذ حركة المستودع','fulfillment.bill':'فوترة التنفيذ','fulfillment.credit':'إلغاء فوترة','fulfillment.return':'مرتجع التنفيذ','progress.post':'ترحيل مستخلص','price-note.post':'ترحيل إشعار مالي','return.post':'ترحيل مرتجع','receipt.post':'ترحيل سند قبض','supplier.payment':'ترحيل سند صرف','payment.allocate':'ترحيل دفعة موزعة','credit.allocate':'تسوية رصيد دائن','credit.refund':'استرداد رصيد','payment.reverse':'تصحيح سند'};
 export function mountDocumentWorkbench({root,d,panel,E,add,btn,section,table,money,kind,allow,operation,go,previewId,onPreview,back}){
  const graph=d.workflow??{records:[],history:[],limited:false},current=graph.records.find(r=>r.id===d.id)??{id:d.id,kind:d.kind,date:d.date,party:d.party?.name,totalMinor:d.calculation?.totalMinor};
@@ -12,13 +13,15 @@ export function mountDocumentWorkbench({root,d,panel,E,add,btn,section,table,mon
  const workflowBar=E('div',null,'document-progress');workflowBar.setAttribute('aria-label','مسار المستند المرتبط');
  for(const [label,kinds] of stages){const matches=records.filter(r=>kinds.includes(r.kind)),found=matches.find(r=>r.id===d.id)??matches[0];const step=E('button',null,'document-progress-step');step.type='button';step.append(E('strong',label),E('small',matches.length?matches.length+' مستند':'غير مرتبط'));if(found){step.dataset.previewRecord=found.id;step.onclick=()=>selectRecord(found);}else{step.disabled=true;}workflowBar.append(step);}
  const terms=d.printDetails??d.command?.printDetails,summary=E('div',null,'document-context-fields');
- for(const [k,v] of [[purchase?'المورد':'العميل',d.party?.name],['التاريخ',d.date],['عناية',terms?.attention],['مدة السداد',terms?.paymentDays===0?'فوري':terms?.paymentDays!=null?terms.paymentDays+' يوم':null],['المرجع',terms?.reference],['الإجمالي',d.calculation?money(d.calculation.totalMinor):null],['المتبقي',d.outstanding===undefined||d.outstanding===null?null:money(d.outstanding)]])if(v!==null&&v!==undefined&&v!=='')summary.append(add(E('div'),E('small',k),E('strong',v)));
+ const roleLabels=terms?.rolePolicy===ROLE_POLICY?DOCUMENT_TERMS[d.kind]:null;
+ for(const [k,v] of [[purchase?'المورد':'العميل',d.party?.name],['التاريخ',d.date],[roleLabels?.attention??'عناية',terms?.attention],[roleLabels?.paymentDays??'مدة السداد',terms?.paymentDays===0?'فوري':terms?.paymentDays!=null?terms.paymentDays+' يوم':null],[roleLabels?.reference??'المرجع',terms?.reference],['الإجمالي',d.calculation?money(d.calculation.totalMinor):null],['المتبقي',d.outstanding===undefined||d.outstanding===null?null:money(d.outstanding)]])if(v!==null&&v!==undefined&&v!=='')summary.append(add(E('div'),E('small',k),E('strong',v)));
 
 
  const grid=E('div',null,'document-split'),body=E('div',null,'document-center');body.append(header,workflowBar);if(summary.children.length)body.append(summary);body.append(panel);grid.append(body);
- if(terms&&Object.values(terms).some(v=>v!==null&&v!==undefined&&v!=='')){
-  const labels={validUntil:'صالح حتى',paymentDays:'مدة السداد (أيام)',attention:'عناية',reference:'المرجع',intro:'المقدمة',paymentTerms:'شروط السداد',deliveryTerms:'شروط التسليم',conditions:'الشروط والأحكام'};
-  const details=E('details',null,'document-term-summary card');details.append(E('summary','البيانات التجارية والشروط'));const list=E('div',null,'document-term-list');for(const [k,l] of Object.entries(labels))if(terms[k]!==undefined&&terms[k]!==null&&terms[k]!=='')list.append(add(E('div'),E('small',l),E('p',terms[k])));details.append(list);body.append(details);
+ if(terms){
+  const labels=roleLabels??{validUntil:'صالح حتى',paymentDays:'مدة السداد (أيام)',attention:'عناية',reference:'المرجع',intro:'المقدمة',paymentTerms:'شروط السداد',deliveryTerms:'شروط التسليم',conditions:'الشروط والأحكام'};
+  const list=E('div',null,'document-term-list');for(const [k,l] of Object.entries(labels))if(terms[k]!==undefined&&terms[k]!==null&&terms[k]!=='')list.append(add(E('div'),E('small',l),E('p',terms[k])));
+  if(list.children.length){const details=E('details',null,'document-term-summary card');details.append(E('summary',roleLabels?(d.kind==='Purchase Order'?'بيانات طلب الشراء':d.kind==='Purchase Invoice'?'بيانات فاتورة المورد الفعلية':d.kind==='Quotation'?'بيانات وشروط عرض السعر':'البيانات والشروط المتفق عليها'):'البيانات التجارية والشروط'),list);body.append(details);}
  }
  const side=E('aside',null,'document-preview-card card');side.setAttribute('aria-label','معاينة المستند');
  const previewHead=E('div',null,'document-preview-head'),previewTitle=E('strong','معاينة المستند'),previewName=E('span',null,'document-preview-name'),frameArea=E('div',null,'document-preview-area'),toolbar=E('div',null,'document-preview-toolbar');

@@ -62,6 +62,6 @@ const notes=await Promise.all(Array.from({length:100},()=>data('price-note',note
 const note=notes[0].result;assert.equal(note.stocks[0].quantity,0);assert.equal(note.costAllocation[0].inventoryMinor,-1001);
 assert.equal((await req('price-note',{...noteCmd,requestId:'denied-by-role'},staff)).status,403);
 assert.equal((await req('purchase-detail',{id:note.id},foreign)).status,403);
-const archive=await data('export',undefined);assert.equal(archive.payload.schemaVersion,42);await data('restore',archive,foreign);assert.deepEqual((await data('purchase-list',filter,foreign)).salesPage,(await data('purchase-list',filter)).salesPage);
+const archive=await data('export',undefined);assert.equal(archive.payload.schemaVersion,process.env.NEXT_BROWSER_PROOF==='1'?76:42);if(process.env.NEXT_BROWSER_PROOF==='1')assert.ok(archive.payload.data.w_request.some(r=>JSON.parse(r.payload).printDetails?.rolePolicy==='commercial-role-v1'));await data('restore',archive,foreign);assert.deepEqual((await data('purchase-list',filter,foreign)).salesPage,(await data('purchase-list',filter)).salesPage);
 console.log('PASS: isolated supplier purchase screen routes, partial purchase receipt and invoice, actual payables, allocation and refund, document access and role scope');
 }finally{await mf?.dispose();rmSync(root,{recursive:true,force:true});}
