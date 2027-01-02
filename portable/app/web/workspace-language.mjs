@@ -1,6 +1,7 @@
+import {uiCatalog} from './ui-catalog.mjs';
 // Exact, explicitly maintained interface strings only. Never translate a
 // document's values, customer names, product descriptions, or print data.
-export const translations=Object.freeze({
+const originalTranslations=Object.freeze({
  'الرئيسية':'Home','الصفحة الرئيسية':'Home','مساحة العمل':'Workspace','قائمة الوحدات':'Module menu','وحدات النظام':'System modules','مسار الشاشة':'Screen location','إغلاق القائمة':'Close menu',
  'الإشعارات':'Notifications','الإشعارات والرسائل والملاحظات':'Notifications, messages and notes','الرسائل':'Messages','الملاحظات':'Notes','تحديث':'Refresh','خروج':'Sign out','مسح البحث':'Clear search','ابحث عن وحدة أو مستند…':'Search for a module or document…','البحث في الوحدات والمستندات':'Search modules and documents','المستندات':'Documents','لا توجد وحدات مطابقة متاحة لحسابك':'No matching modules are available to your account','لا توجد مستندات مطابقة':'No matching documents','جارٍ تحميل مساحة العمل…':'Loading workspace…',
  'التجارة':'Commerce','التشغيل':'Operations','المالية':'Finance','الموظفون':'People','التقارير':'Reports','الإدارة':'Administration','المبيعات':'Sales','نقطة البيع':'Point of sale','نقاط البيع':'Points of sale','عروض الأسعار':'Quotations','أوامر البيع':'Sales orders','المشتريات':'Purchases','أوامر الشراء':'Purchase orders','المخزون':'Inventory','العملاء والموردون':'Customers and suppliers','المدفوعات':'Payments','المحاسبة':'Accounting','المصروفات':'Expenses','الموارد البشرية':'Human resources','الرواتب':'Payroll','المشاريع':'Projects','الأصول الثابتة':'Fixed assets','تأجير المعدات':'Equipment rental','التصنيع والإنتاج':'Manufacturing and production','الموافقات والمراجعة':'Approvals and review','مركز المستندات':'Document center','مركز التقارير':'Report center','الإعدادات':'Settings','إدارة المنصة':'Platform management','مالك المنصة · المطور':'Platform owner · Developer','مالك المنصة · مختبر خاص – بيانات تجريبية':'Platform owner · Private test workspace','مالك المنشأة':'Owner','محاسب':'Accountant','موظف مبيعات':'Sales associate','موظف مشتريات':'Purchasing associate','عرض فقط':'View only',
@@ -12,25 +13,55 @@ export const translations=Object.freeze({
  'المبيعات التجارية':'Commercial sales','المخزون والجرد':'Inventory and stock counts','مركز الموافقات':'Approval center','استكمل البيانات أولاً':'Complete setup first','يلزم إضافة جهة وصنف من الوحدات ذات العلاقة.':'Add a party and item in their respective modules first.','الأصناف':'Items','اليوم':'Today','الشهر الحالي':'Current month','جميع الفترات':'All periods','أكمل بيانات المنشأة أولًا':'Complete company information first','أكمل إعداد المنشأة أولًا':'Complete company setup first','لا توجد بيانات متاحة':'No data available','الأرصدة الفعلية والمتاحة، الحركات، تقييم FIFO، والتسويات الموثقة':'Actual and available balances, movements, FIFO valuation and documented adjustments','إعداد واعتماد المسيرات، الصرف، والعكس المحاسبي مع سجل دائم':'Prepare and approve payroll, payments and accounting reversals with a permanent record','العقود والموازنات والمهام وساعات العمل والتحليل المالي الفعلي':'Contracts, budgets, tasks, work hours and actual financial analysis','تقارير المحركات الفعلية في مكان واحد، حسب الصلاحيات والفترة والمصدر':'Operational reports in one place, by permission, period and source','سجل موحد للمستندات الفعلية، مع فتح المصدر الأصلي والطباعة والمرفقات حسب الصلاحيات':'Unified record of documents, original source, printing and attachments by permission','قوائم المواد وأوامر الإنتاج ودُفعات التكلفة الفعلية':'Bills of materials, production orders and actual-cost batches','مصروفات تشغيلية مدفوعة ومطالبات الموظفين':'Paid operating expenses and employee claims','سجل الاقتناء والإهلاك والاستبعاد وربط القيود المحاسبية':'Acquisition, depreciation and disposal register with accounting links','مبيعات مباشرة مستقلة، طاولات، مطبخ، إيصالات وورديات':'Point-of-sale transactions, tables, kitchen, receipts and shifts','القيود الفعلية والمستندات المترابطة والأرصدة المالية':'Journal entries, linked documents and financial balances','ملفات الموظفين والحضور والتعويضات':'Employee profiles, attendance and compensation','العمليات التجارية المترابطة · نقطة البيع مستقلة':'Linked commercial transactions · independent point of sale','مراجعة الطلبات المستحقة قبل اعتمادها في محركاتها الأصلية':'Review pending requests before approving in their original modules','إدارة المعدات والحجوزات والتسليم والاسترجاع والفوترة':'Equipment, reservations, dispatch, returns and invoicing','نظرة عامة مختصرة على دورة المبيعات بالكامل':'A concise overview of the complete sales cycle','نظرة عامة مختصرة على دورة الشراء بالكامل':'A concise overview of the complete purchase cycle','عروض الأسعار ومسار التحويل إلى أوامر بيع':'Quotations and their conversion to sales orders','متابعة التنفيذ والفوترة المباشرة':'Track fulfillment and direct invoicing','ملف الجهة والمستندات المرتبطة':'Party profile and linked documents','دليل العملاء والموردين':'Customer and supplier directory','رجوع إلى الدليل':'Back to directory','إضافة جهة':'Add party','دورة الشراء والاستلام والفواتير والتسويات مع الموردين':'Purchasing, receiving, invoices and supplier settlements','دورة مبيعات المقاولات والتوريدات والخدمات والجملة':'Commercial sales for contracting, supplies, services and wholesale','الفواتير والمرتجعات المترابطة':'Linked invoices and returns','فاتورة جديدة':'New invoice',
  'إعداد مساحة العمل':'Workspace setup','ابدأ بإكمال بيانات المنشأة':'Complete the company information first','بانتظار إعداد المنشأة من المالك':'Awaiting company setup by owner'
 });
-export function translate(text,lang){return lang==='en'&&Object.hasOwn(translations,text)?translations[text]:text;}
-const textTargets='[data-next-i18n]',attrTargets='[data-next-i18n-aria],[data-next-i18n-title],[data-next-i18n-placeholder],[data-next-i18n-label],[data-next-i18n-mobile-label]';
-const attrPairs=[['aria-label','nextI18nAria'],['title','nextI18nTitle'],['placeholder','nextI18nPlaceholder'],['label','nextI18nLabel'],['data-label','nextI18nMobileLabel']];
+export const translations=Object.freeze({...originalTranslations,...uiCatalog});
+let activeLanguage='ar';
+export function setUiLanguage(v){activeLanguage=v==='en'?'en':'ar';}
+export function uiLanguage(){return activeLanguage;}
+const MESSAGE=Symbol('next.ui.message');
+function renderParts(source,values,language){return source.replace(/\{(\d+)\}/g,(token,index)=>Number(index)<values.length?(isUiMessage(values[Number(index)])?translate(values[Number(index)],language):String(values[Number(index)]??'')):token);}
+export function uiMessage(source,...values){return Object.freeze({[MESSAGE]:true,source,values,toString(){return renderParts(source,values,'ar');}});}
+export function isUiMessage(value){return !!value?.[MESSAGE];}
+export function uiLabel(value){if(isUiMessage(value))return value;return typeof value==='string'&&Object.hasOwn(translations,value)?uiMessage(value):value;}
+export function translate(text,lang=activeLanguage){
+ if(isUiMessage(text)){const template=lang==='en'?(translations[text.source]??text.source):text.source;return renderParts(template,text.values,lang);}
+ return lang==='en'&&typeof text==='string'&&Object.hasOwn(translations,text)?translations[text]:text;
+}
+const textBindings=new WeakMap(),attrBindings=new WeakMap();
+function bindText(text,value,lang=activeLanguage){const rendered=String(translate(value,lang));text.nodeValue=rendered;textBindings.set(text,{value,last:rendered});}
+export function uiTextNode(value,doc=globalThis.document){const node=doc.createTextNode(String(translate(value)));if(isUiMessage(value))bindText(node,value);return node;}
+export function setUiText(el,value){el.textContent=value??'';if(isUiMessage(value)&&el.firstChild?.nodeType===3)bindText(el.firstChild,value);return value;}
+const attrPairs=[['aria-label','nextI18nAria'],['title','nextI18nTitle'],['placeholder','nextI18nPlaceholder'],['label','nextI18nLabel'],['data-label','nextI18nMobileLabel'],['aria-description','nextI18nDescription'],['alt','nextI18nAlt']];
+const attrTargets=attrPairs.map(([_,key])=>'[data-'+key.replace(/[A-Z]/g,x=>'-'+x.toLowerCase())+']').join(',');
 const uiTags=new Set(['button','label','h1','h2','h3','h4','th','summary']);
-export function markLanguageText(el,source,lang,force=false){
- if(typeof source!=='string'||!Object.hasOwn(translations,source)||(!force&&!uiTags.has(el.localName)))return el;
- el.dataset.nextI18n=source;const text=el.firstChild;if(text?.nodeType===3)text.nodeValue=translate(source,lang);return el;
+export function markLanguageText(el,source,lang=activeLanguage,force=false){
+ if(!isUiMessage(source)){if(typeof source!=='string'||!Object.hasOwn(force?translations:originalTranslations,source)||(!force&&!uiTags.has(el.localName)))return el;source=uiMessage(source);}
+ const text=[...el.childNodes].find(n=>n.nodeType===3&&(n.nodeValue===String(source)||n.nodeValue===String(translate(source,lang))));
+ if(text){bindText(text,source,lang);el.dataset.nextI18n=source.source;}
+ return el;
 }
-export function markLanguageAttribute(el,attr,source,lang){
- const key=attrPairs.find(([k])=>k===attr)?.[1];if(!key)return;el.setAttribute(attr,translate(source,lang));if(Object.hasOwn(translations,source))el.dataset[key]=source;
-}
-export function switchLanguageNodes(root,lang){
- for(const el of root.querySelectorAll(textTargets)){
-  const source=el.dataset.nextI18n,translation=translations[source];
-  // Preserve dynamic states and child controls. Only the original marked text
-  // node may change, never the contents or values of a form.
-  const node=[...el.childNodes].find(n=>n.nodeType===3&&(n.nodeValue===source||n.nodeValue===translation));if(node)node.nodeValue=translate(source,lang);
+export function markLanguageAttribute(el,attr,source,lang=activeLanguage,force=true){
+ const key=attrPairs.find(([k])=>k===attr)?.[1];if(!key){el.setAttribute(attr,source);return;}
+ // Reuse a bound label when markup intentionally mirrors its placeholder.
+ if(!isUiMessage(source)&&typeof source==='string'){
+  const other=attrBindings.get(el);const mirror=other&&Object.values(other).find(x=>x.last===source);if(mirror)source=mirror.value;
+  else if(force&&Object.hasOwn(translations,source))source=uiMessage(source);
  }
- for(const el of root.querySelectorAll(attrTargets))for(const [attr,key] of attrPairs){const source=el.dataset[key];if(source)el.setAttribute(attr,translate(source,lang));}
+ const rendered=String(translate(source,lang));el.setAttribute(attr,rendered);
+ if(isUiMessage(source)){const bindings=attrBindings.get(el)??{};bindings[attr]={value:source,last:rendered};attrBindings.set(el,bindings);el.dataset[key]=source.source;}
+ else{const bindings=attrBindings.get(el);if(bindings)delete bindings[attr];delete el.dataset[key];}
+}
+export function setUiAttribute(el,attr,value){markLanguageAttribute(el,attr,value,activeLanguage,false);return undefined;}
+export function setUiProperty(el,prop,value){if(['title','placeholder','label'].includes(prop))markLanguageAttribute(el,prop,value,activeLanguage,false);else el[prop]=value;return value;}
+export function uiOption(text,value,doc=globalThis.document){const el=doc.createElement('option');el.value=value;setUiText(el,text);return el;}
+export function switchLanguageNodes(root,lang){
+ setUiLanguage(lang);
+ // Walk only nodes explicitly bound by authored UI messages. Dynamic business
+ // data and form values have no binding and are never inspected for translation.
+ const doc=root.ownerDocument??root,walker=doc.createTreeWalker(root,4);let node;
+ while((node=walker.nextNode())){const b=textBindings.get(node);if(b&&node.nodeValue===b.last){const rendered=String(translate(b.value,lang));node.nodeValue=rendered;b.last=rendered;}}
+ // Static HTML text is explicitly annotated at source, not guessed from DOM.
+ for(const el of root.querySelectorAll('[data-next-i18n]')){const source=el.dataset.nextI18n;if(!source||!Object.hasOwn(translations,source))continue;const text=[...el.childNodes].find(n=>n.nodeType===3&&!textBindings.has(n)&&(n.nodeValue===source||n.nodeValue===translations[source]));if(text)bindText(text,uiMessage(source),lang);}
+ for(const el of root.querySelectorAll(attrTargets))for(const [attr,key] of attrPairs){const b=attrBindings.get(el)?.[attr];if(b&&el.getAttribute(attr)===b.last){const rendered=String(translate(b.value,lang));el.setAttribute(attr,rendered);b.last=rendered;}else if(!b&&el.dataset[key])markLanguageAttribute(el,attr,uiMessage(el.dataset[key]),lang);}
 }
 const langOK=v=>v==='ar'||v==='en';
 export function personalLanguageStore(storage,actorKey){const key='next-language-v1:'+actorKey;return {get(){try{const value=storage.getItem(key);return langOK(value)?value:null;}catch{return null;}},set(value){try{if(value===null)storage.removeItem(key);else if(langOK(value))storage.setItem(key,value);return true;}catch{return false;}}};}

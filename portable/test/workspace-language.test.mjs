@@ -31,3 +31,37 @@ test('uncertain server response reads back language and cannot overwrite a new r
  assert.equal(await persistLanguage({api,language:'en',requestId:()=> 'lang-readback',canRead:true,canWrite:true}),true);
  assert.equal(n,3);
 });
+
+test('explicit UI messages translate their authored labels but preserve raw business values verbatim',async()=>{
+ const {uiMessage,uiLabel}=await import('../app/web/workspace-language.mjs');
+ assert.equal(translate(uiMessage('المبيعات'),'en'),'Sales');
+ assert.equal(translate(uiMessage('{0} · {1}',uiLabel('المبيعات'),'المبيعات'),'en'),'Sales · المبيعات');
+ assert.equal(translate(uiMessage('{0} · {1}','شركة تجريبية','المبيعات'),'ar'),'شركة تجريبية · المبيعات');
+ assert.equal(translate(uiMessage('فتح {0}','المبيعات'),'en'),'Open المبيعات');
+ assert.equal(String(uiMessage('{0} · {1}',uiLabel('المبيعات'),'المبيعات')),'المبيعات · المبيعات');
+ assert.equal(translate(uiMessage('سبب المرتجع'),'en'),'Return reason');
+ assert.equal(translate(uiMessage('فتح وردية'),'en'),'Open shift');
+ assert.equal(translate(uiMessage('طباعة صفحة التوفر'),'en'),'Print availability page');
+});
+
+test('all literal authored UI messages have a verified catalog entry with intact parameter slots',async()=>{
+ const {uiCatalog}=await import('../app/web/ui-catalog.mjs');
+ const {readFile,readdir}=await import('node:fs/promises');
+ const source=new URL('../app/web/',import.meta.url);
+ const slots=s=>[...s.matchAll(/\{\d+\}/g)].map(x=>x[0]).sort();
+ for(const [ar,en] of Object.entries(uiCatalog)){
+  assert.deepEqual(slots(ar),slots(en),ar);
+  assert.ok(!/<\/?(?:html|body|div|span|header|script|style|svg|table|img|p)\b/i.test(ar),ar);
+ }
+ const missing=[];
+ for(const f of await readdir(source)){
+  if(!/\.(?:js|mjs)$/.test(f)||['ui-catalog.mjs','workspace-language.mjs'].includes(f))continue;
+  const content=await readFile(new URL(f,source),'utf8');
+  for(const m of content.matchAll(/\buiMessage\(\s*("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')/g)){
+   const quoted=m[1];let ar;
+   if(quoted.startsWith('"'))ar=JSON.parse(quoted);else ar=quoted.slice(1,-1).replace(/\\'/g,"'").replace(/\\n/g,'\n').replace(/\\\\/g,'\\');
+   if(/[\u0621-\u064a]/.test(ar)&&!Object.hasOwn(uiCatalog,ar))missing.push([f,ar]);
+  }
+ }
+ assert.deepEqual(missing,[]);
+});

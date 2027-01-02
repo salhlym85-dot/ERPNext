@@ -833,6 +833,7 @@ html[lang=en] body{font-family:"Segoe UI",NextAr,Arial,sans-serif}html[dir=ltr] 
 
 @media(max-width:900px){body:not(.launcher) .rail{z-index:25}html[dir=ltr] .rail{right:auto;left:0}}
 
+html[dir=ltr] .developer-shell{direction:ltr}
 /* Document-first payment register: global list tools and filters are compact;
    individual transactions are acted on only from their opened record. */
 .payment-view .pagehead p:empty{display:none}
