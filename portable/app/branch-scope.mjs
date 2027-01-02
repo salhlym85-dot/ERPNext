@@ -123,6 +123,7 @@ export function enforceBranchScope(db,a,path,v){
  if(['invoice','trade','stock-entry','stock-count'].includes(path)){
   branches=branchesForWarehouseInput(db,a,v);
   if(path==='trade'&&v?.original)branches=combine([branches,tradeBranches(db,a,v.original)]);
+  if(path==='trade'&&v?.revisionOf)branches=combine([tradeBranches(db,a,v.revisionOf),branchesForWarehouseInput(db,a,{...v,branch:serviceAttribution(db,a,'Trade',v.revisionOf)?.branch??'MAIN'})]);
  }else if(['reservation','fulfillment','trade-invoice','service-progress','purchase-progress'].includes(path))branches=tradeBranches(db,a,v?.order);
  else if(['return','price-note','physical-return','fulfillment-credit'].includes(path))branches=businessDocumentBranches(db,a,v?.original);
  else if(['receipt','supplier-payment'].includes(path))branches=businessDocumentBranches(db,a,v?.invoice);

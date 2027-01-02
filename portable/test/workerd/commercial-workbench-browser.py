@@ -47,10 +47,10 @@ with sync_playwright() as pw:
  page.get_by_role('button',name='إظهار المعاينة').click();expect(page.locator('.commercial-quick-preview')).to_be_visible()
  row.locator('td').nth(2).click()
  expect(page.locator('.document-workbench')).to_have_attribute('data-document-id',original)
- page.once('dialog',lambda d:d.accept());page.get_by_role('button',name='نسخة للتعديل',exact=True).click()
- form=page.locator('#screen form');expect(form.locator('input[name=unitPrice]').first).to_have_value('100');form.locator('input[name=unitPrice]').first.fill('101')
- form.get_by_role('button',name='حفظ المستند').click();expect(page.locator('.commercial-register-table tbody tr')).to_have_count(2)
- page.locator('[data-record-id="'+original+'"]').get_by_role('button',name='فتح',exact=True).click()
+ page.get_by_role('button',name='تعديل عرض السعر',exact=True).click()
+ form=page.locator('#screen form');expect(form.locator('input[name=unitPrice]').first).to_have_value('100');form.locator('input[name=unitPrice]').first.fill('101');form.locator('[name=revisionNo]').fill('01')
+ form.get_by_role('button',name='حفظ المستند').click();expect(page.locator('.document-workbench')).to_have_attribute('data-document-id',original);expect(page.get_by_text('Revise no 01',exact=True).first).to_be_visible()
+ page.get_by_role('button',name='رجوع',exact=True).click();expect(page.locator('.commercial-register-table tbody tr')).to_have_count(1);page.locator('[data-record-id="'+original+'"]').get_by_role('button',name='فتح',exact=True).click()
 
  wb=page.locator('.document-workbench');expect(wb).to_be_visible();qid=wb.get_attribute('data-document-id');expect(wb.locator('.document-preview-name')).to_have_text(qid)
  frame=page.frame_locator('.document-preview-area iframe');expect(frame.get_by_text('شركة الاختبار التجارية',exact=True)).to_be_visible();expect(frame.get_by_text('45 يومًا من تاريخ الفاتورة',exact=True)).to_be_visible();expect(frame.locator('.company-logo')).to_be_visible();expect(frame.get_by_text('45 يوم / days',exact=True)).to_be_visible()
@@ -68,11 +68,11 @@ with sync_playwright() as pw:
 
  page.screenshot(path=str(out/'quote-workbench-1440.png'),full_page=True)
  with ctx.expect_page() as popup:page.get_by_role('button',name='معاينة وطباعة',exact=True).click()
- pdf=popup.value;pdf.wait_for_load_state();assert 'INTERNAL DOCUMENT' not in pdf.locator('body').inner_text();expect(pdf.get_by_text('مهندس العميل التجريبي',exact=True)).to_be_visible();expect(pdf.get_by_text('RFQ-TEST-01',exact=True)).to_be_visible();pdf.pdf(path=str(out/'quote-short.pdf'),prefer_css_page_size=True,print_background=True);pdf.close()
+ pdf=popup.value;pdf.wait_for_load_state();assert 'INTERNAL DOCUMENT' not in pdf.locator('body').inner_text();expect(pdf.get_by_text('مهندس العميل التجريبي',exact=True)).to_be_visible();expect(pdf.get_by_text('RFQ-TEST-01',exact=True)).to_be_visible();expect(pdf.get_by_text('رقم المراجعة / Revise no',exact=True)).to_be_visible();pdf.pdf(path=str(out/'quote-short.pdf'),prefer_css_page_size=True,print_background=True);pdf.close()
  info=subprocess.check_output(['pdfinfo',str(out/'quote-short.pdf')],text=True);assert 'Pages:           1' in info,info
  shortpdf=fitz.open(out/'quote-short.pdf');assert qid in shortpdf[0].get_text() and '1 / 1' in shortpdf[0].get_text();shortpdf.close()
  page.once('dialog',lambda d:d.accept());page.get_by_role('button',name='تحويل إلى أمر بيع',exact=True).click()
- order=wb.locator('.document-related tbody tr').filter(has_text='أمر بيع');expect(order).to_have_count(1);oid=order.locator('[data-preview-record]').inner_text();order.locator('[data-preview-record]').click()
+ order=wb.locator('.document-related tbody tr').filter(has_text='أمر بيع');expect(order).to_have_count(1);expect(page.get_by_role('button',name='تعديل عرض السعر',exact=True)).to_have_count(0);oid=order.locator('[data-preview-record]').inner_text();order.locator('[data-preview-record]').click()
  expect(wb.locator('.document-preview-name')).to_have_text(oid);expect(wb).to_have_attribute('data-document-id',qid)
  expect(page.frame_locator('.document-preview-area iframe').get_by_text('أمر بيع',exact=True).first).to_be_visible()
  order.get_by_role('button',name='فتح',exact=True).click();expect(wb).to_have_attribute('data-document-id',oid)
@@ -95,4 +95,4 @@ with sync_playwright() as pw:
  for i,pdfpage in enumerate(longpdf,1):
   txt=pdfpage.get_text();assert long in txt and f'{pg} / {i}' in txt,(i,pg,txt[:100])
  longpdf.close()
- assert not errors,errors;browser.close();print('CHROMIUM PASS: domain rail, row open, scoped CSV download, immutable original copy editing, list preview/zoom/expanded view; actual company form + logo + 45 payment days + five selectable units, 5 lines and 11 terms one A4 page, 50 lines paginate, linked order/invoice same workspace, mobile without overflow')
+ assert not errors,errors;browser.close();print('CHROMIUM PASS: domain rail, row open, scoped CSV download, same-number quotation revision and conversion lock, list preview/zoom/expanded view; actual company form + logo + 45 payment days + five selectable units, 5 lines and 11 terms one A4 page, 50 lines paginate, linked order/invoice same workspace, mobile without overflow')

@@ -41,10 +41,10 @@ const asOfContact=(db,tenant,party,created,beforeSeq)=>{
  db.rows("SELECT p.fields FROM w_party_profile p JOIN w_audit e ON e.tenant=p.tenant AND e.action='party.profile' AND e.entity=p.kind||':'||p.code||':'||p.revision WHERE p.tenant=? AND p.code=? AND p.kind=? AND e.seq<? ORDER BY p.revision DESC LIMIT 1",tenant,party.code,party.kind,beforeSeq)[0];
  return r?JSON.parse(r.fields):null;
 };
-export function commercialPrintData(db,tenant,{id,kind,company,party,created,command,sourceOrder=null}){
+export function commercialPrintData(db,tenant,{id,kind,company,party,created,command,sourceOrder=null,revisionSeq=null}){
  // Use the identity revisions existing when the source was saved, never
  // silently replace old party data with a contact record edited in future.
- const seq=db.rows('SELECT MIN(seq) n FROM w_audit WHERE tenant=? AND entity=?',tenant,id)[0]?.n??null;const profile=companyPrintProfile(db,tenant,created,seq),p=asOfContact(db,tenant,party,created,seq);
+ const seq=revisionSeq??db.rows('SELECT MIN(seq) n FROM w_audit WHERE tenant=? AND entity=?',tenant,id)[0]?.n??null;const profile=companyPrintProfile(db,tenant,created,seq),p=asOfContact(db,tenant,party,created,seq);
  let details=command?.printDetails??null;
  if(!details&&sourceOrder){let v=JSON.parse(sourceOrder.request_json);if(!v.printDetails&&sourceOrder.original){const quote=db.rows('SELECT request_json FROM w_trade WHERE tenant=? AND id=?',tenant,sourceOrder.original)[0];if(quote)v=JSON.parse(quote.request_json);}if(v.printDetails)details={...v.printDetails,validUntil:'',intro:''};}
  // Legacy records without document terms never acquire invented conditions.
