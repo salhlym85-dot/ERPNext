@@ -54,3 +54,5 @@ button:disabled{opacity:.65;cursor:wait}
 .bizmind-wordmark i{font-style:normal;color:#F58B23}
 .bizmind-brand-text small{font:700 .37em/1.15 NextAr,sans-serif;letter-spacing:0;color:#102B43;align-self:flex-end}
 @media(max-width:690px){.brand{font-size:clamp(26px,7.3vw,39px)}}
+/* The button is LTR itself, so its logical inset ignores the Arabic page direction. */
+html[dir=rtl] #login-language{right:auto;left:0}
