@@ -1010,3 +1010,9 @@ body:has(.rental-detail) .top{background:#faf4e9}
 .sales-activity-card small{font-size:.82rem;line-height:1.65;font-weight:400;color:#745e48}.sales-activity-card:hover,.sales-activity-card:focus-visible{border-color:#a97346;background:#f3e3d0}
 .sales-activity-banner{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:4px 14px;padding:12px 15px;color:#684830;background:#f4e8d7;border:1px solid #dbc8ad;border-radius:13px}.sales-activity-banner strong{font-size:1rem}.sales-activity-banner small{grid-column:1;grid-row:2;color:#775e47}.sales-activity-banner .btn{grid-column:2;grid-row:1/span 2}.activity-context-pill{background:#ecddc7;color:#724728}.activity-document-fields{margin-block:6px}
 @media(max-width:640px){.sales-activity-grid{grid-template-columns:1fr}.sales-activity-grid .sales-activity-card{min-height:78px}.sales-activity-banner{grid-template-columns:1fr}.sales-activity-banner .btn{grid-column:1;grid-row:auto;justify-self:start}.sales-activity-banner small{grid-row:auto}}
+
+/* Brand wordmark is isolated from tenant letterhead, module colors and data. */
+.bizmind-wordmark{font-weight:800;letter-spacing:-.045em;white-space:nowrap}
+.bizmind-wordmark i{font-style:normal;color:#F58B23}
+body:not(.launcher) .wordmark .bizmind-wordmark,.platform-brand .bizmind-wordmark{color:#102B43}
+.platform-brand .bizmind-wordmark{letter-spacing:-.045em}

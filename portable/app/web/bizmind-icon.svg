@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" role="img" aria-label="bizmind | بيزمايند">
+  <rect x="4" y="4" width="120" height="120" rx="30" fill="#F58B23"/>
+  <rect x="4" y="4" width="108" height="120" rx="30" fill="#102B43"/>
+  <path d="M33 29a8 8 0 0 1 16 0v21.467A30 30 0 1 1 33 77Z" fill="#fff"/>
+  <circle cx="63" cy="77" r="16.5" fill="#102B43"/>
+  <circle cx="63" cy="77" r="9.3" fill="#F58B23"/>
+</svg>

@@ -45,3 +45,12 @@ button:disabled{opacity:.65;cursor:wait}
 @media(min-width:691px){html[dir=ltr] aside{margin-right:0;margin-left:-17%;clip-path:polygon(0 0,100% 0,100% 100%,27% 100%)}html[dir=ltr] .brand{left:57%}}
 @media(min-width:691px) and (max-width:900px){html[dir=ltr] aside{clip-path:polygon(9% 0,100% 0,100% 100%,28% 100%)}html[dir=ltr] .brand{left:60%}}
 @media(max-width:690px){#login-heading{padding-inline-end:69px;min-height:36px}#login-language{inset-block-start:6px}}
+
+/* Approved bizmind brand: retain the original diagonal beige login layout. */
+.brand{color:#102B43;gap:clamp(7px,1vw,14px);font-size:clamp(29px,4.4vw,75px)}
+.brand img{width:1.12em;filter:none;flex-shrink:0}
+.bizmind-brand-text{display:flex;flex-direction:column;align-items:flex-start;gap:.13em}
+.bizmind-wordmark{font-weight:800;letter-spacing:-.055em;white-space:nowrap}
+.bizmind-wordmark i{font-style:normal;color:#F58B23}
+.bizmind-brand-text small{font:700 .37em/1.15 NextAr,sans-serif;letter-spacing:0;color:#102B43;align-self:flex-end}
+@media(max-width:690px){.brand{font-size:clamp(26px,7.3vw,39px)}}
