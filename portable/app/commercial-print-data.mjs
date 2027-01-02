@@ -11,7 +11,8 @@ export const PRINT_TERM_FIELDS=Object.freeze({attention:120,reference:100,intro:
 export const emptyPrintDetails=blankPrintDetails;
 export const emptyPrintProfile=()=>({...Object.fromEntries(Object.keys(PRINT_PROFILE_FIELDS).map(k=>[k,''])),logoData:'',accent:'#825133',quoteValidityDays:0,quotation:emptyPrintDetails(),salesOrder:emptyPrintDetails(),purchaseOrder:emptyPrintDetails(),invoice:emptyPrintDetails()});
 export function validatePrintDetails(v,issuedDate=null,kind=null){
- ok(exact(v,['validUntil',...Object.keys(PRINT_TERM_FIELDS),...(v&&Object.hasOwn(v,'paymentDays')?['paymentDays']:[]),...(v&&Object.hasOwn(v,'rolePolicy')?['rolePolicy']:[])])&&date(v.validUntil)&&Object.entries(PRINT_TERM_FIELDS).every(([k,n])=>plain(v[k],n)),'Invalid commercial print details');
+ ok(exact(v,['validUntil',...Object.keys(PRINT_TERM_FIELDS),...(v&&Object.hasOwn(v,'paymentDays')?['paymentDays']:[]),...(v&&Object.hasOwn(v,'rolePolicy')?['rolePolicy']:[]),...['invoiceAddress','deliveryAddress'].filter(k=>v&&Object.hasOwn(v,k))])&&date(v.validUntil)&&Object.entries(PRINT_TERM_FIELDS).every(([k,n])=>plain(v[k],n)),'Invalid commercial print details');
+ for(const k of ['invoiceAddress','deliveryAddress'])if(Object.hasOwn(v,k))ok(v.rolePolicy===ROLE_POLICY&&plain(v[k],500)&&kind&&['Quotation','Sales Order','Sales Invoice'].includes(kind),'Invalid commercial address');
  if(Object.hasOwn(v,'rolePolicy'))ok(v.rolePolicy===ROLE_POLICY&&(!kind||acceptsDocumentTerms(kind,v)),'Commercial terms do not match the document role');
  if(Object.hasOwn(v,'paymentDays'))ok(v.paymentDays===null||Number.isSafeInteger(v.paymentDays)&&v.paymentDays>=0&&v.paymentDays<=3650,'Invalid payment days');
  if(issuedDate&&v.validUntil)ok(v.validUntil>=issuedDate,'Quotation validity precedes document date');

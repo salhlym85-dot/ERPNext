@@ -5,9 +5,9 @@ export const ROLE_POLICY='commercial-role-v1';
 export const TERM_KEYS=['validUntil','attention','reference','intro','paymentTerms','deliveryTerms','conditions'];
 export const blankPrintDetails=()=>Object.fromEntries(TERM_KEYS.map(k=>[k,'']));
 export const DOCUMENT_TERMS=Object.freeze({
- Quotation:{validUntil:'صالح حتى',attention:'عناية / مسؤول التواصل لدى العميل',reference:'مرجع طلب عرض السعر',intro:'مقدمة العرض',paymentDays:'مدة السداد المقترحة (أيام)',paymentTerms:'شروط السداد المقترحة',deliveryTerms:'شروط ومدة التسليم',conditions:'شروط وأحكام العرض (كل شرط في سطر)'},
- 'Sales Order':{attention:'مسؤول التواصل لدى العميل',reference:'رقم أمر شراء العميل',paymentDays:'مدة السداد المتفق عليها (أيام)',paymentTerms:'شروط السداد المتفق عليها',deliveryTerms:'شروط التسليم المتفق عليها',conditions:'شروط البيع المتفق عليها (كل شرط في سطر)'},
- 'Sales Invoice':{attention:'مسؤول الفوترة لدى العميل',reference:'مرجع أمر شراء العميل',paymentDays:'مدة السداد المتفق عليها (أيام)',paymentTerms:'شروط السداد المتفق عليها'},
+ Quotation:{validUntil:'صالح حتى',attention:'عناية / مسؤول التواصل لدى العميل',reference:'مرجع طلب عرض السعر',intro:'مقدمة العرض',paymentDays:'مدة السداد المقترحة (أيام)',paymentTerms:'شروط السداد المقترحة',deliveryTerms:'شروط ومدة التسليم',conditions:'شروط وأحكام العرض (كل شرط في سطر)',invoiceAddress:'عنوان الفوترة',deliveryAddress:'عنوان التسليم'},
+ 'Sales Order':{attention:'مسؤول التواصل لدى العميل',reference:'رقم أمر شراء العميل',paymentDays:'مدة السداد المتفق عليها (أيام)',paymentTerms:'شروط السداد المتفق عليها',deliveryTerms:'شروط التسليم المتفق عليها',conditions:'شروط البيع المتفق عليها (كل شرط في سطر)',invoiceAddress:'عنوان الفوترة',deliveryAddress:'عنوان التسليم'},
+ 'Sales Invoice':{attention:'مسؤول الفوترة لدى العميل',reference:'مرجع أمر شراء العميل',paymentDays:'مدة السداد المتفق عليها (أيام)',paymentTerms:'شروط السداد المتفق عليها',invoiceAddress:'عنوان الفوترة'},
  'Purchase Order':{attention:'عناية / مسؤول المبيعات لدى المورد',reference:'مرجع عرض المورد',intro:'ملاحظات طلب الشراء',deliveryTerms:'مكان وموعد التسليم المطلوب',paymentDays:'مدة السداد المتفق عليها مع المورد (أيام)',paymentTerms:'طريقة السداد المتفق عليها مع المورد'},
  'Purchase Invoice':{reference:'رقم فاتورة المورد',paymentDays:'مدة السداد حسب فاتورة المورد (أيام)',paymentTerms:'شروط السداد حسب فاتورة المورد'}
 });
@@ -23,7 +23,7 @@ export function documentTerms(kind,source={},options={}){
 }
 export function acceptsDocumentTerms(kind,value){
  if(value.rolePolicy!==ROLE_POLICY||!DOCUMENT_TERMS[kind])return false;
- const allowed=DOCUMENT_TERMS[kind];return TERM_KEYS.every(k=>Object.hasOwn(allowed,k)||value[k]==='')&&(!Object.hasOwn(value,'paymentDays')||Object.hasOwn(allowed,'paymentDays'));
+ const allowed=DOCUMENT_TERMS[kind];return ['invoiceAddress','deliveryAddress'].every(k=>!Object.hasOwn(value,k)||Object.hasOwn(allowed,k))&&TERM_KEYS.every(k=>Object.hasOwn(allowed,k)||value[k]==='')&&(!Object.hasOwn(value,'paymentDays')||Object.hasOwn(allowed,'paymentDays'));
 }
 export function linkedInvoiceTerms(kind,source={},recorded={}){
  // Purchase invoice details are transcribed from the supplier, never inherited

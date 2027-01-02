@@ -951,3 +951,17 @@ html[dir=ltr] .developer-shell{direction:ltr}
 
 /* Keep the workbench header legible while scrolling the longer expense form. */
 body:has(.expense-view) .top{background:#faf4e9}
+
+.order-document-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.65rem .85rem;margin-bottom:1rem}.order-document-fields>div{display:grid;gap:.2rem;border-bottom:1px solid #d8c8b5;padding:.25rem;min-width:0}.order-document-fields small{color:var(--muted,#6d5b4a)}.order-document-fields strong{overflow-wrap:anywhere;font-weight:600}.record-position{display:flex;align-items:center;gap:.4rem;margin-inline-start:auto;white-space:nowrap}.record-position button{min-width:2rem;padding:.25rem .45rem}.order-document-other{margin-block:.8rem}.order-document-other summary{cursor:pointer;font-weight:600}@media(max-width:580px){.order-document-fields{grid-template-columns:1fr}.record-position{margin-inline-start:0}}
+
+.monthly-charge-box{padding:.75rem;border:1px solid #d8c8b5;border-radius:.75rem}.monthly-charge-row{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.5rem;padding:.6rem 0;border-top:1px solid #d8c8b5}.monthly-charge-row>small{grid-column:1/-1}@media(max-width:580px){.monthly-charge-row{grid-template-columns:1fr}}
+
+.document-context>div.record-position{display:flex;flex:0 0 auto;gap:.35rem;align-items:center}.document-context>div.record-position bdi{min-width:4.5em;text-align:center}.document-context>div.record-position button{flex:0 0 auto;width:auto;height:2rem;min-height:2rem;min-width:2rem;border-radius:8px;padding:.1rem .4rem;font-size:1rem}[dir=ltr] .document-context-id{text-align:left}.order-document-fields{grid-template-columns:repeat(3,minmax(0,1fr))}@media(max-width:900px){.order-document-fields{grid-template-columns:repeat(2,minmax(0,1fr))}}@media(max-width:580px){.order-document-fields{grid-template-columns:1fr}}
+
+/* Record number and paging are separate compact rows on narrow screens.
+   Action labels must never collapse into one letter per line. */
+.document-related .document-linked-actions{flex-wrap:wrap;align-items:center}
+.document-related .document-linked-actions>.btn{flex:0 0 auto;white-space:nowrap;overflow-wrap:normal;word-break:normal;min-width:max-content}
+@media(min-width:601px){.document-related th:last-child{width:24%}.document-related td:last-child{width:24%}}
+@media(max-width:600px){.document-context>div:first-child{flex:1 0 100%;min-width:100%}.document-context-id{overflow-wrap:normal;white-space:normal;word-break:normal}.document-context>div.record-position{margin-inline-start:auto}.document-context .pill{flex:0 0 auto}.document-related .document-linked-actions>.btn{min-width:max-content}}
+@media(max-width:380px){.document-context>div.record-position{flex-basis:100%;justify-content:flex-end}}

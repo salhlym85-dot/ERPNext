@@ -26,6 +26,10 @@ export function commercialSalesPage(state,v,purchase=false,pageSize=25,allRows=f
 export function tradeListInput(v,purchase=false){
  ok(v&&Object.keys(v).length===5&&['kind','query','from','to','page'].every(k=>Object.hasOwn(v,k))&&(purchase?['Purchase Order']:['Quotation','Sales Order']).includes(v.kind)&&typeof v.query==='string'&&v.query.length<=120&&typeof v.from==='string'&&typeof v.to==='string'&&(!v.from||iso(v.from))&&(!v.to||iso(v.to))&&(!v.from||!v.to||v.from<=v.to)&&Number.isSafeInteger(v.page)&&v.page>=1&&v.page<=100000,'Invalid sales trade query');return v;
 }
+export function tradeRecordPosition(rows,v,id){
+ const q=normalize(v.query),matching=rows.filter(x=>x.kind===v.kind&&(!v.from||x.date>=v.from)&&(!v.to||x.date<=v.to)&&normalize([x.number??x.id,x.party.name,x.party.code,x.linkedOrder,x.linkedInvoice,x.date].join(' ')).includes(q));
+ const index=matching.findIndex(x=>x.id===id);return index<0?null:{position:index+1,total:matching.length,previous:matching[index-1]?.id??null,next:matching[index+1]?.id??null};
+}
 export function commercialTradePage(state,v,purchase=false,pageSize=25,allRows=false){
  tradeListInput(v,purchase);const q=normalize(v.query),all=state.commercial.filter(x=>x.kind===v.kind&&(!v.from||x.date>=v.from)&&(!v.to||x.date<=v.to)),matching=all.filter(x=>normalize([x.number??x.id,x.party.name,x.party.code,x.linkedOrder,x.linkedInvoice,x.date].join(' ')).includes(q));
  const eligible=all.filter(x=>x.quoteState!=='Cancelled'),linked=eligible.filter(x=>v.kind==='Quotation'?x.linkedOrder:x.linkedInvoice||x.billingComplete||x.progressStatus==='Complete'),pages=Math.max(1,Math.ceil(matching.length/pageSize)),page=Math.min(v.page,pages);
