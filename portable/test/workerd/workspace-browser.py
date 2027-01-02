@@ -124,7 +124,7 @@ with sync_playwright() as pw:
  page.locator('#logout').click();page.wait_for_url('**/login');page.locator('#login').fill('browserowner');page.locator('#key').fill('nxk_'+'0'*64);page.locator('#auth-submit').click();expect(page.locator('#login-status')).to_contain_text('غير صحيح');expect(page.locator('#auth-submit')).to_be_enabled();page.locator('#key').fill(key);page.locator('#auth-submit').click();page.wait_for_url('**/desk',timeout=9000)
  expect(page.get_by_role('heading',name='مساحة العمل',exact=True)).to_be_visible()
  go('sales');expect(page.locator('.commercial-register-table').get_by_text(invoice_id,exact=True)).to_be_visible()
- go('quotes');page.get_by_role('button',name='عرض سعر جديد').click()
+ go('quotes');page.get_by_role('button',name='عرض سعر جديد').click();page.get_by_role('button',name='إضافة منتج').click()
  form=page.locator('#screen form');form.locator('[name=party]').select_option('C1')
  form.locator('[name=item]').select_option('A');form.locator('[name=unitPrice]').fill('80');form.locator('button[type=submit]').click()
  expect(page.locator('.insights strong').first).to_have_text('1')

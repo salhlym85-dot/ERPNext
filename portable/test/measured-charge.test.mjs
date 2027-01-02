@@ -1,6 +1,6 @@
 import test from 'node:test';import assert from 'node:assert/strict';
 import {nodeStore} from '../src/node-store.mjs';
-import {initializeWorkspace,saveCompany,saveParty,saveItem,issueTrade,issueServiceProgress,changeServiceOrderLifecycle,attachCommercialEvidence,workspaceSalesTradeDetailSource,workspaceSalesDetailSource,workspacePrint,workspaceExport,restoreWorkspace,workspaceOrderProfit} from '../app/workspace.mjs';
+import {initializeWorkspace,saveCompany,saveParty,saveItem,issueTrade,issueServiceProgress,changeServiceOrderLifecycle,attachCommercialEvidence,workspaceSalesTradeDetailSource,workspaceSalesDetailSource,workspacePrint,workspaceExport,restoreWorkspace,workspaceOrderProfit,registerWorkspaceRentalUnit} from '../app/workspace.mjs';
 import {verifyExpenseArchiveAttachments} from '../app/expense-attachments.mjs';
 import {documentTerms} from '../app/web/commercial-roles.mjs';
 const own={tenant:'WS-20000001-0000-4000-8000-000000000000',login:'owner',role:'owner'},restore={...own,tenant:'WS-20000002-0000-4000-8000-000000000000'};
@@ -30,5 +30,13 @@ test('customer monthly evidence and approved billable extras share one invoice, 
  const o=workspaceSalesTradeDetailSource(db,own,{id:so.id,kind:'Sales Order'}).commercial[0];assert.equal(o.serviceLifecycle.status,'Closed');assert.equal(o.progress[0].result.charges.length,2);assert.equal(o.orderProfit.totals.revenueMinor,6182692);assert.equal(o.orderProfit.totals.assignedCostMinor,0);
  assert.equal(db.rows('SELECT SUM(debit-credit) n FROM p_gl WHERE tenant=?',own.tenant)[0].n,0);
  const archive=workspaceExport(db,own);assert.equal(archive.schemaVersion,86);await verifyExpenseArchiveAttachments(archive);restoreWorkspace(db,restore,archive);assert.deepEqual(workspaceOrderProfit(db,restore,{order:so.id}),workspaceOrderProfit(db,own,{order:so.id}));assert.equal(workspacePrint(db,restore,i1.id),workspacePrint(db,own,i1.id));
+ // A tenant may contain both v86 measured invoice charges/addresses and v87
+ // quotation layout. Highest metadata version must recover both unchanged.
+ const equipment=registerWorkspaceRentalUnit(db,own,{requestId:'equipment-source87',number:'EQ-87',name:'Crane',asset:null,serviceItem:'CRANE'});
+ const layout=[{kind:'section',text:'Equipment package'},{kind:'line',index:0,equipment:{id:equipment.id,number:'EQ-87',name:'Crane',serviceItem:'CRANE'}},{kind:'note',text:'Customer-facing note'}];
+ const q87=issueTrade(db,own,{...quote,requestId:'q87',layout}),so87=issueTrade(db,own,{...cmd,requestId:'so87',original:q87.id,layout});
+ const archive87=workspaceExport(db,own);assert.equal(archive87.schemaVersion,87);await verifyExpenseArchiveAttachments(archive87);
+ const target87={...restore,tenant:'WS-20000003-0000-4000-8000-000000000000'};restoreWorkspace(db,target87,archive87);
+ assert.deepEqual(workspaceSalesTradeDetailSource(db,target87,{id:so87.id,kind:'Sales Order'}).commercial[0].command.layout,layout);assert.deepEqual(workspaceOrderProfit(db,target87,{order:so.id}),workspaceOrderProfit(db,own,{order:so.id}));assert.equal(workspacePrint(db,target87,i1.id),workspacePrint(db,own,i1.id));assert.match(workspacePrint(db,target87,so87.id),/Customer-facing note/);
  }finally{db.close();}
 });

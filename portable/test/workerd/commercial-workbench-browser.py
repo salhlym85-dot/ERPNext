@@ -38,9 +38,9 @@ with sync_playwright() as pw:
  page.locator('[data-stage=sales-physical]').click();expect(page.locator('select[name=kind]')).to_have_value('Physical');expect(page.locator('[data-stage=sales-physical]')).to_have_attribute('aria-current','page')
  page.locator('[data-stage=sales-adjustments]').click();expect(page.locator('select[name=kind]')).to_have_value('Adjustments')
  page.locator('[data-stage=quotes]').click();expect(page.locator('[data-stage=quotes]')).to_have_attribute('aria-current','page')
- page.get_by_role('button',name='عرض سعر جديد').click();form=page.locator('#screen form');form.locator('select[name=party]').select_option('C')
+ page.get_by_role('button',name='عرض سعر جديد').click();page.get_by_role('button',name='إضافة منتج').click();form=page.locator('#screen form');form.locator('select[name=party]').select_option('C')
  for i in range(5):
-  if i:form.get_by_role('button',name='إضافة بند').click()
+  if i:form.get_by_role('button',name='إضافة منتج').click()
   form.locator('select[name=item]').nth(i).select_option('S'+str(i+1));form.locator('select[name=billingUnit]').nth(i).select_option(['hour','day','week','month','trip'][i]);form.locator('input[name=quantity]').nth(i).fill('1');form.locator('input[name=unitPrice]').nth(i).fill(str(100*(i+1)))
  form.locator('.commercial-print-fields summary').click()
  expect(form.locator('[name=printValidUntil]')).not_to_have_value('')
@@ -137,7 +137,7 @@ with sync_playwright() as pw:
  page.once('dialog',lambda d:d.accept());page.get_by_role('button',name='حذف عرض السعر',exact=True).click()
  expect(page.locator('[data-record-id="'+long+'"]')).to_have_count(0)
  active=page.evaluate('async id=>(await fetch("/api/print/"+id)).status',qid);assert active==200,active;status=page.evaluate('async id=>(await fetch("/api/print/"+id)).status',long);assert status in [403,404,409],status
- page.get_by_role('button',name='عرض سعر جديد').click();f=page.locator('#screen form');f.locator('select[name=party]').select_option('C');f.locator('select[name=item]').select_option('S1');f.locator('input[name=quantity]').fill('1');f.locator('input[name=unitPrice]').fill('19');f.get_by_role('button',name='حفظ المستند').click()
+ page.get_by_role('button',name='عرض سعر جديد').click();page.get_by_role('button',name='إضافة منتج').click();f=page.locator('#screen form');f.locator('select[name=party]').select_option('C');f.locator('select[name=item]').select_option('S1');f.locator('input[name=quantity]').fill('1');f.locator('input[name=unitPrice]').fill('19');f.get_by_role('button',name='حفظ المستند').click()
  new=page.locator('.commercial-register-table tbody tr').first;expect(new.locator('.sales-doc-link')).to_have_text(long);replacement=new.get_attribute('data-record-id');assert replacement!=long
  new.locator('.sales-doc-link').click();expect(page.locator('.document-context-id')).to_have_text(long);expect(page.locator('.document-workbench')).to_have_attribute('data-document-id',replacement);expect(page.frame_locator('.document-preview-area iframe').get_by_text(long,exact=False).first).to_be_visible()
  page.screenshot(path=str(out/'quotation-number-reused.png'),full_page=True)

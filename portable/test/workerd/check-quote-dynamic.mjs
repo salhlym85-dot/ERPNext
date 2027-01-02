@@ -1,0 +1,35 @@
+import {uploadRecoveryArchive} from '../../app/web/restore-client.mjs';import {encryptWorkspaceArchive,decryptWorkspaceArchive} from '../../app/web/archive-crypto.mjs';
+import assert from 'node:assert/strict';import {join,dirname} from 'node:path';import {fileURLToPath} from 'node:url';import {mkdtempSync,rmSync,readFileSync} from 'node:fs';import {tmpdir} from 'node:os';import {execFileSync,execFile} from 'node:child_process';import {promisify} from 'node:util';import {Miniflare,convertV4MiniflareOptions} from 'miniflare';import {build} from 'esbuild';import {seedOwner} from './fixture-owner.mjs';
+const here=dirname(fileURLToPath(import.meta.url)),repo=join(here,'../../..'),app=join(repo,'portable/app'),root=mkdtempSync(join(tmpdir(),'next-quote-dynamic-'));let mf;
+try{execFileSync(process.execPath,[join(app,'build.mjs')],{cwd:repo});const script=join(root,'worker.mjs');await build({entryPoints:[join(here,'fixture-worker.mjs')],bundle:true,format:'esm',platform:'browser',external:['cloudflare:workers'],outfile:script});mf=new Miniflare({...convertV4MiniflareOptions({name:'next-quote-dynamic-test',modules:true,script:readFileSync(script,'utf8'),compatibilityDate:'2026-12-31',durableObjects:{DEMO:{className:'DemoSession',useSQLite:true},GATE:{className:'DemoGate',useSQLite:true},DIRECTORY:{className:'WorkspaceDirectory',useSQLite:true},WORKSPACE:{className:'OperationalWorkspace',useSQLite:true}},bindings:{NEXT_APP_MODE:'workspace-development-v1'},assets:{directory:join(app,'dist'),binding:'ASSETS',run_worker_first:true,routerConfig:{has_user_worker:true},assetConfig:{html_handling:'none'}},cf:false}),resourcePersistencePath:join(root,'data')});
+const base='https://next-quotes.local',cookie=r=>r.headers.get('set-cookie').split(';')[0],account=await seedOwner(mf,'quoteowner'),owner=cookie(account),key=(await account.json()).key,foreign=cookie(await seedOwner(mf,'quoteforeign'));
+const req=(p,v,c=owner)=>mf.dispatchFetch(base+'/api/'+p,{method:v===undefined?'GET':'POST',headers:{...(c?{Cookie:c}:{}),...(v===undefined?{}:{Origin:base,'Content-Type':'application/json'})},...(v===undefined?{}:{body:JSON.stringify(v)})});const data=async(p,v,c=owner)=>{const r=await req(p,v,c);assert.equal(r.status,200,await r.clone().text());return r.json();};
+const today=new Date(Date.now()+10800000).toISOString().slice(0,10),year=today.slice(0,4);
+await data('company',{name:'Quote Company',legalName:'Quote Company',vat:'',city:'Khobar',openFrom:year+'-01-01',openTo:year+'-12-31',taxRateBps:1500});
+await data('party',{code:'C',kind:'Customer',name:'Customer',vat:'',city:'Khobar'});
+for(const [code,name] of [['PRODUCT','Product catalog entry'],['RENT','Rental billing service']])await data('item',{code,name,stock:false,wholeUnit:false,warehouse:''});
+const equipment=(await data('rental-unit',{requestId:'equipment-source',number:'EQ-1',name:'Excavator',asset:null,serviceItem:'RENT'})).result.id;
+if(process.env.NEXT_BROWSER_PROOF==='1'){const run=await promisify(execFile)('python3',[join(here,'quote-dynamic-browser.py'),String(await mf.ready).replace('0.0.0.0','127.0.0.1')],{env:{...process.env,NEXT_QUOTE_KEY:key,NEXT_QUOTE_EQUIPMENT:equipment},timeout:120000});console.log(run.stdout);}
+const form=await data('sales-form',{});assert.equal(form.quoteEquipment[0].id,equipment);assert.equal(form.quoteEquipment[0].serviceItem,'RENT');
+const lookup=await data('sales-lookup',{type:'equipment',query:'Excavator',page:1});assert.equal(lookup.rows[0].id,equipment);assert.ok((await req('sales-lookup',{type:'equipment',query:'Excavator',page:1},foreign)).status===403||(await data('sales-lookup',{type:'equipment',query:'Excavator',page:1},foreign)).rows.length===0);
+const lines=[{item:'PRODUCT',quantity:'2',unitPrice:'100'},{item:'RENT',quantity:'3',unitPrice:'50',billingUnit:'day'}],layout=[{kind:'section',text:'Special equipment'},{kind:'line',index:0},{kind:'line',index:1,equipment:{id:equipment,number:'EQ-1',name:'Excavator',serviceItem:'RENT'}},{kind:'note',text:'Customer facing note <safe>'}];
+const input={requestId:'quote-layout',kind:'Quotation',party:'C',date:today,lines,layout,original:null,discount:'0',included:false};
+const malformed=structuredClone(input);malformed.layout[1].index=1;assert.notEqual((await req('trade',malformed)).status,200);
+const forged=structuredClone(input);forged.layout[2].equipment.name='Fake';assert.notEqual((await req('trade',forged)).status,200);
+const nonfinancial=structuredClone(input);nonfinancial.layout[0].unitPrice='1000';assert.notEqual((await req('trade',nonfinancial)).status,200);
+const created=(await data('trade',input)).result;assert.equal(created.calculation.totalMinor,40250);
+assert.equal((await data('trade',input)).result.replayed,true);
+const detail=async(id,kind,ownerCookie=owner)=>(await data('sales-trade-detail',{id,kind},ownerCookie)).commercial[0];
+const q=await detail(created.id,'Quotation');assert.deepEqual(q.command.layout,layout);
+const revised=[layout[0],layout[1],{kind:'note',text:'Revised customer note'},layout[2]],rev={...input,requestId:'rev-layout',revisionOf:created.id,expectedVersion:0,revisionNo:'01',layout:revised};
+assert.equal((await data('trade',rev)).result.version,1);assert.deepEqual((await detail(created.id,'Quotation')).command.layout,revised);
+const print=await(await req('print/'+created.id)).text();assert.ok(print.includes('Revised customer note'));assert.ok(print.includes('EQ-1 · Excavator'));assert.ok(print.indexOf('Special equipment')<print.indexOf('Product catalog entry'));assert.ok(print.indexOf('Revised customer note')<print.indexOf('EQ-1 · Excavator'));assert.match(print,/402\.50/);
+const order={...input,kind:'Sales Order',requestId:'order-layout',original:created.id,quoteVersion:1,layout:revised};
+assert.notEqual((await req('trade',{...order,layout:layout})).status,200);
+const so=(await data('trade',order)).result;assert.deepEqual((await detail(so.id,'Sales Order')).command.layout,revised);
+assert.notEqual((await req('trade',{...rev,requestId:'locked',expectedVersion:1})).status,200);
+const archive=await data('export',undefined);assert.equal(archive.payload.data.r_contract.length,0);assert.equal(archive.payload.schemaVersion,87);const phrase='synthetic-quote-layout-passphrase';
+const restored=await uploadRecoveryArchive(await decryptWorkspaceArchive(await encryptWorkspaceArchive(JSON.stringify(archive),phrase),phrase),(p,v)=>data(p,v,foreign));assert.ok(restored.result);
+assert.deepEqual((await detail(so.id,'Sales Order',foreign)).command.layout,revised);assert.equal((await detail(so.id,'Sales Order',foreign)).calculation.totalMinor,40250);
+console.log('PASS: v87 strict structural layout, real equipment/service link, exact arithmetic, revision and conversion lock, print order, encrypted recovery');
+}finally{await mf?.dispose();rmSync(root,{recursive:true,force:true});}

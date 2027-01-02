@@ -4284,5 +4284,25 @@ export const uiCatalog=Object.freeze({
 ,
   "صافي الساعات":"Net work-hours amount",
   "المبالغ الإضافية المفوترة":"Billed additional charges",
-  "رمز الخدمة":"Service code"
+  "رمز الخدمة":"Service code",
+  "إضافة منتج": "Add product",
+  "إضافة معدة": "Add equipment",
+  "إضافة قسم": "Add section",
+  "إضافة ملاحظة": "Add note",
+  "اختر المعدة": "Select equipment",
+  "بحث عن معدة": "Search equipment",
+  "المعدة · بند {0}": "Equipment · line {0}",
+  "عنوان القسم": "Section title",
+  "ملاحظة للعميل": "Customer-facing note",
+  "نقل لأعلى": "Move up",
+  "نقل لأسفل": "Move down",
+  "أضف منتجًا أو معدة لبناء عرض السعر.": "Add a product or equipment to start the quotation."
+,
+  "تحقق من ترتيب بنود عرض السعر.": "Check the quotation line order.",
+  "ترتيب بنود عرض السعر غير صالح.": "Invalid quotation line order.",
+  "اختر معدة مسجلة من دليل المعدات.": "Select a registered unit from the equipment catalog.",
+  "بيانات المعدة لا تطابق السجل الأصلي.": "The equipment details do not match the source record.",
+  "أدخل عنوان القسم أو الملاحظة بشكل صحيح.": "Enter a valid section title or note.",
+  "تأكد من اكتمال بنود عرض السعر.": "Complete the quotation lines.",
+  "يجب الحفاظ على ترتيب ومحتوى عرض السعر المعتمد.": "Preserve the accepted quotation order and content."
 });

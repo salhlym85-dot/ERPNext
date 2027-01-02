@@ -965,3 +965,15 @@ body:has(.expense-view) .top{background:#faf4e9}
 @media(min-width:601px){.document-related th:last-child{width:24%}.document-related td:last-child{width:24%}}
 @media(max-width:600px){.document-context>div:first-child{flex:1 0 100%;min-width:100%}.document-context-id{overflow-wrap:normal;white-space:normal;word-break:normal}.document-context>div.record-position{margin-inline-start:auto}.document-context .pill{flex:0 0 auto}.document-related .document-linked-actions>.btn{min-width:max-content}}
 @media(max-width:380px){.document-context>div.record-position{flex-basis:100%;justify-content:flex-end}}
+/* Quote editing: optional display blocks never masquerade as price lines. */
+.quote-layout-table td.quote-empty{text-align:center;color:#80694f;padding:24px;border:1px dashed #d7c5ac;background:#fffaf2}
+.quote-layout-table .quote-layout-section td{background:#eee2d0}
+.quote-layout-table .quote-layout-note td{background:#fff9ef}
+.quote-layout-table .quote-layout-section input,.quote-layout-table .quote-layout-note textarea{width:100%;max-width:100%;padding:8px 10px;background:#fffdf8;border:1px solid #d9c7b0;border-radius:10px;color:#533c2a;font:inherit}
+.quote-layout-table .quote-layout-section input{font-weight:700}.quote-layout-table textarea{resize:vertical;min-height:52px}
+.quote-row-actions{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:4px}.quote-row-actions .btn{min-width:32px;min-height:32px;padding:3px 6px!important;line-height:1.2}
+.quote-add-actions{display:flex;gap:7px;flex-wrap:wrap;justify-content:flex-start;padding:5px 0 8px}
+.quote-section-text{color:#64452e}.quote-note-text{font-style:italic;white-space:pre-wrap}
+@media(max-width:680px){.quote-row-actions{justify-content:flex-start}.quote-add-actions>.btn{flex:1 1 42%}.quote-layout-table td[colspan]{display:block;width:100%}}
+@media(min-width:681px){.quote-layout-table table{table-layout:fixed}.quote-layout-table thead th:first-child{width:30%}.quote-layout-table thead th:nth-child(2){width:11%}.quote-layout-table thead th:nth-child(3){width:16%}.quote-layout-table thead th:nth-child(4){width:14%}.quote-layout-table thead th:nth-child(5){width:16%}.quote-layout-table thead th:last-child{width:13%}.quote-row-actions{flex-wrap:nowrap}.quote-layout-table td:has(select[name="warehouse"]:disabled)>select{visibility:hidden}.quote-layout-table td:has(select[name="warehouse"]:disabled){position:relative}.quote-layout-table td:has(select[name="warehouse"]:disabled)::after{content:"—";position:absolute;inset-inline:0;top:50%;text-align:center;transform:translateY(-50%);color:#a58e73}}
+@media(max-width:680px){.quote-layout-table tr:has(select[name="warehouse"]:disabled)>td:has(select[name="warehouse"]){display:none!important}.quote-layout-table .quote-row-actions .btn{min-height:32px}.quote-layout-table .quote-layout-section td:last-child,.quote-layout-table .quote-layout-note td:last-child{background:transparent}}
