@@ -26,12 +26,13 @@ with sync_playwright() as p:
   rows=list(csv.reader(io.StringIO(content.lstrip('\ufeff'))));ids=[r[0] for r in rows[1:3301]];assert len(ids)==3300 and len(set(ids))==3300;return ids
  ids=measure('full_csv',export)
  def print_pdf():
+  page.locator('.payment-register-tools summary').click()
   with ctx.expect_page() as popup:page.get_by_role('button',name='طباعة النتائج').click()
   printed=popup.value;printed.wait_for_load_state('load',timeout=60000);expect(printed.locator('table').first.locator('tbody tr')).to_have_count(3300,timeout=60000)
   with tempfile.TemporaryDirectory() as d:
    pdf=str(Path(d)/'payments.pdf');printed.pdf(path=pdf,prefer_css_page_size=True);info=subprocess.check_output(['pdfinfo',pdf],text=True);pages=int(re.search(r'^Pages:\s+(\d+)',info,re.M).group(1));text=subprocess.check_output(['pdftotext',pdf,'-'],text=True);text=''.join(c for c in text if unicodedata.category(c)!='Cf');missing=[i for i in ids if i not in text];assert not missing,missing[:5];timings['pdf_pages']=pages
   printed.close()
  measure('full_pdf',print_pdf)
- page.get_by_role('button',name='الذمم وأعمارها').click();expect(page.get_by_role('heading',name='أعمار الذمم حسب تاريخ المستند')).to_be_visible(timeout=30000)
+ page.get_by_role('button',name='الذمم وأعمارها').click();expect(page.get_by_role('heading',name='الأرصدة حسب المستند')).to_be_visible(timeout=30000)
  page.set_viewport_size({'width':390,'height':844});assert page.evaluate('document.documentElement.scrollWidth <= innerWidth+1')
  assert not errors,errors;timings['exported_ids']=len(ids);print(json.dumps(timings));b.close()

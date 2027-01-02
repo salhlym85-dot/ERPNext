@@ -63,7 +63,7 @@ with sync_playwright() as pw:
  related=page.locator('.document-related');payrow=related.get_by_role('row').filter(has_text=payid);expect(payrow).to_have_count(1)
  payrow.locator('[data-preview-record]').click();expect(page.locator('.document-preview-name')).to_have_text(payid)
  expect(page.locator('.document-workbench')).to_have_attribute('data-document-id',invoice_id)
- payrow.get_by_role('button',name='فتح',exact=True).click();expect(page.get_by_role('heading',name='تفاصيل السند · '+payid,exact=True)).to_be_visible()
+ payrow.locator('.record-open-link').click();expect(page.get_by_role('heading',name='تفاصيل السند · '+payid,exact=True)).to_be_visible()
  go('sales');page.locator('#screen tbody tr').first.get_by_role('button',name='فتح',exact=True).click();expect(page.get_by_role('heading',name=invoice_id,exact=True)).to_be_visible()
  for w in [1440,390,320]:capture('sales-detail',w)
  if os.getenv('NEXT_TOUCH_PROOF'):

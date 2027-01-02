@@ -832,3 +832,42 @@ html[lang=en] body{font-family:"Segoe UI",NextAr,Arial,sans-serif}html[dir=ltr] 
 @media(max-width:380px){.language-toggle{min-width:32px;padding-inline:4px}.userbar{gap:3px}}
 
 @media(max-width:900px){body:not(.launcher) .rail{z-index:25}html[dir=ltr] .rail{right:auto;left:0}}
+
+/* Document-first payment register: global list tools and filters are compact;
+   individual transactions are acted on only from their opened record. */
+.payment-view .pagehead p:empty{display:none}
+.payment-register-tabs{display:flex;gap:5px;border-bottom:1px solid #dccdb6;padding:0 0 5px;margin-bottom:8px;flex-wrap:wrap}
+.payment-register-tabs .btn{min-height:38px;padding:6px 14px}
+.payment-register-toolbar{display:flex;align-items:flex-start;gap:8px;flex-wrap:wrap;margin:7px 0}
+.payment-register-filter{flex:1 1 600px;display:grid!important;grid-template-columns:minmax(160px,2fr) minmax(110px,1fr) auto auto;gap:8px;align-items:end;margin:0!important;padding:0!important;background:transparent!important;border:0!important}
+.payment-register-filter>label{min-width:0}
+.payment-register-toolbar .payment-register-tools{position:relative;flex:0 0 auto}
+.payment-register-tools>summary,.payment-register-filters>summary,.payment-register-summary>summary{cursor:pointer;font-weight:700;font-size:.83rem;line-height:1.4;padding:9px 12px;border:1px solid #d8c6ad;border-radius:8px;background:#fffaf1;white-space:nowrap}
+.payment-register-filters[open]{grid-column:1/-1;grid-row:2}
+.payment-register-extra-fields{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;padding:9px;border:1px solid #dfd2c1;border-radius:8px;margin-top:5px;background:#fffdf8}
+.payment-register-tools .actions{position:absolute;z-index:15;min-width:175px;background:#fffaf1;border:1px solid #d9c6af;border-radius:8px;padding:8px;inset-inline-end:0;box-shadow:0 8px 24px #44301418;display:grid}
+.payment-register-summary{margin:6px 0 9px}
+.payment-register-summary>summary{display:inline-flex;color:#6d4e35;padding:6px 10px}
+.payment-register-summary-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;margin:7px 0}
+.payment-register-summary-grid>div{display:grid;gap:4px;padding:8px;border:1px solid #e3d6c4;border-radius:8px;background:#fffdf7;min-width:0}
+.payment-register-summary-grid span{font-size:.77rem;color:#6c5744}.payment-register-summary-grid strong{font-size:.95rem;overflow-wrap:anywhere}
+.payment-register-table table{width:100%}.payment-register-table .openable-row{cursor:pointer}.payment-register-table .openable-row:hover{background:#f8ebd9}.payment-register-table .openable-row:focus-within{outline:2px solid #b17c48;outline-offset:-2px}
+.record-open-link{font:inherit;font-weight:700;color:#7b4f2b;background:none;border:0;padding:0;text-align:start;cursor:pointer;text-decoration:underline;text-underline-offset:3px;white-space:nowrap}
+.record-open-link:focus-visible{outline:2px solid #9c6733;outline-offset:3px;border-radius:3px}
+.payment-register-table td:first-child{min-width:105px}
+@media(max-width:820px){.payment-register-filter{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.payment-register-filters[open]{grid-column:1/-1;grid-row:auto}.payment-register-extra-fields{grid-template-columns:repeat(2,minmax(0,1fr))}.payment-register-summary-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.payment-register-toolbar{align-items:stretch}.payment-register-tools .actions{position:static;min-width:0}}
+@media(max-width:600px){
+ .payment-register-filter{grid-template-columns:repeat(2,minmax(0,1fr))!important;gap:5px!important}
+ .payment-register-filter>label:first-child{grid-column:1/-1}
+ .payment-register-filter>button[type=submit]{grid-column:1/-1;min-height:38px}
+ .payment-register-filters>summary,.payment-register-tools>summary{white-space:normal;min-height:38px}
+ .payment-register-table.mobile-readable tbody tr{grid-template-columns:repeat(2,minmax(0,1fr));padding:7px 9px;gap:3px 9px;margin-block:4px;border-radius:8px}
+ .payment-register-table.mobile-readable td{font-size:.82rem;padding:1px 0;gap:0;min-width:0}
+ .payment-register-table.mobile-readable td:first-child:not([colspan]){grid-column:auto}
+ .payment-register-table.mobile-readable td[data-label]::before{display:none!important}
+ .payment-register-table.mobile-readable td:nth-child(2){text-align:end;justify-self:end;align-items:end;color:#725b43;font-size:.74rem}
+ .payment-register-table.mobile-readable td:nth-child(3){font-weight:650}
+ .payment-register-table.mobile-readable td:nth-child(4){color:#705e49;font-size:.76rem}
+ .payment-register-table.mobile-readable td:nth-child(6){justify-self:end;font-weight:750;text-align:end;align-items:end}
+ .payment-register-table.mobile-readable .record-open-link{min-height:35px;display:inline-flex;align-items:center}
+}
