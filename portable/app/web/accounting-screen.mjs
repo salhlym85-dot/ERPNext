@@ -48,7 +48,7 @@ export function renderAccountingScreen(ctx){
   const actions=[];
   if(can('journal')&&permit('journal')){
    actions.push({label:uiMessage('قيد يومية جديد'),run:()=>navigate('journals',{editing:true})});
-   if(x.canReverse)actions.push({label:uiMessage('تصحيح القيد'),panel:form([field('date',uiMessage("تاريخ التصحيح"),date(),'date'),field('memo',uiMessage("سبب التصحيح"))],v=>{if(!confirm(translate(uiMessage("اعتماد قيد عكسي مستقل؟ سيبقى القيد الأصلي محفوظًا."))))return;save('journal',{requestId:rid(),kind:'Reversal',date:v.date,memo:v.memo.trim(),lines:[],original:x.id},()=>{ui.detail=null;ui.detailStack=[];});},uiMessage("ترحيل قيد عكسي"))});
+   if(x.canReverse)actions.push({label:uiMessage('تصحيح القيد'),panel:add(E('div'),E('p',uiMessage('القيد المرحل ثابت؛ أي تصحيح يتم بقيد عكسي أو من المصدر الأصلي.'),'field-note'),form([field('date',uiMessage("تاريخ التصحيح"),date(),'date'),field('memo',uiMessage("سبب التصحيح"))],v=>{if(!confirm(translate(uiMessage("اعتماد قيد عكسي مستقل؟ سيبقى القيد الأصلي محفوظًا."))))return;save('journal',{requestId:rid(),kind:'Reversal',date:v.date,memo:v.memo.trim(),lines:[],original:x.id},()=>{ui.detail=null;ui.detailStack=[];});},uiMessage("ترحيل قيد عكسي")))});
   }
   if(operation('print'))actions.push(
    {label:ui.showPreview?uiMessage('إخفاء المعاينة'):uiMessage('معاينة القيد'),run:()=>{ui.showPreview=!ui.showPreview;draw();}},
@@ -60,10 +60,6 @@ export function renderAccountingScreen(ctx){
    ...x.lines.map(l=>[l.label,money(l.debit),money(l.credit)]),
    [uiMessage('الإجمالي'),money(x.totals.debit),money(x.totals.credit)]]);
   lines.classList.add('journal-lines');
-  const timeline=E('ol',null,'document-timeline'),event=E('li');
-  event.dataset.initial=Array.from(String(x.actor??'').trim())[0]||'•';
-  event.append(E('strong',uiMessage('المستخدم: {0}',x.actor??'—')),E('small',uiMessage('وقت الترحيل: {0}',x.created??'—')),E('span',uiMessage('مرحل · متوازن'),'document-event-name'));
-  timeline.append(event);
   const rows=ui.tab==='journals'&&q.tab==='journals'?d.rows??[]:[];
   const i=rows.findIndex(r=>r.source===x.source&&r.id===x.id);
   const position=i<0?null:{position:i+1,total:rows.length,previous:rows[i-1],next:rows[i+1]};
@@ -74,11 +70,11 @@ export function renderAccountingScreen(ctx){
    facts:[[[uiMessage('المرجع'),x.reference||x.id],[uiMessage('البيان'),x.memo||'—']],
     [[uiMessage('تاريخ القيد'),x.date],[uiMessage('المصدر'),uiMessage(x.source==='P'?'مستند تشغيلي':'قيد دفتر اليومية')]]],
    tabs:[{key:'lines',label:uiMessage('بنود القيد المحاسبي'),nodes:[lines]},
-    {key:'links',label:uiMessage('المستندات والبيانات المرتبطة'),nodes:[related]}],timeline
+    {key:'links',label:uiMessage('المستندات والبيانات المرتبطة'),nodes:[related]}],
+   history:[{action:'journal.post',actor:x.actor,created:x.created,entity:x.id}]
   };
   const {grid:layout,side:history}=mountDocumentWorkbench({root,d:{id:x.id,kind:x.kind??'',recordPosition:position},page,E,add,btn,table,money,
    back:ui.detailStack?.length?back:null,go:(_,row)=>openRecord(row).click()});
-  history.append(E('p',uiMessage('القيد المرحل ثابت؛ أي تصحيح يتم بقيد عكسي أو من المصدر الأصلي.'),'field-note'));
   if(operation('print')&&ui.showPreview){const side=E('aside',null,'card document-preview-card accounting-preview-card'),frame=E('iframe'),area=E('div',null,'document-preview-area'),tools=E('div',null,'document-preview-toolbar');setUiProperty(frame,"title",uiMessage("معاينة قيد {0}",x.id));frame.setAttribute('sandbox','');frame.src='/api/accounting-journal-preview?'+query;area.append(frame);let scale=1,expanded=false;const label=E('small','100%'),zoom=n=>{scale=Math.max(.75,Math.min(1.5,n));frame.style.transform='scale('+scale+')';setUiText(label,Math.round(scale*100)+'%');},expand=btn(uiMessage("توسيع"),()=>setExpanded(!expanded));function setExpanded(v){expanded=v;side.classList.toggle('preview-expanded',v);setUiText(expand,(v?uiMessage("إغلاق التوسيع"):uiMessage("توسيع")));}side.addEventListener('keydown',e=>{if(e.key==='Escape'&&expanded){setExpanded(false);expand.focus();}});tools.append(btn('−',()=>zoom(scale-.25)),uiTextNode(uiLabel(label)),btn('+',()=>zoom(scale+.25)),btn(uiMessage("ملاءمة"),()=>zoom(1)),expand,btn(uiMessage("طباعة القيد"),print));side.append(add(E('div',null,'document-preview-head'),E('strong',uiMessage("معاينة القيد")),btn(uiMessage("إغلاق المعاينة"),()=>{ui.showPreview=false;draw();})),E('div',x.id,'document-preview-name'),area,tools);layout.insertBefore(side,history);history.classList.add('journal-preview-history');}
  }
  function journalEditor(){

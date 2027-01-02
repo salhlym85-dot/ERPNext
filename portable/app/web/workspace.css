@@ -1126,7 +1126,6 @@ html[dir=ltr] #screen input[data-iso].iso-empty:not(:focus)::before{direction:lt
 @media(max-width:1180px){.register-bar{grid-template-columns:max-content minmax(200px,1fr) max-content}.register-pager{flex-wrap:nowrap}.register-pager .btn.with-icon{font-size:0;gap:0;padding:4px 9px}.commercial-view .commercial-register-table :is(th,td){padding-inline:8px}.document-layout{grid-template-columns:minmax(0,1fr)}.document-history .document-timeline{max-height:none}}
 @media(max-width:900px){.register-bar{grid-template-columns:minmax(0,1fr) auto}.register-search{grid-column:1/-1;grid-row:2}}
 @media(max-width:700px){.document-facts{grid-template-columns:minmax(0,1fr);gap:9px}.document-sheet{padding:15px 14px}.document-smart{margin-inline:0}.register-filters{grid-template-columns:minmax(0,1fr)}.document-more-list{inset-inline:auto 0}.document-steps li{padding:7px 12px}.commercial-view .commercial-register-table .workspace-table{border:0;background:transparent}.commercial-view .commercial-register-table td{border:0;padding:3px 4px}}
-
 /* Shared commercial and accounting records. Inherit the workspace palette and typography. */
 .document-workbench {
   --gutter: clamp(12px, 1.2vw, 22px);
@@ -1183,22 +1182,39 @@ html[dir=ltr] #screen input[data-iso].iso-empty:not(:focus)::before{direction:lt
 #screen .document-sheet .workspace-table th { background:var(--paper);color:var(--ink) }
 #screen .journal-lines tr>:not(:first-child) { text-align:end; white-space:nowrap; font-variant-numeric:tabular-nums }
 #screen .journal-lines tbody tr:last-child td { font-weight:700; border:0; background:var(--paper) }
-.document-workbench .document-history .document-timeline { gap:12px }
-.document-workbench .document-timeline li:not(.document-timeline-day) {
-  border:0; margin:0; padding:0; padding-inline-start:42px; min-height:34px; font-size:13px;
+/* Document activity */
+.document-workbench .document-history { min-width:0; padding-inline:6px }
+.document-workbench .document-history-head { margin-bottom:4px }
+.document-workbench .record-activity {
+  display:grid; grid-template-columns:minmax(0,1fr); list-style:none; padding:0; margin:0;
 }
-.document-workbench .document-timeline li[data-initial]::before {
-  content:attr(data-initial); display:grid; place-items:center; inset-inline-start:0; top:0;
-  background:var(--copper); color:var(--paper); width:32px; height:32px;
-  font-size:15px; border-radius:5px; box-shadow:none;
+.record-activity .event-en,html[dir=ltr] .record-activity .event-ar { display:none }
+html[dir=ltr] .record-activity .event-en { display:inline }
+.document-workbench .record-activity .document-timeline-day {
+  display:flex; align-items:center; gap:12px; color:var(--muted); font-weight:400; padding:8px 0;
 }
-.document-workbench .document-timeline .document-timeline-day {
-  display:flex; align-items:center; gap:10px; color:var(--muted); font-weight:400;
-}
-.document-workbench .document-timeline .document-timeline-day:is(li)::before,
-.document-workbench .document-timeline .document-timeline-day::after {
+.document-workbench .record-activity .document-timeline-day::before,
+.document-workbench .record-activity .document-timeline-day::after {
   content:""; display:block; position:static; flex:1; height:1px; background:var(--line); box-shadow:none;
 }
+.document-workbench .record-activity .record-event {
+  display:grid; grid-template-columns:36px minmax(0,1fr); gap:3px 10px;
+  border:0; margin:0; padding:10px 0; font-size:13px; align-items:center;
+}
+.document-workbench .record-event::before { display:none }
+.record-event+.record-event { border-top:1px solid var(--line) }
+.record-event>* { grid-column:2 }
+.record-event .event-avatar {
+  grid-column:1; grid-row:1/3; align-self:start; display:grid; justify-items:center;
+  width:36px; height:36px; background:var(--copper); border-radius:9px; color:var(--paper);
+}
+.event-avatar::before { content:""; width:8px; height:8px; border:1.6px solid; border-radius:50%; align-self:end }
+.event-avatar::after { content:""; width:16px; height:7px; margin-top:2px; border:1.6px solid; border-bottom:0; border-radius:10px 10px 0 0 }
+.record-event .event-meta { display:flex; align-items:baseline; flex-wrap:wrap; gap:2px 10px; width:100%; min-width:0 }
+.record-event .event-meta .event-author { font-size:13px; font-weight:700; color:var(--ink); overflow-wrap:anywhere }
+.record-event time { margin-inline-start:auto; color:var(--muted); white-space:nowrap }
+.record-event .document-event-name { font-weight:500; color:var(--copper) }
+.document-history .activity-zone { display:block; text-align:end; color:var(--muted); font-size:11px; padding-top:4px }
 .journal-preview-history { grid-column:1/-1 }
 @media(min-width:1050px){
   .document-workbench .document-layout { grid-template-columns:minmax(0, 2fr) minmax(260px, 1fr) }

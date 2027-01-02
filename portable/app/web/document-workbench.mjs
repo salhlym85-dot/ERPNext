@@ -3,8 +3,23 @@ import {uiMessage,uiLabel,setUiText,setUiAttribute,setUiProperty} from './worksp
 // it, its data, and what happened to it. Operations open one at a time; the
 // printed form opens over the page only when asked for.
 import {commercialRecordRoute} from './workspace-navigation.mjs';
-const eventLabels={'trade.service-handover':'تسليم الخدمة','trade.service-return':'إرجاع الخدمة','trade.service-close':'إغلاق أمر البيع','trade.service-nocharge':'إقرار فترة دون فوترة','trade.customer-po':'تسجيل أمر شراء العميل','order.cost.assign':'ربط تكلفة فعلية','order.cost.release':'إلغاء ربط تكلفة','trade.create':'إنشاء المستند التجاري','trade.revise':'تعديل عرض السعر','trade.cancel':'إلغاء عرض السعر','trade.delete':'حذف عرض السعر','trade.invoice':'تحويل إلى فاتورة','invoice.post':'ترحيل الفاتورة','fulfillment.post':'تنفيذ حركة المستودع','fulfillment.bill':'فوترة التنفيذ','fulfillment.credit':'إلغاء فوترة','fulfillment.return':'مرتجع التنفيذ','progress.post':'ترحيل مستخلص','price-note.post':'ترحيل إشعار مالي','return.post':'ترحيل مرتجع','receipt.post':'ترحيل سند قبض','supplier.payment':'ترحيل سند صرف','payment.allocate':'ترحيل دفعة موزعة','credit.allocate':'تسوية رصيد دائن','credit.refund':'استرداد رصيد','payment.reverse':'تصحيح سند','draft.Save':'حفظ الفاتورة المسودة','draft.Post':'ترحيل الفاتورة المسودة','draft.Cancel':'حذف الفاتورة المسودة'};
-const saudi=v=>new Date(Date.parse(v)+10800000).toISOString();
+const eventLabels={'journal.post':'تم ترحيل القيد','trade.service-handover':'تسليم الخدمة','trade.service-return':'إرجاع الخدمة','trade.service-close':'إغلاق أمر البيع','trade.service-nocharge':'إقرار فترة دون فوترة','trade.customer-po':'تسجيل أمر شراء العميل','order.cost.assign':'ربط تكلفة فعلية','order.cost.release':'إلغاء ربط تكلفة','trade.create':'إنشاء المستند التجاري','trade.revise':'تعديل عرض السعر','trade.cancel':'إلغاء عرض السعر','trade.delete':'حذف عرض السعر','trade.invoice':'تحويل إلى فاتورة','invoice.post':'ترحيل الفاتورة','fulfillment.post':'تنفيذ حركة المستودع','fulfillment.bill':'فوترة التنفيذ','fulfillment.credit':'إلغاء فوترة','fulfillment.return':'مرتجع التنفيذ','progress.post':'ترحيل مستخلص','price-note.post':'ترحيل إشعار مالي','return.post':'ترحيل مرتجع','receipt.post':'ترحيل سند قبض','supplier.payment':'ترحيل سند صرف','payment.allocate':'ترحيل دفعة موزعة','credit.allocate':'تسوية رصيد دائن','credit.refund':'استرداد رصيد','payment.reverse':'تصحيح سند','draft.Save':'حفظ الفاتورة المسودة','draft.Post':'ترحيل الفاتورة المسودة','draft.Cancel':'حذف الفاتورة المسودة'};
+// Both locales stay in sync with the language switch without reloading a form.
+function localTime(E,instant,options){
+ const time=E('time');time.dateTime=instant.toISOString();
+ for(const lang of ['ar','en']){
+  const value=new Intl.DateTimeFormat(lang==='ar'?'ar-SA-u-ca-gregory':'en-US',{timeZone:'Asia/Riyadh',...options}).format(instant);
+  const text=E('bdi',value,'event-'+lang);text.lang=lang;time.append(text);
+ }
+ return time;
+}
+function activityHeader(E,actor,instant){
+ const header=E('div',null,'event-meta'),login=String(actor??'').trim();
+ const name=/^next-lab-[a-z0-9_-]{18}$/i.test(login)?uiMessage('مالك المنصة · المطور'):login||uiMessage('منفّذ غير محدد');
+ header.append(E('bdi',name,'event-author'));
+ if(instant)header.append(localTime(E,instant,{hour:'numeric',minute:'2-digit',hour12:true}));
+ return header;
+}
 // Linked documents are grouped the way the work proceeds.
 const groups=[['عرض السعر',['Quotation']],['أمر البيع',['Sales Order']],['أمر الشراء',['Purchase Order']],['التسليم',['Delivery Note']],['الاستلام',['Purchase Receipt']],['المرتجعات',['Delivery Return','Purchase Receipt Return','Sales Return','Purchase Return']],['الفواتير',['Sales Invoice','Purchase Invoice']],['إشعارات الفواتير',['Sales Credit Note','Sales Debit Note','Purchase Credit Note','Purchase Debit Note']],['السندات',['Payment Entry','Allocated Payment','Credit Allocation','Credit Refund','Payment Reversal','Customer Advance','Supplier Advance']]];
 export function mountDocumentWorkbench({root,d,page,E,add,btn,table,money,kind,allow,operation,go,back}){
@@ -60,15 +75,26 @@ export function mountDocumentWorkbench({root,d,page,E,add,btn,table,money,kind,a
  const side=E('aside',null,'document-history');setUiAttribute(side,'aria-label',uiMessage('سجل المستند'));
  const head=E('div',null,'document-history-head');head.append(E('h3',uiMessage('سجل المستند')));if(page.note){const b=btn(uiMessage('ملاحظة على المستند'),page.note);b.dataset.openCollaboration='1';head.append(b);}side.append(head);
  const events=(page.history??graph.history).filter(e=>{const r=graph.records.find(x=>x.id===e.entity);return !r||visible(r);});
- if(page.timeline)side.append(page.timeline);
- else if(events.length){const list=E('ol',null,'document-timeline');let day='';
-  for(const e of events){const local=saudi(e.created);if(local.slice(0,10)!==day){day=local.slice(0,10);list.append(E('li',day,'document-timeline-day'));}
+ if(events.length){
+  const list=E('ol',null,'document-timeline record-activity');list.setAttribute('role','list');
+  let day='';
+  for(const e of events){
+   const instant=e.created&&Number.isFinite(Date.parse(e.created))?new Date(e.created):null;
+   const key=instant?new Date(instant.getTime()+10800000).toISOString().slice(0,10):'';
+   if(key&&key!==day){
+    const divider=E('li',null,'document-timeline-day');divider.setAttribute('role','presentation');
+    divider.append(localTime(E,instant,{day:'numeric',month:'long',year:'numeric'}));list.append(divider);
+   }
+   day=key;
    const li=E('li'),record=graph.records.find(r=>r.id===e.entity),fromOrder=d.commercialReference&&e.entity===d.id&&['invoice.post','trade.invoice','fulfillment.bill','progress.post'].includes(e.action);
    const label=fromOrder?uiMessage(purchase?'ترحيل الفاتورة من أمر الشراء':'ترحيل الفاتورة من أمر البيع'):e.action==='trade.create'&&e.entity===d.id&&d.kind==='Sales Order'&&d.original?uiMessage('إنشاء أمر البيع من عرض السعر'):uiLabel(eventLabels[e.action]);
-   li.dataset.initial=Array.from(String(e.actor??'').trim())[0]||'•';
+   li.className='record-event';
+   const icon=E('span',null,'event-avatar');icon.setAttribute('aria-hidden','true');
+   li.append(icon,activityHeader(E,e.actor,instant));
    li.append(E('span',label??uiMessage('عملية مسجلة'),'document-event-name'));if(record&&record.id!==d.id){if(canOpen(record)){const b=E('button',null,'document-reference');b.type='button';b.textContent=record.number??record.id;b.onclick=()=>void openRecord(record);li.append(b);}else li.append(E('bdi',record.number??record.id));}
-   li.append(E('small',local.slice(11,16)+' · '+e.actor));list.append(li);}
-  side.append(list);}else side.append(E('p',uiMessage('لا توجد أحداث إضافية في سجل المستند.'),'field-note'));
+   list.append(li);}
+  side.append(list);
+  if(list.querySelector('time'))side.append(E('small',uiMessage('توقيت الرياض'),'activity-zone'));}else side.append(E('p',uiMessage('لا توجد أحداث إضافية في سجل المستند.'),'field-note'));
  const grid=E('div',null,'document-layout'),main=E('div',null,'document-main');main.append(bar,task,sheet);grid.append(main,side);wrap.append(crumbs,grid);root.append(wrap);
 
  function relatedTable(){
