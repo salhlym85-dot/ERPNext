@@ -48,7 +48,7 @@ export function moduleForDocument(db,a,id){
  if(id.startsWith('BOM-')||id.startsWith('WO-'))return 'manufacturing';
  if(id.startsWith('RCN-')||id.startsWith('RE-'))return 'rental';
  if(id.startsWith('SLIP:'))return 'payroll';
- for(const [table,module] of [['a_asset','assets'],['a_asset_event','assets'],['h_claim','expenses'],['h_claim_payment','expenses'],['h_claim_payment_reversal','expenses'],['h_claim_void','expenses'],['e_expense','expenses'],['e_reversal','expenses']]){
+ for(const [table,module] of [['a_asset','assets'],['a_asset_event','assets'],['h_claim','expenses'],['h_claim_payment','expenses'],['h_claim_payment_reversal','expenses'],['h_claim_void','expenses'],['e_expense','expenses'],['e_reversal','expenses'],['e_expense_event','expenses']]){
   if(db.rows('SELECT 1 FROM '+table+' WHERE tenant=? AND id=?',a.tenant,id).length)return module;
  }
  return tradeModule(db,a,id)??docModule(db,a,id);

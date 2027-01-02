@@ -87,3 +87,23 @@ test('self-service submissions use authenticated employee binding and cannot rea
  await assert.rejects(personalExpenseAttach(db,self,{...input,requestId:'new-file'}),/already decided/);
  assert.equal(personalExpenseDetail(db,self,{id:claim.id}).decision.kind,'Approve');
 }finally{db.close();}});
+
+test('classification, real account types and report net reconcile at cutoff; v81 archive immutable classification',()=>{const db=nodeStore();try{
+ setup(db);const base={date:'2027-01-02',payee:'Vendor',memo:'Office',account:'1105',taxTreatment:'gross-no-input-vat'};
+ const operating=issueWorkspaceExpense(db,a,{...base,requestId:'op-class',reference:'OP-1',category:'Operating',lines:[{account:'5201',amountMinor:2000},{account:'5202',amountMinor:1000}]});
+ issueWorkspaceExpense(db,a,{...base,requestId:'gov-class',reference:'GOV-1',category:'Government',lines:[{account:'5202',amountMinor:500}]});
+ issueWorkspaceExpense(db,a,{...base,requestId:'old-exp',reference:'OLD-1',lines:[{account:'5201',amountMinor:300}]});
+ assert.throws(()=>issueWorkspaceExpense(db,a,{...base,requestId:'bad-class',reference:'BAD-1',category:'Made up',lines:[{account:'5201',amountMinor:100}]}),/Invalid direct expense/);
+ assert.equal(issueWorkspaceExpense(db,a,{...base,requestId:'op-class',reference:'OP-1',category:'Operating',lines:[{account:'5201',amountMinor:2000},{account:'5202',amountMinor:1000}]}).replayed,true);
+ const view=workspaceExpenseView(db,a,{tab:'direct',from:'2027-01-01',to:'2027-01-31',category:'Operating',type:'5202'}).expenses;assert.equal(view.count,1);assert.equal(view.rows[0].id,operating.id);assert.equal(view.rows[0].typeCount,2);assert.equal(view.rows[0].typeName,'Office');
+ assert.equal(workspaceExpenseView(db,a,{tab:'direct',category:'Unclassified'}).expenses.count,1);
+ assert.equal(workspaceExpenseView(db,a,{tab:'direct',query:'المصروفات الحكومية'}).expenses.count,1);
+ let report=workspaceExpenseView(db,a,{tab:'report',from:'2027-01-01',to:'2027-01-31',reportGroup:'category'}).expenses;assert.equal(report.groups.find(g=>g.category==='Operating').net,3000);assert.equal(report.groups.find(g=>g.category==='Unclassified').net,300);assert.equal(report.summary.directNet,3800);assert.equal(report.accountGroups.find(g=>g.account==='5201').net,2300);assert.equal(report.accountGroups.find(g=>g.account==='5202').net,1500);assert.equal(report.rows.length,0);
+ assert.match(expenseCSV(report),/المصروفات الحكومية/);assert.match(expensePrint('Company',report),/38.00/);assert.match(workspacePrint(db,a,operating.id),/Operating expenses/);
+ reverseWorkspaceExpense(db,a,{requestId:'class-rev',original:operating.id,date:'2027-02-01',reason:'Correction'});
+ report=workspaceExpenseView(db,a,{tab:'report',from:'2027-02-01',to:'2027-02-28',reportGroup:'account',language:'en'}).expenses;assert.equal(report.accountGroups.find(g=>g.account==='5201').net,-2000);assert.equal(report.summary.directNet,-3000);assert.match(expenseCSV(report),/Expense report by account/);assert.match(expensePrint('Company',report),/lang="en" dir="ltr"/);assert.match(expensePrint('Company',report),/-30.00/);
+ const types=workspaceExpenseView(db,a,{tab:'types'}).expenses.types;assert.deepEqual(types.map(t=>t.code),['5201','5202']);
+ assert.throws(()=>workspaceExpenseView(db,{...a,role:'sales'},{tab:'report'}),/Permission denied/);
+ const archive=workspaceExport(db,a);assert.equal(archive.schemaVersion,81);restoreWorkspace(db,b,archive);assert.equal(workspaceExpenseView(db,b,{tab:'direct',category:'Operating'}).expenses.count,1);
+ const altered=structuredClone(archive),row=altered.data.e_expense.find(r=>r.id===operating.id);const input=JSON.parse(row.input);input.category='Government';row.input=JSON.stringify(input);assert.throws(()=>restoreWorkspace(db,{...a,tenant:'WS-00000003-0000-4000-8000-000000000000'},altered),/expense parity|expense metadata/i);
+}finally{db.close();}});
