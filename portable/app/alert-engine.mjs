@@ -1,6 +1,6 @@
 // Business alert episodes are observed from authoritative stock/cart state.
 // Read/dismissal is personal; resolving a business condition is independent.
-import {emitNotification} from './notification-engine.mjs';
+import {emitNotification,nextNotificationId} from './notification-engine.mjs';
 const ok=(v,m)=>{if(!v)throw Error(m);};
 const stable=v=>Array.isArray(v)?v.map(stable):v&&typeof v==='object'?Object.fromEntries(Object.keys(v).sort().map(k=>[k,stable(v[k])])):v;
 const canonical=v=>JSON.stringify(stable(v));
@@ -37,8 +37,7 @@ export function recordAlertEvent(db,a,target,policy,sources,created){
  const condition=alertConditionKey(target),observation=evaluateAlert(target,policy,sources,created);
  const open=db.rows("SELECT o.* FROM z_alert o WHERE o.tenant=? AND o.recipient=? AND o.condition_key=? AND o.kind='Open' AND NOT EXISTS(SELECT 1 FROM z_alert r WHERE r.tenant=o.tenant AND r.notice=o.notice AND r.kind='Resolve')",a.tenant,a.login,condition)[0];
  if(observation.active===!!open)return null;
- const n=db.rows('SELECT COUNT(*) n FROM z_alert WHERE tenant=?',a.tenant)[0].n+1;ok(n<=20000,'Alert history capacity reached');
- const id='AL-'+String(n).padStart(8,'0'),kind=observation.active?'Open':'Resolve';
+ const id=nextNotificationId(db,a.tenant,'z_alert'),kind=observation.active?'Open':'Resolve';
  const notice=open?.notice??emitNotification(db,a,{recipient:a.login,category:target.type==='StockLow'?'inventory':'pos',sourceType:target.type,sourceId:target.type==='StockLow'?target.item:target.cart,eventKey:id,priority:'Warning',titleAr:target.type==='StockLow'?'انخفاض رصيد صنف في المستودع':'مسودة نقطة بيع متأخرة',titleEn:target.type==='StockLow'?'Low warehouse stock':'Overdue POS draft'},created).id;
  db.run('INSERT INTO z_alert VALUES(?,?,?,?,?,?,?,?,?)',a.tenant,id,a.login,condition,kind,notice,canonical({target,fact:observation.fact}),a.login,created);
  return db.rows('SELECT * FROM z_alert WHERE tenant=? AND id=?',a.tenant,id)[0];

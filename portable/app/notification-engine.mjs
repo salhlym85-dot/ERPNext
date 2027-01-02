@@ -18,19 +18,28 @@ const schema=[
 ];
 export function initializeNotifications(db){db.transaction(()=>{for(const q of schema)db.run(q);});}
 function authorize(a,cap){ok(a&&key(a.tenant)&&key(a.login)&&a.capabilities?.includes(cap),'Permission denied');}
-function next(db,a,t,prefix){const n=db.rows('SELECT COUNT(*) n FROM '+t+' WHERE tenant=?',a.tenant)[0].n+1;ok(n<=20000,'Notification capacity reached');return prefix+String(n).padStart(8,'0');}
+// Immutable, fixed-width identifiers are allocated inside the same transaction.
+// The primary-key maximum avoids counting the entire historical table per event.
+export function nextNotificationId(db,tenant,table){
+ const prefixes={z_notice:'NT-',z_notice_state:'NS-',z_alert:'AL-'};ok(Object.hasOwn(prefixes,table),'Invalid notification sequence');const prefix=prefixes[table];
+ const last=db.rows('SELECT MAX(id) id FROM '+table+' WHERE tenant=?',tenant)[0].id;
+ const n=last===null?1:Number(last.slice(prefix.length))+1;
+ ok(last===null||new RegExp('^'+prefix+'[0-9]{8}$').test(last),'Invalid notification sequence history');
+ ok(Number.isSafeInteger(n)&&n>=1&&n<=20000,table==='z_alert'?'Alert history capacity reached':'Notification capacity reached');
+ return prefix+String(n).padStart(8,'0');
+}
 export function emitNotification(db,a,v,created=new Date().toISOString()){
  authorize(a,'notice:emit');ok(exact(v,['recipient','category','sourceType','sourceId','eventKey','priority','titleAr','titleEn'])&&key(v.recipient)&&['inventory','pos','messages','notes','system'].includes(v.category)&&key(v.sourceType)&&key(v.sourceId)&&key(v.eventKey)&&['Info','Warning','Urgent'].includes(v.priority)&&txt(v.titleAr,180)&&txt(v.titleEn,180),'Invalid notification evidence');
  return db.transaction(()=>{const prior=db.rows('SELECT * FROM z_notice WHERE tenant=? AND recipient=? AND source_type=? AND source_id=? AND event_key=?',a.tenant,v.recipient,v.sourceType,v.sourceId,v.eventKey)[0];
   if(prior){ok(prior.input===canonical(v),'Notification evidence conflict');return {...prior,replayed:true};}
-  const id=next(db,a,'z_notice','NT-');db.run('INSERT INTO z_notice VALUES(?,?,?,?,?,?,?,?,?,?)',a.tenant,id,v.recipient,v.category,v.sourceType,v.sourceId,v.eventKey,canonical(v),a.login,created);return {...db.rows('SELECT * FROM z_notice WHERE tenant=? AND id=?',a.tenant,id)[0],replayed:false};
+  const id=nextNotificationId(db,a.tenant,'z_notice');db.run('INSERT INTO z_notice VALUES(?,?,?,?,?,?,?,?,?,?)',a.tenant,id,v.recipient,v.category,v.sourceType,v.sourceId,v.eventKey,canonical(v),a.login,created);return {...db.rows('SELECT * FROM z_notice WHERE tenant=? AND id=?',a.tenant,id)[0],replayed:false};
  });
 }
 export function markNotification(db,a,v,created=new Date().toISOString()){
  authorize(a,'notice:read');ok(exact(v,['requestId','notice','state'])&&key(v.requestId)&&key(v.notice)&&['Read','Unread','Dismissed'].includes(v.state),'Invalid notification update');
  return db.transaction(()=>{const old=db.rows('SELECT * FROM z_notice_state WHERE tenant=? AND request=?',a.tenant,v.requestId)[0];if(old){ok(old.actor===a.login&&old.input===canonical(v),'Notification request conflict');return {...old,replayed:true};}
   ok(db.rows('SELECT 1 FROM z_notice WHERE tenant=? AND id=? AND recipient=?',a.tenant,v.notice,a.login).length,'Permission denied');
-  const id=next(db,a,'z_notice_state','NS-');db.run('INSERT INTO z_notice_state VALUES(?,?,?,?,?,?,?,?,?)',a.tenant,id,v.notice,a.login,v.requestId,v.state,canonical(v),a.login,created);return {...db.rows('SELECT * FROM z_notice_state WHERE tenant=? AND id=?',a.tenant,id)[0],replayed:false};
+  const id=nextNotificationId(db,a.tenant,'z_notice_state');db.run('INSERT INTO z_notice_state VALUES(?,?,?,?,?,?,?,?,?)',a.tenant,id,v.notice,a.login,v.requestId,v.state,canonical(v),a.login,created);return {...db.rows('SELECT * FROM z_notice_state WHERE tenant=? AND id=?',a.tenant,id)[0],replayed:false};
  });
 }
 export function validateNotificationQuery(v){
