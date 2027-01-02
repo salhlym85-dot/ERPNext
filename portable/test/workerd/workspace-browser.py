@@ -99,8 +99,17 @@ with sync_playwright() as pw:
  page.once('dialog',lambda dialog:dialog.accept());f.get_by_role('button',name='اعتماد وترحيل').click();expect(page.locator('#status')).to_contain_text('تم ترحيل العملية بنجاح');expect(f.get_by_role('button',name='اعتماد وترحيل')).to_be_disabled()
  page.unroute('**/api/payment-view');actual=page.evaluate("async id=>(await (await fetch('/api/state')).json()).documents.find(d=>d.id===id).outstanding",invoice_id);assert actual==before-5000
  page.locator('#status').get_by_role('button',name='استكمال تحديث الشاشة').click();expect(page.get_by_text('تم الحفظ بنجاح')).to_be_visible();after=page.evaluate("async id=>(await (await fetch('/api/state')).json()).documents.find(d=>d.id===id).outstanding",invoice_id);assert after==actual
- page.locator('select[name=side]').select_option('Supplier');page.locator('select[name=party]').select_option('S1');page.get_by_role('button',name='فتح التسويات').click()
- f=page.locator('.payment-operation');f.locator('select[name=account]').select_option('1102');f.locator('input[name^=amount-]').fill('40')
+ # Hold the supplier reload at the network boundary: the previous
+ # customer's allocations must be disabled immediately, before the response.
+ page.locator('select[name=side]').select_option('Supplier');page.locator('select[name=party]').select_option('S1')
+ def delayed_supplier(route):
+  old=page.locator('.payment-operation')
+  expect(old.get_by_role('textbox',name='المبلغ المخصص '+invoice_id,exact=True)).to_be_disabled()
+  expect(old.get_by_role('button',name='اعتماد وترحيل')).to_be_disabled()
+  route.continue_()
+ page.route('**/api/payment-view',delayed_supplier);page.get_by_role('button',name='فتح التسويات').click()
+ f=page.locator('.payment-operation');expect(f.locator('input[name^="amount-PI-"]')).to_be_visible();page.unroute('**/api/payment-view',delayed_supplier)
+ f.locator('select[name=account]').select_option('1102');f.locator('input[name^="amount-PI-"]').fill('40');expect(f.get_by_role('button',name='اعتماد وترحيل')).to_be_enabled()
  def lost(route):
   actual=route.fetch();assert actual.status==200,actual.status;route.abort()
  page.route('**/api/allocated-payment',lost);page.once('dialog',lambda dialog:dialog.accept());f.get_by_role('button',name='اعتماد وترحيل').click();expect(page.locator('#status')).to_contain_text('لم تتأكد نتيجة إرسال العملية');page.unroute('**/api/allocated-payment');page.reload();expect(page.locator('#status')).to_contain_text('لم تتأكد نتيجة إرسال العملية');page.locator('#status').get_by_role('button',name='التحقق من نفس العملية').click();expect(page.get_by_text('تم الحفظ بنجاح')).to_be_visible();go('payments')
@@ -135,6 +144,7 @@ with sync_playwright() as pw:
  page.locator('.commercial-register-table tbody tr').first.locator('.sales-doc-link').click()
  page.once('dialog',lambda d:d.accept())
  page.get_by_role('button',name='تحويل إلى أمر بيع').click()
+ expect(page.get_by_text('تم تحويل عرض السعر إلى أمر بيع؛ التعديل مقفل.')).to_be_visible()
  expect(page.locator('[data-stage=quotes]')).to_have_attribute('aria-current','page')
  linked=page.locator('.document-related tbody tr').filter(has_text='أمر بيع');expect(linked).to_have_count(1)
  quote_id=page.locator('.document-workbench').get_attribute('data-document-id')
@@ -146,7 +156,7 @@ with sync_playwright() as pw:
  expect(page.locator('[data-stage=salesOrders]')).to_have_attribute('aria-current','page')
  expect(page.locator('.document-related tbody tr').filter(has_text='عرض سعر')).to_have_count(1)
  page.once('dialog',lambda d:d.accept())
- page.locator('form').filter(has=page.get_by_role('button',name='ترحيل إذن تسليم جزئي',exact=True)).locator('[name=qty0]').fill('1');page.get_by_role('button',name='ترحيل إذن تسليم جزئي',exact=True).click();expect(page.get_by_role('button',name='فوترة الكميات المسلّمة',exact=True)).to_be_visible();page.locator('form').filter(has=page.get_by_role('button',name='فوترة الكميات المسلّمة',exact=True)).locator('[name=qty0]').fill('1');page.once('dialog',lambda d:d.accept());page.get_by_role('button',name='فوترة الكميات المسلّمة',exact=True).click()
+ page.locator('form').filter(has=page.get_by_role('button',name='ترحيل إذن تسليم',exact=True)).locator('[name=qty0]').fill('1');page.get_by_role('button',name='ترحيل إذن تسليم',exact=True).click();expect(page.get_by_role('button',name='فوترة الكميات المسلّمة',exact=True)).to_be_visible();page.locator('form').filter(has=page.get_by_role('button',name='فوترة الكميات المسلّمة',exact=True)).locator('[name=qty0]').fill('1');page.once('dialog',lambda d:d.accept());page.get_by_role('button',name='فوترة الكميات المسلّمة',exact=True).click()
  expect(page.locator('.document-related tbody tr').filter(has_text='فاتورة مبيعات')).to_have_count(1)
  expect(page.locator('.document-related tbody tr').filter(has_text='إذن تسليم')).to_have_count(1)
  go('sales');expect(page.locator('.sales-metrics .home-metric span').first).to_have_text('الفواتير (2)')
