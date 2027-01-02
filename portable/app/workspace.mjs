@@ -50,6 +50,7 @@ import {initializeServiceBranches,postServiceBranchDocument,insertServiceBranch,
 import {scopedBranch,branchScopedReadStore,branchScopeAllows,businessDocumentBranches,warehouseAllowedByBranch,cartBranches,posDocumentBranches,branchNoticeAllowed} from './branch-scope.mjs';
 import {initializeBranches,registerBranch,reviseBranch,createBranchWarehouse,branchDirectory,HARD_BRANCH_LIMIT} from './branch-engine.mjs';
 import {hasModule,permittedDocument,projectEntitledState} from './entitlement-policy.mjs';
+import {initializeActiveAlertIndex,activeAlertIndexReady} from './active-alert-index.mjs';
 import {initializeAlerts,alertConditionKey,activeAlertEpisodes,recordAlertEvent} from './alert-engine.mjs';
 // Operational workspace. The trusted actor is resolved by the server-side
 // directory, never accepted from browser input. All financial mutations
@@ -177,7 +178,7 @@ export function initializeWorkspace(db){
   // Add chart only for previously configured workspaces on migration.
   // The static source-document account labels/rows remain unmodified.
   for(const row of db.rows('SELECT tenant FROM w_company c WHERE NOT EXISTS(SELECT 1 FROM g_account g WHERE g.tenant=c.tenant)'))seedAccountingChart(nested(db),{tenant:row.tenant,login:'system-migration',capabilities:['chart:admin']});
- });initializeBranches(db);initializeServiceBranches(db);initializeFiscalPeriods(db);initializeContactProfiles(db);initializeConfirmations(db);initializeExpenseAttachments(db);initializeExpenseTypes(db);initializeCommercialEvidence(db);initializeHRRecords(db);initializeLeave(db);initializeLeavePolicy(db);initializePOSCatalog(db);initializeFinancialBudgets(db);initializePaymentTerms(db);initializeHROrganization(db);initializeClaimBatches(db);initializeCommercialReadIndex(db);initializeContactReadIndex(db);initializeContactStatementIndex(db);initializeInventoryReadIndex(db);initializeActiveCartIndex(db);initializeArchiveCapacity(db,RESTORE_TABLES);
+ });initializeBranches(db);initializeServiceBranches(db);initializeFiscalPeriods(db);initializeContactProfiles(db);initializeConfirmations(db);initializeExpenseAttachments(db);initializeExpenseTypes(db);initializeCommercialEvidence(db);initializeHRRecords(db);initializeLeave(db);initializeLeavePolicy(db);initializePOSCatalog(db);initializeFinancialBudgets(db);initializePaymentTerms(db);initializeHROrganization(db);initializeClaimBatches(db);initializeCommercialReadIndex(db);initializeContactReadIndex(db);initializeContactStatementIndex(db);initializeInventoryReadIndex(db);initializeActiveCartIndex(db);initializeActiveAlertIndex(db);initializeArchiveCapacity(db,RESTORE_TABLES);
 }
 function audit(db,a,action,entity){const seq=(db.rows('SELECT MAX(seq) n FROM w_audit WHERE tenant=?',a.tenant)[0]?.n??0)+1;db.run('INSERT INTO w_audit VALUES(?,?,?,?,?,?)',a.tenant,seq,a.login,action,entity,isoNow());}
 function company(db,a,required=true){const c=db.rows('SELECT * FROM w_company WHERE tenant=?',a.tenant)[0];if(required)ok(c,'Complete company setup first');return c??null;}
@@ -1475,7 +1476,7 @@ export function refreshWorkspaceNotifications(db,a){
   };
   const targets=new Map();
   const add=t=>{if(scopedBranch(a)&&!(t.type==='StockLow'?warehouseAllowedByBranch(db,a,t.warehouse):branchScopeAllows(a,cartBranches(db,a,t.cart))))return;targets.set(alertConditionKey(t),t);};
-  for(const row of activeAlertEpisodes(db,a)){const target=JSON.parse(row.input).target;if(hasModule(a,target.type==='StockLow'?'inventory':'pos'))add(target);}
+  for(const row of activeAlertEpisodes(db,a,activeAlertIndexReady(nested(db),a.tenant))){const target=JSON.parse(row.input).target;if(hasModule(a,target.type==='StockLow'?'inventory':'pos'))add(target);}
   if(hasModule(a,'inventory')&&policy.stockLow){
    // The transactional read index holds exactly the last physical balance per
    // item/warehouse. Fall back to the immutable stock ledger while backfill

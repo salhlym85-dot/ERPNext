@@ -29,7 +29,8 @@ export function evaluateAlert(target,policy,sources,observedAt){
  const c=sources.cart(target.cart);ok(c&&Number.isFinite(Date.parse(c.created))&&Date.parse(c.created)<=now,'Missing draft alert source');
  return {active:policy.staleDraft&&!c.final&&now-Date.parse(c.created)>=policy.staleDraftHours*3600000,fact:{created:c.created,final:c.final??null,hours:policy.staleDraftHours,enabled:policy.staleDraft}};
 }
-export function activeAlertEpisodes(db,a){
+export function activeAlertEpisodes(db,a,complete=false){
+ if(complete)return db.rows('SELECT o.* FROM z_alert_active x JOIN z_alert o ON o.tenant=x.tenant AND o.id=x.id WHERE x.tenant=? AND x.recipient=? ORDER BY x.id',a.tenant,a.login);
  return db.rows("SELECT o.* FROM z_alert o WHERE o.tenant=? AND o.recipient=? AND o.kind='Open' AND NOT EXISTS(SELECT 1 FROM z_alert r WHERE r.tenant=o.tenant AND r.notice=o.notice AND r.kind='Resolve') ORDER BY o.id",a.tenant,a.login);
 }
 export function recordAlertEvent(db,a,target,policy,sources,created){
