@@ -1460,14 +1460,14 @@ export function readWorkspaceNotes(db,a,v){const source=branchScopedReadStore(db
 function drawerVarianceNotice(id,recipient){return {recipient,category:'pos',sourceType:'POSClose',sourceId:id,eventKey:'variance',priority:'Warning',titleAr:'فرق نقدي في إقفال وردية',titleEn:'Cash variance in POS shift close'};}
 export function refreshWorkspaceNotifications(db,a){
  const auth=noticeAuthority(a);if(!can(a,'accounting'))return {created:0};
- return db.transaction(()=>{let created=0;
-  if(hasModule(a,'pos')&&settingsState(db,settingsAuthority(a)).company.value.alerts.drawerVariance){
+ return db.transaction(()=>{let created=0;const policy=settingsState(db,settingsAuthority(a)).company.value.alerts;
+  if(hasModule(a,'pos')&&policy.drawerVariance){
    for(const row of db.rows("SELECT c.id FROM ps_close c WHERE c.tenant=? AND json_extract(c.result,'$.differenceMinor')<>0 AND NOT EXISTS(SELECT 1 FROM z_notice n WHERE n.tenant=c.tenant AND n.recipient=? AND n.source_type='POSClose' AND n.source_id=c.id AND n.event_key='variance') ORDER BY c.id",a.tenant,a.login)){
     if(scopedBranch(a)&&!branchScopeAllows(a,posDocumentBranches(db,a,row.id)))continue;
     const r=emitNotification(nested(db),{...auth,capabilities:['notice:emit']},drawerVarianceNotice(row.id,a.login));if(!r.replayed){audit(db,a,'notice.emit',r.id);created++;}
    }
   }
-  const policy=settingsState(db,settingsAuthority(a)).company.value.alerts,observedAt=isoNow();
+  const observedAt=isoNow();
   const sources={
    stock:(item,warehouse)=>db.rows('SELECT id,seq,balance_qty FROM p_stock WHERE tenant=? AND item=? AND warehouse=? ORDER BY seq DESC LIMIT 1',a.tenant,item,warehouse)[0],
    cart:cart=>db.rows('SELECT c.created,f.id final FROM ps_cart c LEFT JOIN ps_cart_final f ON f.tenant=c.tenant AND f.cart=c.id WHERE c.tenant=? AND c.id=?',a.tenant,cart)[0]
@@ -1475,7 +1475,14 @@ export function refreshWorkspaceNotifications(db,a){
   const targets=new Map();
   const add=t=>{if(scopedBranch(a)&&!(t.type==='StockLow'?warehouseAllowedByBranch(db,a,t.warehouse):branchScopeAllows(a,cartBranches(db,a,t.cart))))return;targets.set(alertConditionKey(t),t);};
   for(const row of activeAlertEpisodes(db,a)){const target=JSON.parse(row.input).target;if(hasModule(a,target.type==='StockLow'?'inventory':'pos'))add(target);}
-  if(hasModule(a,'inventory')&&policy.stockLow)for(const r of db.rows("SELECT s.item,s.warehouse FROM p_stock s WHERE s.tenant=? AND s.balance_qty<=? AND s.seq=(SELECT MAX(x.seq) FROM p_stock x WHERE x.tenant=s.tenant AND x.item=s.item AND x.warehouse=s.warehouse) ORDER BY s.item,s.warehouse",a.tenant,policy.stockThreshold))add({type:'StockLow',item:r.item,warehouse:r.warehouse});
+  if(hasModule(a,'inventory')&&policy.stockLow){
+   // The transactional read index holds exactly the last physical balance per
+   // item/warehouse. Fall back to the immutable stock ledger while backfill
+   // is incomplete; never infer a zero balance from a missing projection.
+   const complete=db.rows('SELECT complete FROM w_stock_latest_sync WHERE tenant=?',a.tenant)[0]?.complete===1;
+   const candidates=complete?db.rows("SELECT item,warehouse FROM w_stock_latest WHERE tenant=? AND qty<=? ORDER BY item,warehouse",a.tenant,policy.stockThreshold):db.rows("SELECT s.item,s.warehouse FROM p_stock s WHERE s.tenant=? AND s.balance_qty<=? AND s.seq=(SELECT MAX(x.seq) FROM p_stock x WHERE x.tenant=s.tenant AND x.item=s.item AND x.warehouse=s.warehouse) ORDER BY s.item,s.warehouse",a.tenant,policy.stockThreshold);
+   for(const r of candidates)add({type:'StockLow',item:r.item,warehouse:r.warehouse});
+  }
   if(hasModule(a,'pos')&&policy.staleDraft)for(const r of db.rows("SELECT c.id FROM ps_cart c WHERE c.tenant=? AND c.created<=? AND NOT EXISTS(SELECT 1 FROM ps_cart_final f WHERE f.tenant=c.tenant AND f.cart=c.id) ORDER BY c.id",a.tenant,new Date(Date.parse(observedAt)-policy.staleDraftHours*3600000).toISOString()))add({type:'StaleCart',cart:r.id});
   for(const target of targets.values()){
    const row=recordAlertEvent(nested(db),{...auth,capabilities:['notice:emit']},target,policy,sources,observedAt);
