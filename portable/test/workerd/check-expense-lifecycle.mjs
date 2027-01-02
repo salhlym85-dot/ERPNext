@@ -18,5 +18,20 @@ const documents=await data('documents-view',{family:'expenses',query:'CONCURRENC
 const archive=await data('export',undefined);assert.equal(archive.payload.schemaVersion,82);
 const encrypted=await encryptWorkspaceArchive(JSON.stringify(archive),'synthetic-test-passphrase-123'),decoded=await decryptWorkspaceArchive(encrypted,'synthetic-test-passphrase-123');const recovered=await uploadRecoveryArchive(decoded,(p,v)=>data(p,v,foreign));assert.ok(recovered.result);
 const after=await data('expense-detail',{kind:'direct',id:expense},foreign);assert.deepEqual(after.lifecycle,record.lifecycle);
+// Added real owner-configured expense types, source controls and v85 recovery.
+const category={requestId:'type-config',account:'5201',expectedRevision:0,category:'Operating',enabled:true};
+assert.equal((await data('expense-type-save',category)).result.replayed,false);
+assert.equal((await data('expense-type-save',category)).result.replayed,true);
+assert.equal((await req('expense-type-save',{...category,requestId:'stale'},owner)).status===200,false);
+assert.equal((await req('expense-type-save',{...category,requestId:'staff-type'},staff)).status,403);
+assert.equal((await req('expense-view',{tab:'costs',from,to})).status,403);
+assert.equal((await req('expense',{...cmd,requestId:'wrong-category',reference:'WRONG-TYPE',category:'Government'})).status===200,false);
+assert.equal((await req('expense',{...cmd,requestId:'forbidden-cost',reference:'WRONG-COST',lines:[{account:'5101',amountMinor:1000}]})).status===200,false);
+const types=(await data('expense-view',{tab:'types',from,to})).expenses.types;assert.equal(types.find(x=>x.code==='5201').category,'Operating');assert.ok(!types.some(x=>x.code==='5101'));
+const report=(await data('reports-view',{}));assert.ok(report.reportDirectory.items.some(x=>x.id==='employee-costs'));
+const archive85=await data('export',undefined);assert.equal(archive85.payload.schemaVersion,85);
+const foreign85=cookie(await seedOwner(mf,'expenseforeign85'));const encrypted85=await encryptWorkspaceArchive(JSON.stringify(archive85),'synthetic-test-passphrase-123'),decoded85=await decryptWorkspaceArchive(encrypted85,'synthetic-test-passphrase-123');assert.ok((await uploadRecoveryArchive(decoded85,(p,v)=>data(p,v,foreign85))).result);
+assert.equal((await data('expense-view',{tab:'types',from,to},foreign85)).expenses.types.find(x=>x.code==='5201').category,'Operating');
+console.log('PASS: real v85 expense type policy, idempotency, stale revision, unauthorized change, costs only in reports, encrypted restore');
 console.log('PASS: protected accrued lifecycle, 100 retries exactly once, 20 competing settlements without overpayment, v82 encrypted recovery parity');
 }finally{await mf?.dispose();rmSync(root,{recursive:true,force:true});}

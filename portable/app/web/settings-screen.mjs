@@ -56,7 +56,7 @@ export function settingsNavigation(sections,{E,btn,labelText=E,setLabel=(n,a,v)=
  const nav=E('nav',null,'settings-navigation');setLabel(nav,'aria-label','أقسام الإعدادات');
  const quick=E('select',null,'settings-mobile-navigation');setLabel(quick,'aria-label','انتقل إلى قسم الإعدادات');
  // Group by the user's task, not by storage or API implementation.
- const groups=[['المنشأة',['account','company','printing']],['المالية',['fiscal']],['الإدارة والصلاحيات',['members','branches','roles']],['حماية البيانات',['capacity','backup','monthly']],['التفضيلات',['preferences']]];
+ const groups=[['المنشأة',['account','company','printing']],['المالية',['fiscal']],['الإدارة والصلاحيات',['members','expenseMembers','branches','roles']],['حماية البيانات',['capacity','backup','monthly']],['التفضيلات',['preferences']]];
  for(const [title,keys] of groups){const available=keys.map(k=>sections.find(s=>s.key===k)).filter(Boolean);if(!available.length)continue;const group=E('div',null,'settings-nav-group'),label=labelText('small',uiLabel(title)),items=E('div',null,'settings-nav-items'),optgroup=E('optgroup');setLabel(optgroup,'label',title);group.append(label,items);for(const {key,label} of available){const item=btn(uiLabel(label),()=>onSelect(key),key===selected);item.dataset.settingsSection=key;item.setAttribute('aria-current',key===selected?'page':'false');items.append(item);const option=labelText('option',uiLabel(label));option.value=key;optgroup.append(option);}nav.append(group);quick.append(optgroup);}
  quick.value=selected;quick.onchange=()=>{const key=quick.value;onSelect(key);};nav.append(quick);
  return nav;
@@ -226,4 +226,22 @@ export function membersPanel(ctx){
  if(writeAccess()){const login=field('login',uiMessage("اسم المستخدم"));login.querySelector('input').pattern='[a-z][a-z0-9_.\\-]{2,39}';login.querySelector('input').maxLength=40;login.querySelector('input').dir='ltr';body.append(form([login,select('role',uiMessage("الصلاحية الأساسية"),Object.entries(roleNames))],(v,f)=>mutate('member/create',v,f),uiMessage("إنشاء مستخدم")));}
  body.append(add(E('div',null,'actions'),search,filterBox,btn(uiMessage("تحديث القائمة"),refresh),btn(uiMessage("سجل إدارة المستخدمين"),()=>loadHistory())));
  queueMicrotask(refresh);return panel;
+}
+
+
+// Owner-only employee account mapping is administration, not a financial
+// register. No subscription/cost-center access is granted by displaying it.
+export function expenseMembersPanel(ctx){
+ const {E,add,section,btn,select,form,table,api,company,writeAccess}=ctx;
+ const body=E('div'),status=E('p',null,'workspace-status'),panel=section(uiMessage("ربط حسابات الموظفين بالمطالبات الشخصية"),E('p',uiMessage("يتيح الربط تقديم المطالبات الشخصية دون صلاحية الاطلاع على سجلات المصروفات. لا يمكن تبديل هوية موظف لحساب قائم."),'field-note'),status,body);let busy=false;
+ async function load(){try{
+  const [m,b,v]=await Promise.all([api('members'),api('expense-members'),api('expense-view',{tab:'direct',page:1,query:'',from:company.open_from,to:company.open_to,status:'All',category:'All',type:'All',mode:'All',reportGroup:'category'})]);
+  if(!panel.isConnected)return;const active=m.members.filter(x=>x.active===1&&x.role!=='owner'),bound=b.members,employees=v.expenses.employees;
+  body.replaceChildren(table([uiMessage("الحساب"),uiMessage("الموظف"),uiMessage("الحالة"),''],bound.map(x=>[x.login,employees.find(e=>e.id===x.employee)?.name??x.employee,uiMessage(x.active?'نشط':'موقوف'),writeAccess()?btn(uiMessage(x.active?'إيقاف':'تفعيل'),()=>void change(x.login,x.employee,!x.active)):'—'])));
+  const available=active.filter(x=>!bound.some(y=>y.login===x.login)),eligible=employees.filter(x=>x.status==='Active'&&!bound.some(y=>y.employee===x.id));
+  if(writeAccess()&&available.length&&eligible.length)body.append(form([select('login',uiMessage("حساب المستخدم"),available.map(x=>[x.login,x.login])),select('employee',uiMessage("ملف الموظف"),eligible.map(x=>[x.id,x.number+' · '+x.name]))],v=>void change(v.login,v.employee,true),uiMessage("ربط")));
+  else body.append(E('p',uiMessage("لا توجد حسابات أو ملفات موظفين غير مرتبطة متاحة."),'field-note'));
+ }catch{setUiText(status,uiMessage("تعذر تحميل بيانات الربط."));}}
+ async function change(login,employee,active){if(busy||!writeAccess())return;busy=true;try{await api('expense-member-bind',{login,employee,active});await load();setUiText(status,uiMessage("تم حفظ بيانات الربط."));}catch{setUiText(status,uiMessage("تعذر حفظ بيانات الربط. حدّث السجل قبل إعادة المحاولة."));}finally{busy=false;}}
+ queueMicrotask(()=>void load());return panel;
 }

@@ -879,3 +879,75 @@ html[dir=ltr] .developer-shell{direction:ltr}
 .order-profitability>.insights>div>span{font-size:.76rem;line-height:1.45}
 .order-profitability .commercial-result-summary .actions{flex-wrap:wrap}
 @media(max-width:720px){.order-profitability>.insights{grid-template-columns:repeat(2,minmax(0,1fr))}.order-profitability>.insights>div{padding:9px}.order-profitability>.insights>div>strong{font-size:.9rem}}
+/* NEXT controls: shared rounded geometry and consistent icon alignment across
+   workspace/document actions. Text-only record selectors retain link styling. */
+:root{--next-action-radius:12px;--next-action-focus:#aa642c}
+#screen .btn,.platform-shell .btn,.notice-panel .btn,.rail .btn{
+ border-radius:var(--next-action-radius);align-items:center;justify-content:center;
+ line-height:1.45;box-sizing:border-box;max-width:100%;white-space:normal;
+}
+#screen .btn.with-icon,.platform-shell .btn.with-icon{gap:7px}
+#screen .btn.with-icon>svg,.platform-shell .btn.with-icon>svg{width:16px;height:16px;flex:0 0 16px;display:block}
+#screen .btn:focus-visible,.platform-shell .btn:focus-visible,.notice-panel .btn:focus-visible{outline:2px solid var(--next-action-focus);outline-offset:3px}
+#screen button.record-open-link,#screen button.sales-doc-link,#screen button.document-reference{border-radius:8px}
+#screen .report-category-button,#screen .document-progress-step,#screen .commercial-date-filters>summary,#screen .commercial-result-summary>summary,#screen .payment-register-tools>summary,#screen .payment-register-filters>summary,#screen .payment-register-summary>summary{border-radius:var(--next-action-radius)}
+#screen .workspace-table td .btn{font-size:.78rem;padding-inline:10px}
+@media(max-width:600px){#screen .btn:not(.record-open-link):not(.sales-doc-link){min-height:40px}#screen .workspace-table td .btn{padding-inline:8px}}
+/* Expense editor: categories remain one compact selection; document identity,
+   conditional recognition/payment and line allocation form a clear workflow. */
+.expense-view .pagehead{margin-bottom:12px}
+.expense-module-tabs{display:flex;gap:5px;align-items:center;flex-wrap:wrap;border-bottom:1px solid #e1d4c1;padding:0 0 8px;margin-bottom:11px}
+.expense-view .expense-register-actions{justify-content:flex-end;margin:4px 0 9px}
+.expense-compose{padding:clamp(14px,1.8vw,25px);max-width:1340px;margin-inline:auto}
+.expense-compose>h3{margin:0;color:#573722;font-size:clamp(17px,1.6vw,22px);font-weight:750}
+.expense-operation{display:grid;gap:12px;min-width:0}
+.expense-operation[hidden]{display:none!important}
+.expense-operation h4,.expense-record-facts h4{margin:0;color:#62452e;font-size:.88rem;font-weight:750}
+.expense-category-section{display:grid;gap:7px;min-width:0;padding-bottom:5px}
+.expense-category-section>label[hidden]{display:none!important}
+.expense-category-choices{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:7px}
+.expense-category-choices .btn{width:100%;min-height:42px;white-space:normal;font-size:.84rem;line-height:1.45;background:#fffaf3}
+.expense-category-choices .btn.primary{background:var(--copper);color:white;border-color:var(--copper)}
+.expense-fields-layout{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;align-items:start;min-width:0}
+.expense-fields-layout.claim-fields{grid-template-columns:1fr}
+.expense-form-group{display:grid;align-content:start;gap:10px;min-width:0;border:1px solid #e3d5c2;border-radius:15px;background:#fffdf8;padding:12px 14px}
+.expense-form-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 11px;align-content:start;min-width:0}
+.expense-form-fields label,.expense-line label{display:flex;flex-direction:column;gap:4px;min-width:0;font-size:.78rem;color:#6c503a;font-weight:650;line-height:1.55}
+.expense-form-fields label[hidden]{display:none!important}
+.expense-form-fields label input,.expense-form-fields label select,.expense-line label input,.expense-line label select{
+ width:100%;min-width:0;max-width:100%;height:40px;padding:6px 9px;font:inherit;font-size:.85rem;font-weight:400;color:#3d2d22;background:#fffefa;border:1px solid #d9c8b5;border-radius:10px;box-sizing:border-box
+}
+.expense-form-fields input:focus-visible,.expense-form-fields select:focus-visible,.expense-line input:focus-visible,.expense-line select:focus-visible{outline:2px solid var(--next-action-focus);outline-offset:1px}
+.expense-field-wide{grid-column:1/-1}
+.expense-form-group .expense-group-head{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap}
+.expense-line-group{display:grid;gap:8px}
+.expense-lines{display:grid;gap:6px}
+.expense-line{display:grid;grid-template-columns:minmax(0,2.4fr) minmax(0,1fr) auto;gap:9px;align-items:end;padding:8px;background:#faf2e7;border:1px solid #e8dac9;border-radius:11px;min-width:0}
+.expense-line input{direction:ltr;text-align:end;font-variant-numeric:tabular-nums}
+.expense-line .expense-remove-line{min-height:40px;padding-inline:10px;color:#8a482f}
+.expense-line .expense-remove-line:disabled{opacity:.5}
+.expense-evidence-note{display:flex;gap:8px 12px;align-items:center;flex-wrap:wrap;color:#735e49;padding:7px 10px;border-inline-start:3px solid #c8a47d;background:#faf3e8;border-radius:8px;font-size:.78rem}
+.expense-evidence-note strong{color:#62452e;font-size:.82rem}
+.expense-form-footer{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:11px 12px;border:1px solid #e3d3bd;border-radius:13px;background:#fff6e8}
+.expense-form-total{font-size:1.05rem;color:#5e3c24;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.expense-form-footer .actions{gap:7px;flex-wrap:wrap}
+.expense-guidance{margin-top:12px;color:#745c48}
+.expense-guidance summary{cursor:pointer;font-weight:650;padding:7px 0;color:#755234;font-size:.8rem}
+.expense-guidance .actions{flex-wrap:wrap;margin-top:7px}
+.expense-posting-review{margin-top:10px;background:#fffaf0;border:1px solid #d8bf9e;padding:14px;box-shadow:none}
+.expense-posting-review h3{color:#694224;font-size:1.05rem}
+.expense-posting-review>.actions{justify-content:flex-end}
+.expense-record-facts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;padding:10px;background:#fffaf1;border:1px solid #e4d5c1;border-radius:12px}
+.expense-record-facts>div{display:flex;flex-direction:column;min-width:0;gap:3px;padding:4px 6px}
+.expense-record-facts small{font-size:.75rem;color:#7a6854}
+.expense-record-facts strong{font-size:.85rem;overflow-wrap:anywhere;color:#412e20}
+.expense-detail-total{display:flex;justify-content:flex-end;font-weight:750;color:#684126;border-top:1px solid #e4d5c1;padding-top:9px}
+@media(max-width:1024px){.expense-form-fields{grid-template-columns:repeat(2,minmax(0,1fr))}.expense-category-choices .btn{font-size:.77rem;padding-inline:7px}}
+@media(max-width:760px){.expense-fields-layout{grid-template-columns:1fr}.expense-category-choices{grid-template-columns:repeat(2,minmax(0,1fr))}.expense-record-facts{grid-template-columns:repeat(2,minmax(0,1fr))}.expense-line{grid-template-columns:minmax(0,1.7fr) minmax(0,1fr) auto}.expense-view .pagehead .actions{margin-bottom:4px}}
+@media(max-width:420px){.expense-compose{padding:12px}.expense-form-group{padding:10px}.expense-form-fields{grid-template-columns:1fr;gap:7px}.expense-form-fields input,.expense-form-fields select,.expense-line input,.expense-line select{font-size:16px;min-height:42px;height:auto}.expense-category-choices .btn{font-size:.74rem;padding-inline:5px;min-height:42px}.expense-line{grid-template-columns:minmax(0,1fr) auto;gap:7px;padding:7px}.expense-line label:first-child{grid-column:1/-1}.expense-form-footer{padding:9px}.expense-form-footer .actions{width:100%}.expense-form-footer .btn{flex:1 1 auto}.expense-record-facts{grid-template-columns:1fr}.expense-evidence-note{gap:4px}}
+.expense-recognition-schedule>summary{cursor:pointer;display:inline-flex;align-items:center;gap:7px;padding:7px 11px;border:1px solid #decbb4;border-radius:var(--next-action-radius);background:#fff7ea;color:#69452a;font-weight:700;font-size:.82rem}
+.expense-recognition-schedule[open]>summary{margin-bottom:9px}
+.expense-account-hint{font-size:.75rem;color:#755d45;line-height:1.5}
+
+/* Keep the workbench header legible while scrolling the longer expense form. */
+body:has(.expense-view) .top{background:#faf4e9}

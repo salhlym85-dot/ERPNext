@@ -2,8 +2,8 @@
 // module menu. Home launcher and all underlying routes remain unchanged.
 export const navigationDomains=Object.freeze([
  {id:'commerce',label:'التجارة',icon:0,keys:['sales','pos','purchases','contacts']},
- {id:'operations',label:'التشغيل',icon:2,keys:['inventory','projects','rental','manufacturing']},
- {id:'finance',label:'المالية',icon:9,keys:['accounting','payments','expenses','assets']},
+ {id:'operations',label:'التشغيل',icon:2,keys:['inventory','expenses','projects','rental','manufacturing']},
+ {id:'finance',label:'المالية',icon:9,keys:['accounting','payments','assets']},
  {id:'people',label:'الموظفون',icon:5,keys:['hr','payroll']},
  {id:'followup',label:'التقارير',icon:19,keys:['reports','approvals','documents']},
  {id:'admin',label:'الإدارة',icon:11,keys:['settings']}

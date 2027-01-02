@@ -1,6 +1,6 @@
 // Unified read-only report projection. Domain models remain the only source
 // of calculations, dates, permissions and accounting totals.
-import {workspaceReportDirectory,workspaceFinancialAudit,workspaceAccountingView,workspaceBankView,workspaceSalesSource,workspaceSalesPagedSource,workspaceSalesTradeSource,workspacePaymentView,workspaceInventorySource,workspaceInventoryPagedSource,workspaceInventoryControls,workspaceProjectView,workspaceAssetView,workspaceRentalView,workspaceManufacturingView,workspaceDocumentsView,workspaceExpenseView,workspaceHRView,workspaceHRAttendanceView,workspacePayrollView,workspaceStockLedger,workspacePOSShiftReport,readWorkspaceSettings} from './workspace.mjs';
+import {workspaceEmployeeCostReport,workspaceReportDirectory,workspaceFinancialAudit,workspaceAccountingView,workspaceBankView,workspaceSalesSource,workspaceSalesPagedSource,workspaceSalesTradeSource,workspacePaymentView,workspaceInventorySource,workspaceInventoryPagedSource,workspaceInventoryControls,workspaceProjectView,workspaceAssetView,workspaceRentalView,workspaceManufacturingView,workspaceDocumentsView,workspaceExpenseView,workspaceHRView,workspaceHRAttendanceView,workspacePayrollView,workspaceStockLedger,workspacePOSShiftReport,readWorkspaceSettings} from './workspace.mjs';
 import {projectEntitledState} from './entitlement-policy.mjs';
 import {projectBranchState} from './branch-scope.mjs';
 import {commercialSalesPage,commercialTradePage} from './sales-query.mjs';
@@ -24,7 +24,7 @@ const filters={
  'commercial-summary':{range:true,search:true},commercial:{range:true,search:true,statuses:['All','Open','Settled','Credit','Physical']},trade:{range:true,search:true},payment:{range:true,search:true,statuses:['All','Receive','Pay','Allocation']},inventory:{search:true,selector:'warehouses'},
  project:{range:true,search:true,statuses:['All','Open','Closed']},asset:{search:true,statuses:['All','Active','Due','Complete','Disposed']},
  rental:{range:true,search:true,statuses:['All','Booked','Dispatched','Returned','Cancelled','Billed','Unbilled','Overdue']},manufacturing:{range:true,search:true,statuses:['All','Open','In Progress','Completed','Cancelled']},pos:{range:true,search:true},'pos-shifts':{range:true,search:true,selector:'terminals'},'pos-methods':{range:true,search:true,selector:'terminals'},'stock-ledger':{range:true,selector:'warehouses',stockItem:true},
- expense:{range:true,search:true},hr:{asOf:true,search:true,statuses:['All','Active','Inactive']},attendance:{month:true},payroll:{month:true,optionalMonth:true}
+ expense:{range:true,search:true},'employee-costs':{range:true,search:true},hr:{asOf:true,search:true,statuses:['All','Active','Inactive']},attendance:{month:true},payroll:{month:true,optionalMonth:true}
 };
 export function reportFilters(r){return {...filters[r.mode],...(['journals','budgets'].includes(r.id)?{search:true}:{}),...(r.id==='stock-entries'||r.id==='stock-counts'?{range:true}:{}),...(r.tab==='aging'?{range:false,asOf:true,statuses:['All','Open','Credit','Settled']}:{}),...(r.mode==='expense'?{statuses:r.tab==='claims'?['All','Pending','Approved','Rejected','PartiallyPaid','Paid','Voided']:['All','Posted','Reversed']}:{} )};}
 function queryFor(v,r,c,dir){
@@ -129,6 +129,10 @@ export function unifiedReport(db,a,input,mode='preview',options={}){
  } else if(r.mode==='pos'){
   const d=workspaceDocumentsView(db,a,{family:'pos',query:q.query,from:q.from,to:q.to,page:q.page},mode==='preview'?false:mode).documentRegister;
   set({title:r.title,headers:['الرقم','نوع المستند','التاريخ','المستخدم','المرجع','القيمة SAR','الحالة'],rows:d.rows.map(x=>[x.id,x.kindName,x.date,x.party,x.reference,money(x.amountMinor),x.statusName]),notice:'هذا سجل مستندات نقطة البيع، وليس إجمالي إيرادات. يشمل المستندات المصرح بها فقط.'},d);source={view:'pos',options:{tab:'history',query:q.query}};links(d.rows,x=>x.recordId?link('pos',x.recordId):null);
+ } else if(r.mode==='employee-costs'){
+  const d=workspaceEmployeeCostReport(db,a,{from:q.from,to:q.to,query:q.query}),rows=d.rows,amounts=rows.map(x=>exactAdd(exactAdd(x.directMinor,x.claimMinor),d.payrollVisible?x.payrollMinor:0)),total=key=>rows.reduce((n,x)=>exactAdd(n,x[key]),0);
+  const m={title:r.title,headers:['رقم الموظف','الموظف','مصروفات دفعتها الشركة SAR','مطالبات معترف بها SAR',...(d.payrollVisible?['رواتب وتكاليف رب العمل SAR']:[]),'الإجمالي SAR'],rows:rows.map((x,i)=>[x.number,x.name,money(x.directMinor),money(x.claimMinor),...(d.payrollVisible?[money(x.payrollMinor)]:[]),money(amounts[i])]),summary:[['مصروفات دفعتها الشركة',money(total('directMinor'))],['مطالبات معترف بها',money(total('claimMinor'))],...(d.payrollVisible?[['رواتب وتكاليف رب العمل',money(total('payrollMinor'))]]:[]),['الإجمالي',money(amounts.reduce(exactAdd,0))]],notice:'تشمل القيود الفعلية بعد العكس للمصروفات والتعويضات والرواتب المصرح بها. سداد المطالبة لا يكرر المصروف. التكاليف غير المنسوبة مستبعدة.'};
+  const page=pageModel(m,q,all);model=page.model;info=page.pageInfo;source={view:null};
  } else if(r.mode==='expense'){
   const v={tab:r.tab,query:q.query,from:q.from,to:q.to,status:q.status,page:q.page},d=workspaceExpenseView(db,a,v,all).expenses;set({...expenseTableModel(d),notice:'ملخص الفترة قبل مرشحات البحث والحالة؛ السداد ليس مصروفًا مكررًا.'},d);nativeCSV=()=>expenseCSV(d);nativePrint=()=>expensePrint(company,d);source={view:'expenses',options:v};links(d.rows,x=>link('expenses',(r.tab==='claims'?'claim:':'direct:')+x.id));
  } else if(r.mode==='hr'){

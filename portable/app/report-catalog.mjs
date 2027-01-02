@@ -39,6 +39,7 @@ export const REPORT_CATALOG=Object.freeze([
  report('pos-methods','operations','pos','طرق الدفع في نقاط البيع','صافي مبيعات ومرتجعات كل طريقة دفع حسب الورديات المصرح بها','pos-methods'),
  report('pos','operations','pos','سجل نقاط البيع','إيصالات ومرتجعات وورديات نقاط البيع','pos'),
  report('expenses','people','expenses','المصروفات التشغيلية','المصروفات المباشرة والعكس والمستندات المؤيدة','expense',{tab:'direct'}),
+ report('employee-costs','people','employeeCosts','مراكز تكلفة الموظفين','تكلفة الموظف الفعلية من المصروفات والتعويضات والرواتب المصرح بها دون تكرار','employee-costs'),
  report('claims','people','claims','مطالبات الموظفين','حالة الاعتماد والسداد والأرصدة','expense',{tab:'claims'}),
  report('hr','people','hr','دليل الموظفين','الملفات الوظيفية والحالة والأقسام','hr'),
  report('attendance','people','attendance','الحضور والإجازات','سجل الحضور اليومي والإضافي والإجازات','attendance'),

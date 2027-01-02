@@ -13,7 +13,7 @@ export function renderReportsScreen(ctx){
  const tools=E('div',null,'actions');
  if(ui.mode!=='catalog'&&p&&selected?.canPrint){const a=E('a',uiMessage("طباعة التقرير"),'btn secondary');a.href='/api/reports-document?'+new URLSearchParams(reportQueryFor(ui,state.company));a.target='_blank';a.rel='noopener';tools.append(a,btn((ui.showPrint?uiMessage("إخفاء المعاينة"):uiMessage("معاينة الطباعة")),()=>{ui.showPrint=!ui.showPrint;draw();}));}
  if(ui.mode!=='catalog'&&p&&selected?.canExport)tools.append(btn(uiMessage("تصدير التقرير"),guard(async()=>{const r=await fetch('/api/reports-export',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(reportQueryFor(ui,state.company))});if(!r.ok)throw Error('Permission denied');const u=URL.createObjectURL(await r.blob()),l=E('a');l.href=u;l.download='NEXT-'+ui.id+'.csv';document.body.append(l);l.click();l.remove();setTimeout(()=>URL.revokeObjectURL(u),2000);})));
- if(ui.mode!=='catalog'&&p&&allow(p.source.view))tools.append(btn(uiMessage("فتح الوحدة الأصلية"),()=>go(p.source.view,null,p.source.options??{})));
+ if(ui.mode!=='catalog'&&p&&p.source?.view&&allow(p.source.view))tools.append(btn(uiMessage("فتح الوحدة الأصلية"),()=>go(p.source.view,null,p.source.options??{})));
  if(ui.mode!=='catalog')tools.prepend(btn(uiMessage("جميع التقارير"),()=>{ui.mode='catalog';ui.showPrint=false;draw();}));
  root.append(heading(uiMessage("مركز التقارير"),uiMessage("تقارير المحركات الفعلية في مكان واحد، حسب الصلاحيات والفترة والمصدر"),tools));
  if(ui.mode==='catalog'){

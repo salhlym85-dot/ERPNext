@@ -1,0 +1,26 @@
+import test from 'node:test';import assert from 'node:assert/strict';import {nodeStore} from '../src/node-store.mjs';
+import {initializeWorkspace,saveCompany,createWorkspaceAccount,postWorkspaceJournal,registerWorkspaceAsset,issueWorkspaceExpense,workspaceExpenseTypeSave,workspaceExpenseView,workspaceExport,restoreWorkspace,hireWorkspaceEmployee,submitWorkspaceClaim,decideWorkspaceClaim,workspaceEmployeeCostReport} from '../app/workspace.mjs';
+const a={tenant:'WS-00000001-0000-4000-8000-000000000000',role:'owner',login:'owner'},b={...a,tenant:'WS-00000002-0000-4000-8000-000000000000'};
+test('category policy protects source accounts and historical replay, preserves v85 and actual employee cost report',()=>{const db=nodeStore();try{
+ initializeWorkspace(db);saveCompany(db,a,{name:'Test',legalName:'Test',vat:'',city:'',openFrom:'2026-01-01',openTo:'2026-12-31',taxRateBps:1500});
+ for(const [code,name,root] of [['1501','Equipment','Asset'],['1502','Accumulated','Asset'],['5301','Asset automated','Expense'],['5201','Operating','Expense'],['5202','Employee','Expense'],['2204','Employee reimbursement','Liability']])createWorkspaceAccount(db,a,{code,name,root,control:'ordinary'});
+ postWorkspaceJournal(db,a,{requestId:'fund',kind:'Opening Balance',date:'2026-01-01',memo:'Fund',original:null,lines:[{account:'1105',debit:600000,credit:0},{account:'3100',debit:0,credit:600000}]});
+ const base={date:'2026-01-02',payee:'Vendor',memo:'Cost',account:'1105',taxTreatment:'gross-no-input-vat'};
+ const historical={...base,requestId:'historical',reference:'HIST',lines:[{account:'5301',amountMinor:2000}]},original=issueWorkspaceExpense(db,a,historical);
+ registerWorkspaceAsset(db,a,{requestId:'asset',number:'A1',name:'Asset',date:'2026-01-02',startMonth:'2026-02',months:12,costMinor:12000,residualMinor:0,openingAccumulatedMinor:0,costAccount:'1501',accumulatedAccount:'1502',expenseAccount:'5301',source:'Paid Acquisition',paymentAccount:'1105',payee:'Vendor',reference:'ASSET',taxTreatment:'gross-no-input-vat'});
+ const types=()=>workspaceExpenseView(db,a,{tab:'types'}).expenses.types;
+ assert.equal(types().find(x=>x.code==='5301').reserved,'Depreciation');assert.equal(types().find(x=>x.code==='5301').enabled,false);
+ assert.equal(issueWorkspaceExpense(db,a,historical).id,original.id);
+ assert.throws(()=>issueWorkspaceExpense(db,a,{...historical,requestId:'new',reference:'NEW'}),/not eligible/);
+ const config={requestId:'policy1',account:'5201',category:'Operating',expectedRevision:0,enabled:true};assert.equal(workspaceExpenseTypeSave(db,a,config).replayed,false);assert.equal(workspaceExpenseTypeSave(db,a,config).replayed,true);assert.throws(()=>workspaceExpenseTypeSave(db,a,{...config,requestId:'stale'}),/changed/);
+ assert.throws(()=>workspaceExpenseTypeSave(db,a,{...config,requestId:'reserved',account:'5301'}),/automatic source/);
+ workspaceExpenseTypeSave(db,a,{...config,requestId:'policy2',account:'5202',category:'Employees'});
+ assert.throws(()=>issueWorkspaceExpense(db,a,{...base,requestId:'wrong',reference:'WRONG',category:'Employees',lines:[{account:'5201',amountMinor:1200}]}),/not eligible/);
+ const employee=hireWorkspaceEmployee(db,a,{requestId:'hire',number:'EMP1',name:'Test Employee',department:'Operations',designation:'Clerk',joined:'2026-01-01'}).employee;
+ issueWorkspaceExpense(db,a,{...base,requestId:'employee',reference:'EMP',category:'Employees',employee,lines:[{account:'5202',amountMinor:1200}]});
+ const c=submitWorkspaceClaim(db,a,{requestId:'claim',employee,date:'2026-01-02',payee:'Vendor',reference:'CLAIM',memo:'Travel',taxTreatment:'gross-no-input-vat',lines:[{account:'5202',amountMinor:5000}]});
+ decideWorkspaceClaim(db,a,{requestId:'approve',claim:c.id,date:'2026-01-02',kind:'Approve',payableAccount:'2204',reason:'Reviewed'});
+ const q={from:'2026-01-01',to:'2026-01-31',query:'employee'},report=workspaceEmployeeCostReport(db,a,q);assert.equal(report.rows.length,1);assert.equal(report.rows[0].directMinor,1200);assert.equal(report.rows[0].claimMinor,5000);assert.equal(report.rows[0].payrollMinor,0);assert.throws(()=>workspaceEmployeeCostReport(db,{...a,role:'sales'},q),/Permission denied/);
+ const archive=workspaceExport(db,a);assert.equal(archive.schemaVersion,85);restoreWorkspace(db,b,archive);assert.deepEqual(workspaceEmployeeCostReport(db,b,q),report);assert.equal(workspaceExpenseView(db,b,{tab:'types'}).expenses.types.find(x=>x.code==='5201').category,'Operating');assert.equal(issueWorkspaceExpense(db,b,historical).id,original.id);
+ const bad=structuredClone(archive);bad.data.e_expense_type_event[0].revision=2;assert.throws(()=>restoreWorkspace(db,{...a,tenant:'WS-00000003-0000-4000-8000-000000000000'},bad),/expense type/i);
+ }finally{db.close();}});

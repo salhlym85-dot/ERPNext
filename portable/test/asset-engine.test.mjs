@@ -12,7 +12,11 @@ function setup(db){
 test('paid asset, next monthly depreciation, disposal and protected existing book value',()=>{
  const db=nodeStore();try{const v=setup(db),asset=registerAsset(db,a,v);assert.equal(registerAsset(db,a,v).replayed,true);
   assert.throws(()=>registerAsset(db,a,{...v,requestId:'duplicate',number:'A2'}),/Duplicate expense or asset receipt/);
-  assert.throws(()=>issueWorkspaceExpense(db,owner,{requestId:'wrong',date:v.date,payee:v.payee,reference:v.reference,memo:'Duplicate',account:'1105',taxTreatment:'gross-no-input-vat',lines:[{account:'5301',amountMinor:1200000}]}),/Duplicate asset or expense receipt/);
+  // Source-specific depreciation accounts are now rejected before posting. A valid ordinary
+  // expense account must additionally still reject a receipt already used by an asset.
+  assert.throws(()=>issueWorkspaceExpense(db,owner,{requestId:'wrong',date:v.date,payee:v.payee,reference:'NEW-RECEIPT',memo:'Wrong account',account:'1105',taxTreatment:'gross-no-input-vat',lines:[{account:'5301',amountMinor:1200000}]}),/not eligible/);
+  createWorkspaceAccount(db,owner,{code:'5201',name:'Operating expense',root:'Expense',control:'ordinary'});
+  assert.throws(()=>issueWorkspaceExpense(db,owner,{requestId:'wrong-receipt',date:v.date,payee:v.payee,reference:v.reference,memo:'Duplicate',account:'1105',taxTreatment:'gross-no-input-vat',lines:[{account:'5201',amountMinor:1200000}]}),/Duplicate asset or expense receipt/);
   assert.throws(()=>postWorkspaceJournal(db,owner,{requestId:'bypass',kind:'Manual Journal',date:'2026-01-01',memo:'Wrong',lines:[{account:'1501',debit:1,credit:0},{account:'1105',debit:0,credit:1}],original:null}),/Protected fixed asset/);
   assert.throws(()=>postAssetDepreciation(db,a,{requestId:'skip',asset:asset.id,period:2,date:'2026-02-28'}),/not next due/);
   const p1={requestId:'dep1',asset:asset.id,period:1,date:'2026-01-31'};postAssetDepreciation(db,a,p1);assert.equal(postAssetDepreciation(db,a,p1).replayed,true);
