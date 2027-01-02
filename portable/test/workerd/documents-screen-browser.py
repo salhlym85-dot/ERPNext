@@ -21,10 +21,10 @@ with sync_playwright() as p:
    f.get_by_role('button',name='بحث وتصفية').click()
   assert result.value.status==200
   row=page.locator('tbody tr').filter(has=page.locator('td:first-child').filter(has_text=re.compile('^'+re.escape(ids[key])+'$')))
-  expect(row).to_have_count(1)
+  expect(row).to_have_count(1);assert row.locator('button').count()==1 and row.locator('a').count()==0
   return row
  def drill(family,key,text):
-  r=find(family,key);r.get_by_role('button',name='فتح المصدر').click()
+  r=find(family,key);r.locator('td').nth(1).click();page.get_by_role('button',name='فتح المصدر الأصلي').click()
   target={'confirmations':'contacts'}.get(family,family)
   if key=='quote': target='sales'
   expect(page.locator('.rail-item[data-view='+target+']')).to_have_attribute('aria-current','page',timeout=15000)
@@ -36,10 +36,10 @@ with sync_playwright() as p:
   register()
  register()
  r=find('sales','invoice')
- r.get_by_role('button',name='معاينة',exact=True).click();expect(page.locator('.register-preview')).to_contain_text(ids['invoice']);expect(page.frame_locator('.register-preview iframe').get_by_text(ids['invoice'],exact=False).first).to_be_visible();page.screenshot(path='/tmp/next-register-preview-desktop.png',full_page=True);page.set_viewport_size({'width':390,'height':844});assert page.evaluate('document.documentElement.scrollWidth<=innerWidth+1');page.locator('.register-preview iframe').scroll_into_view_if_needed();page.locator('.register-preview iframe').screenshot(path='/tmp/next-register-preview-mobile-frame.png');page.set_viewport_size({'width':1440,'height':950});page.get_by_role('button',name='إغلاق المعاينة').click()
+ r.locator('td').nth(1).click();expect(page.locator('.register-preview')).to_contain_text(ids['invoice']);expect(page.frame_locator('.register-preview iframe').get_by_text(ids['invoice'],exact=False).first).to_be_visible();page.screenshot(path='/tmp/next-register-preview-desktop.png',full_page=True);page.set_viewport_size({'width':390,'height':844});assert page.evaluate('document.documentElement.scrollWidth<=innerWidth+1');page.locator('.register-preview iframe').scroll_into_view_if_needed();page.locator('.register-preview iframe').screenshot(path='/tmp/next-register-preview-mobile-frame.png');page.set_viewport_size({'width':1440,'height':950});page.get_by_role('button',name='العودة إلى السجل').click()
  with page.expect_popup() as pop:
-  r.get_by_role('link',name='معاينة وطباعة').click()
- printed=pop.value;printed.wait_for_load_state();assert ids['invoice'] in printed.locator('body').inner_text();printed.close()
+  r.locator('.record-open-link').click();page.get_by_role('link',name='طباعة المستند').click()
+ printed=pop.value;printed.wait_for_load_state();assert ids['invoice'] in printed.locator('body').inner_text();printed.close();page.get_by_role('button',name='العودة إلى السجل').click()
  drill('sales','invoice',ids['invoice'])
  drill('sales','quote',ids['quote'])
  drill('confirmations','confirmation','مصادقة الرصيد')
@@ -48,13 +48,13 @@ with sync_playwright() as p:
  drill('inventory','count',ids['count'])
  drill('expenses','expense','تفاصيل المصروف')
  file=find('expenses','file')
- file.get_by_role('button',name='معاينة',exact=True).click();expect(page.locator('.register-preview img')).to_be_visible();assert page.locator('.register-preview img').evaluate('(img)=>img.complete&&img.naturalWidth>0');page.get_by_role('button',name='إغلاق المعاينة').click()
- with page.expect_download() as f:file.get_by_role('link',name='تنزيل المرفق').click()
- assert f.value.suggested_filename=='receipt.png';assert os.path.getsize(f.value.path())>0
- hr=find('hr','hr')
- with page.expect_download() as f:hr.get_by_role('link',name='تنزيل المرفق').click()
+ file.locator('.record-open-link').click();expect(page.locator('.register-preview img')).to_be_visible();assert page.locator('.register-preview img').evaluate('(img)=>img.complete&&img.naturalWidth>0')
+ with page.expect_download() as f:page.get_by_role('link',name='تنزيل الملف').click()
+ assert f.value.suggested_filename=='receipt.png';assert os.path.getsize(f.value.path())>0;page.get_by_role('button',name='العودة إلى السجل').click()
+ hr=find('hr','hr');hr.locator('.record-open-link').click()
+ with page.expect_download() as f:page.get_by_role('link',name='تنزيل الملف').click()
  assert f.value.suggested_filename=='employee-private.png'
- hr.get_by_role('button',name='فتح المصدر').click();expect(page.locator('.rail-item[data-view=hr]')).to_have_attribute('aria-current','page');expect(page.get_by_text('employee-private.png',exact=True)).to_be_visible();register()
+ page.get_by_role('button',name='فتح المصدر الأصلي').click();expect(page.locator('.rail-item[data-view=hr]')).to_have_attribute('aria-current','page');expect(page.get_by_text('employee-private.png',exact=True)).to_be_visible();register()
  drill('payroll','run','مسير')
  drill('projects','project','Core project')
  drill('assets','asset','Asset')

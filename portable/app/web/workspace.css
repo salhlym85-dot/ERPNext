@@ -350,7 +350,7 @@ body[data-density=compact] .workspace-panel{padding-block:13px}
 .documents-view .workspace-table th:nth-child(6){width:9%}
 .documents-view .workspace-table th:nth-child(7){width:8%}
 .documents-view .workspace-table th:nth-child(8){width:6%}
-.documents-view .workspace-table th:nth-child(9){width:15%}
+
 .documents-view .workspace-table td .actions{justify-content:flex-start;flex-wrap:wrap;gap:4px}
 .documents-view .workspace-table td .btn{white-space:normal;padding:5px 7px;min-width:0;max-width:100%;font-size:12px}
 .documents-view .documents-filters{gap:10px}
@@ -361,7 +361,7 @@ body[data-density=compact] .workspace-panel{padding-block:13px}
  .documents-view .workspace-table tr{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px 10px;border:1px solid #e5d6c3;border-radius:11px;padding:9px;margin:7px 0}
  .documents-view .workspace-table td{min-width:0;display:flex;flex-direction:column;gap:2px;border:0;padding:3px;font-size:12px}
  .documents-view .workspace-table td[data-label]::before{content:attr(data-label);font-size:10px;color:#8a6a52;font-weight:650}
- .documents-view .workspace-table td:first-child,.documents-view .workspace-table td:last-child,.documents-view .workspace-table td[colspan]{grid-column:1/-1}
+ .documents-view .workspace-table td:first-child,.documents-view .workspace-table td[colspan]{grid-column:1/-1}
  .documents-view .workspace-table td .btn{min-height:40px;flex:1 1 auto}
  .documents-view .documents-filters{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
  .documents-view .documents-filters label{font-size:12px}
@@ -762,8 +762,8 @@ body:not(.launcher) .content{padding-block:14px}
 
 .approval-queue .workspace-table table{table-layout:auto}.approval-queue .workspace-table td:last-child>.actions{display:flex;flex-wrap:wrap;justify-content:flex-start;gap:4px}.approval-queue .workspace-table td:last-child>.actions>.btn{flex:0 1 auto;min-width:0;max-width:100%;white-space:normal}.approval-queue .workspace-table th:last-child{width:24%}@media(max-width:600px){.approval-queue .workspace-table td:last-child{max-width:none;min-width:0}.approval-queue .workspace-table td:last-child>.actions>.btn{flex:1 1 auto;min-height:40px}}
 
-.register-preview-image{display:block;width:100%;max-height:620px;object-fit:contain;background:#fff}.register-preview .document-preview-head strong{overflow-wrap:anywhere;min-width:0}.register-preview .actions{flex-wrap:wrap}.document-register-list .workspace-table td .actions{display:flex;flex-wrap:wrap;gap:4px}.document-register-list .workspace-table td:last-child .btn{white-space:normal;min-width:0;max-width:100%}.register-preview.preview-expanded .register-preview-image{height:100%;max-height:none}
-.document-register-list .workspace-table table{table-layout:auto}.document-register-list .workspace-table td:nth-child(6) bdi{white-space:nowrap;overflow-wrap:normal;word-break:normal;font-variant-numeric:tabular-nums}.document-register-list .workspace-table td:nth-child(6){min-width:84px}.document-register-list .workspace-table th:nth-child(8){min-width:60px}.document-register-list .workspace-table td:last-child{min-width:103px}.document-register-list .workspace-table td:last-child .actions{gap:4px}.document-register-list .workspace-table td:last-child .btn{font-size:12px;padding:5px 8px}
+.register-preview-image{display:block;width:100%;max-height:620px;object-fit:contain;background:#fff}.register-preview .document-preview-head strong{overflow-wrap:anywhere;min-width:0}.register-preview .actions{flex-wrap:wrap}.register-preview.preview-expanded .register-preview-image{height:100%;max-height:none}
+.document-register-list .workspace-table table{table-layout:auto}.document-register-list .workspace-table td:nth-child(6) bdi{white-space:nowrap;overflow-wrap:normal;word-break:normal;font-variant-numeric:tabular-nums}.document-register-list .workspace-table td:nth-child(6){min-width:84px}.document-register-list .workspace-table th:nth-child(8){min-width:60px}
 
 .settings-view>.workspace-panel[hidden]{display:none!important}.settings-navigation [aria-current=page]{background:#885133;color:#fff;border-color:#885133}.settings-nav-shell{position:sticky;top:calc(var(--bar) + 8px);z-index:9}.settings-navigation{background:#f8f0e4;box-shadow:0 5px 15px #593a2614}.settings-view>.workspace-panel{min-width:0}
 
