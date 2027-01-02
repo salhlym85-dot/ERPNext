@@ -10,6 +10,12 @@ const token=()=>Array.from(crypto.getRandomValues(new Uint8Array(32)),x=>x.toStr
 async function digest(v){const b=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(v));return Array.from(new Uint8Array(b),x=>x.toString(16).padStart(2,'0')).join('');}
 const hour=3600000,SESSION_TTL=12*hour;
 const schemas=[
+ "CREATE TABLE IF NOT EXISTS directory_expense_member(tenant TEXT NOT NULL,login TEXT NOT NULL,employee TEXT NOT NULL,active INTEGER NOT NULL CHECK(active IN(0,1)),PRIMARY KEY(tenant,login),UNIQUE(tenant,employee),FOREIGN KEY(login) REFERENCES directory_user(login)) STRICT",
+ "CREATE TABLE IF NOT EXISTS directory_expense_member_event(id INTEGER PRIMARY KEY,tenant TEXT NOT NULL,login TEXT NOT NULL,employee TEXT NOT NULL,actor TEXT NOT NULL,active INTEGER NOT NULL CHECK(active IN(0,1)),created INTEGER NOT NULL) STRICT",
+ "CREATE TRIGGER IF NOT EXISTS directory_expense_member_event_update BEFORE UPDATE ON directory_expense_member_event BEGIN SELECT RAISE(ABORT,'Immutable claim member event'); END",
+ "CREATE TRIGGER IF NOT EXISTS directory_expense_member_event_delete BEFORE DELETE ON directory_expense_member_event BEGIN SELECT RAISE(ABORT,'Immutable claim member event'); END",
+ "CREATE TRIGGER IF NOT EXISTS directory_expense_member_identity BEFORE UPDATE ON directory_expense_member WHEN OLD.tenant<>NEW.tenant OR OLD.login<>NEW.login OR OLD.employee<>NEW.employee BEGIN SELECT RAISE(ABORT,'Immutable employee identity'); END",
+
  'CREATE TABLE IF NOT EXISTS directory_user(login TEXT PRIMARY KEY,tenant TEXT NOT NULL,role TEXT NOT NULL CHECK(role IN (\'owner\',\'accountant\',\'sales\',\'purchasing\',\'viewer\')),key_hash TEXT NOT NULL,active INTEGER NOT NULL CHECK(active IN(0,1)),created INTEGER NOT NULL) STRICT',
  'CREATE TABLE IF NOT EXISTS directory_session(token_hash TEXT PRIMARY KEY,login TEXT NOT NULL,expires INTEGER NOT NULL,FOREIGN KEY(login) REFERENCES directory_user(login)) STRICT',
  'CREATE INDEX IF NOT EXISTS directory_session_login ON directory_session(login)',
@@ -225,4 +231,15 @@ export function initializeDirectoryProtection(db,now=Date.now()){
   db.run("INSERT INTO directory_security_migration VALUES('private-platform-20270101',0,0,?)",now);
   return {accountProtection:true,previousCleanupRecorded:false};
  });
+}
+
+export function expenseMember(db,a){return db.rows('SELECT employee FROM directory_expense_member WHERE tenant=? AND login=? AND active=1',a.tenant,a.login)[0]?.employee??null;}
+export function expenseMembers(db,a){init(db);ok(a.role==='owner','Permission denied');return db.rows('SELECT login,employee,active FROM directory_expense_member WHERE tenant=? ORDER BY login',a.tenant);}
+export function bindExpenseMember(db,a,v,verifiedEmployee,now=Date.now()){
+ init(db);ok(a.role==='owner'&&workspaceEntitlement(db,a.tenant).canWrite,'Permission denied');
+ ok(v&&Object.keys(v).sort().join(',')==='active,employee,login'&&validLogin(v.login)&&typeof v.employee==='string'&&/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,95}$/.test(v.employee)&&typeof v.active==='boolean','Invalid employee member binding');
+ return db.transaction(()=>{const member=db.rows('SELECT tenant,role,active FROM directory_user WHERE login=?',v.login)[0];ok(member?.tenant===a.tenant&&member.role!=='owner'&&(!v.active||member.active===1),'Unknown member');
+ const existing=db.rows('SELECT employee,active FROM directory_expense_member WHERE tenant=? AND login=?',a.tenant,v.login)[0];ok(!existing||existing.employee===v.employee,'Employee identity is immutable');if(v.active)ok(verifiedEmployee===v.employee,'Employee identity not verified');else ok(existing,'Unknown binding');
+ if(existing?.active===Number(v.active))return {ok:true,replayed:true};if(existing)db.run('UPDATE directory_expense_member SET active=? WHERE tenant=? AND login=?',Number(v.active),a.tenant,v.login);else db.run('INSERT INTO directory_expense_member VALUES(?,?,?,1)',a.tenant,v.login,v.employee);
+ db.run('INSERT INTO directory_expense_member_event(tenant,login,employee,actor,active,created) VALUES(?,?,?,?,?,?)',a.tenant,v.login,v.employee,a.login,Number(v.active),now);return {ok:true,replayed:false};});
 }

@@ -227,7 +227,7 @@ function home(){
  const grid=E('nav',null,'modulegrid');setLabel(grid,'aria-label','وحدات النظام');for(const m of modules)if(primaryModule(m[0])&&allow(m[0]))grid.append(moduleLink(m,true));if(state.entitlement?.status==='PrivateLab'){
   const platform=moduleLink(['platform','إدارة المنصة',21],true);delete platform.dataset.view;platform.id='platform-management-entry';
   platform.onclick=()=>{if(sessionEnding||loading||busy||moduleBusy()){navigationFeedback('انتظر اكتمال العملية الحالية.');return;}if(pendingWrite()){showPending();return;}location.assign('/developer');};grid.prepend(platform);
- }root.append(title,grid);
+ }if(state.user?.expenseSelf){const personal=moduleLink(['my-expenses','مطالباتي الشخصية',8],true);delete personal.dataset.view;personal.onclick=()=>{if(!pendingWrite()&&!busy&&!loading)location.assign('/my-expenses');};grid.append(personal);}root.append(title,grid);
 
 }
 function summaryStrip(){

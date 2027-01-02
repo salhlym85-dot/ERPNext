@@ -53,3 +53,37 @@ test('claim directory exceeds old thousand-record cap, server page/search and ho
  const view=workspaceExpenseView(db,a,{tab:'claims',page:21,from:'2027-01-01',to:'2027-12-31'}).expenses;assert.equal(view.count,1005);assert.equal(view.pages,21);assert.equal(view.rows.length,5);assert.equal(view.summary.pendingClaims,1005);assert.equal(view.summary.expenseNet,0);
  const found=workspaceExpenseView(db,a,{tab:'claims',query:'احمد',from:'2027-01-01',to:'2027-12-31'}).expenses;assert.equal(found.count,1);assert.equal(found.rows[0].reference,'CLAIM-1004');assert.equal(found.summary.pendingClaims,1005);
 }finally{db.close();}});
+
+import {personalExpenseList,personalExpenseDetail,personalExpenseSubmit,personalExpenseAttach,personalExpenseFile} from '../app/workspace.mjs';
+test('company-paid operating expense and employee-related direct costs are separated from claim settlement, preserved in archive',()=>{const db=nodeStore();try{
+ const employee=setup(db),base={date:'2027-01-02',payee:'Vendor',memo:'Office',account:'1105',taxTreatment:'gross-no-input-vat',lines:[{account:'5201',amountMinor:2000}]};
+ const general=issueWorkspaceExpense(db,a,{...base,requestId:'general',reference:'R1'});
+ const cost=issueWorkspaceExpense(db,a,{...base,requestId:'cost',reference:'R2',employee});
+ assert.throws(()=>issueWorkspaceExpense(db,a,{...base,requestId:'bad',reference:'R3',employee:'UNKNOWN'}),/inactive employee/);
+ const cv={requestId:'claim',employee,date:'2027-01-02',payee:'Other',reference:'C1',memo:'Travel',taxTreatment:'gross-no-input-vat',lines:[{account:'5202',amountMinor:5000}]},claim=submitWorkspaceClaim(db,a,cv);
+ decideWorkspaceClaim(db,a,{requestId:'approve',claim:claim.id,date:'2027-01-02',kind:'Approve',payableAccount:'2204',reason:'Reviewed'});
+ payWorkspaceClaim(db,a,{requestId:'pay',claim:claim.id,date:'2027-01-03',account:'1105',amountMinor:3000});
+ let v=workspaceExpenseView(db,a,{tab:'costs',from:'2027-01-01',to:'2027-01-31'}).expenses;
+ assert.deepEqual(v.employeeCosts.rows,[{employee,directMinor:2000,claimMinor:5000,payrollMinor:0}]);assert.equal(v.summary.expenseNet,9000);assert.equal(v.summary.claimsOutstanding,2000);
+ assert.equal(workspaceExpenseDetail(db,a,{kind:'direct',id:cost.id}).details.employee,employee);
+ assert.equal(workspaceExpenseDetail(db,a,{kind:'direct',id:general.id}).details.employee,undefined);
+ reverseWorkspaceExpense(db,a,{requestId:'reverse',original:cost.id,date:'2027-02-01',reason:'Correction'});
+ v=workspaceExpenseView(db,a,{tab:'costs',from:'2027-02-01',to:'2027-02-28'}).expenses;assert.equal(v.employeeCosts.rows[0].directMinor,-2000);
+ const archive=workspaceExport(db,a);assert.equal(archive.schemaVersion,78);restoreWorkspace(db,b,archive);
+ assert.deepEqual(workspaceExpenseView(db,b,{tab:'costs',from:'2027-01-01',to:'2027-02-28'}).expenses.employeeCosts.rows,[{employee,directMinor:0,claimMinor:5000,payrollMinor:0}]);
+ const corrupted=structuredClone(archive);const row=corrupted.data.e_expense.find(e=>e.id===cost.id);row.input=JSON.stringify({...JSON.parse(row.input),employee:'UNKNOWN'});assert.throws(()=>restoreWorkspace(db,{...a,tenant:'WS-00000003-0000-4000-8000-000000000000'},corrupted),/expense|Employee/i);
+}finally{db.close();}});
+test('self-service submissions use authenticated employee binding and cannot read or mutate another claimant',async()=>{const db=nodeStore();try{
+ const employee=setup(db),other=hireWorkspaceEmployee(db,a,{requestId:'hire2',number:'EMP2',name:'Other Employee',department:'Office',designation:'Clerk',joined:'2027-01-01'}).employee;
+ const self={...a,role:'sales',login:'staff-one',expenseEmployee:employee},stranger={...a,role:'sales',login:'staff-two',expenseEmployee:other},v={requestId:'self1',date:'2027-01-02',payee:'Vendor',reference:'OWN1',memo:'Travel',taxTreatment:'gross-no-input-vat',lines:[{account:'5202',amountMinor:5000}]};
+ assert.throws(()=>personalExpenseSubmit(db,self,{...v,employee:other}),/Permission denied/);assert.throws(()=>personalExpenseSubmit(db,{...self,expenseEmployee:null},v),/Permission denied/);
+ const claim=personalExpenseSubmit(db,self,v);assert.equal(personalExpenseSubmit(db,self,v).replayed,true);assert.equal(db.rows('SELECT COUNT(*) n FROM g_journal')[0].n,0);
+ assert.equal(personalExpenseList(db,self,{page:1}).rows.length,1);assert.equal(personalExpenseList(db,stranger,{page:1}).rows.length,0);
+ assert.throws(()=>personalExpenseDetail(db,stranger,{id:claim.id}),/Unknown claim/);assert.throws(()=>personalExpenseSubmit(db,stranger,v),/Permission denied/);assert.throws(()=>decideWorkspaceClaim(db,self,{requestId:'unauth',claim:claim.id,date:v.date,kind:'Reject',reason:'Invalid'}),/Permission denied/);
+ const png='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jL1sAAAAASUVORK5CYII=',input={requestId:'own-file',kind:'claim',source:claim.id,name:'receipt.png',mime:'image/png',data:png};
+ await assert.rejects(personalExpenseAttach(db,stranger,input),/Unknown claim/);
+ const file=await personalExpenseAttach(db,self,input);assert.equal(Buffer.from((await personalExpenseFile(db,self,file.id)).bytes).toString('base64'),png);await assert.rejects(personalExpenseFile(db,stranger,file.id),/Unknown claim/);
+ decideWorkspaceClaim(db,a,{requestId:'review-own',claim:claim.id,date:v.date,kind:'Approve',payableAccount:'2204',reason:'Reviewed'});
+ await assert.rejects(personalExpenseAttach(db,self,{...input,requestId:'new-file'}),/already decided/);
+ assert.equal(personalExpenseDetail(db,self,{id:claim.id}).decision.kind,'Approve');
+}finally{db.close();}});

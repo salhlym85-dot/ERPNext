@@ -105,3 +105,12 @@ test('current-year payroll payment correction preserves prior closed fiscal bala
  reverseWorkspacePayrollPayment(db,owner,{requestId:'new-year-correction',original:pay.id,date:'2027-01-02',reason:'Returned transfer'});const after=readWorkspaceFiscalBalance(db,owner,{period:'FY-2027-01-01'}).rows.find(x=>x.account.startsWith('2201'));assert.equal(after.openingCredit,216000);
  const old=closingPreflight(db,owner,{open_from:'2026-01-01',open_to:'2026-12-31'}).checks.find(x=>x.id==='PAYROLL_CONTROL'),current=closingPreflight(db,owner,{open_from:'2027-01-01',open_to:'2027-01-02'}).checks.find(x=>x.id==='PAYROLL_CONTROL');assert.equal(old.metrics.subledgerMinor,216000);assert.equal(current.metrics.subledgerMinor,316000);assert.equal(current.status,'PASS');const archive=workspaceExport(db,owner);restoreWorkspace(db,target,archive);assert.deepEqual(readWorkspaceFiscalBalance(db,target,{period:'FY-2027-01-01'}),readWorkspaceFiscalBalance(db,owner,{period:'FY-2027-01-01'}));
  }finally{db.close();}});
+
+import {workspaceExpenseView} from '../app/workspace.mjs';
+test('employee expense cost center references posted payroll gross and employer cost without duplicate recognition',()=>{
+ const db=nodeStore();try{const {em,cmd}=setup(db),run=postPayrollRun(db,authority,cmd);
+ const view=workspaceExpenseView(db,owner,{tab:'costs',from:'2026-01-01',to:'2026-12-31'}).expenses;assert.deepEqual(view.employeeCosts.rows,[{employee:em,directMinor:0,claimMinor:0,payrollMinor:323000}]);assert.equal(view.summary.expenseNet,0);
+ const limited={...owner,entitlement:{managed:true,modules:['expenses'],canWrite:true}};assert.equal(workspaceExpenseView(db,limited,{tab:'costs',from:'2026-01-01',to:'2026-12-31'}).expenses.employeeCosts.payrollVisible,false);
+ assert.equal(db.rows('SELECT COUNT(*) n FROM g_journal')[0].n,1);
+ }finally{db.close();}
+});

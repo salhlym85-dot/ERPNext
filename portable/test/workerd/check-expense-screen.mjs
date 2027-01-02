@@ -11,6 +11,16 @@ const employee=(await data('hr-hire',{requestId:'hire',number:'EMP1',name:'Synth
 const v=(await data('expense-view',{tab:'direct',from,to})).expenses;assert.equal(v.summary.expenseNet,0);assert.equal(v.employees[0].id,employee);assert.equal(v.employees[0].compensation,undefined);
 assert.equal((await req('expense-view',{},'')).status,401);
 const salesKey=await data('member/create',{login:'expensestaff',role:'sales'}),staff=cookie(await req('login',{login:salesKey.login,key:salesKey.key},''));assert.equal((await req('expense-view',{},staff)).status,403);
+assert.equal((await req('my-expense-list',{page:1},staff)).status,403);
+assert.equal((await req('expense-member-bind',{login:salesKey.login,employee,active:true},staff)).status,403);
+await data('expense-member-bind',{login:salesKey.login,employee,active:true});
+assert.equal((await data('my-expense-list',{page:1},staff)).employee.name,'Synthetic Employee');
+assert.equal((await req('my-expense-list',{page:1},foreign)).status,403);
+assert.equal((await req('expense-view',{},staff)).status,403);
+if(process.env.NEXT_BROWSER_PROOF==='1'){const r=await promisify(execFile)('python3',[join(here,'personal-expense-browser.py'),String(await mf.ready).replace('0.0.0.0','127.0.0.1')],{env:{...process.env,NEXT_PERSONAL_KEY:salesKey.key},timeout:50000});console.log(r.stdout);const self=(await data('my-expense-list',{page:1},staff)).rows[0];const evidence=Buffer.from('%PDF-1.4\n'+'x'.repeat(100000)+'\n%%EOF').toString('base64');const attached=await data('my-expense-attach',{requestId:'self-proof-file',kind:'claim',source:self.id,name:'self-proof.pdf',mime:'application/pdf',data:evidence},staff);const ownFile=await req('my-expense-file?id='+encodeURIComponent(attached.result.id),undefined,staff);assert.equal(ownFile.status,200);assert.equal(Buffer.from(await ownFile.arrayBuffer()).toString('base64'),evidence);await data('claim-decide',{requestId:'self-test-review',claim:self.id,date:new Date(Date.now()+10800000).toISOString().slice(0,10),kind:'Reject',reason:'Test isolation'});}
+await data('expense-member-bind',{login:salesKey.login,employee,active:false});
+assert.equal((await req('my-expense-list',{page:1},staff)).status,403);
+
 if(process.env.NEXT_BROWSER_PROOF==='1'){const r=await promisify(execFile)('python3',[join(here,'expense-screen-browser.py'),String(await mf.ready).replace('0.0.0.0','127.0.0.1')],{env:{...process.env,NEXT_EXPENSE_KEY:key,NEXT_EXPENSE_EMPLOYEE:employee},timeout:150000});console.log(r.stdout);}
 if(process.env.NEXT_BROWSER_PROOF==='1'){
  const v=(await data('expense-view',{tab:'claims',from,to,query:'CLAIM-1'})).expenses,detail=await data('expense-detail',{kind:'claim',id:v.rows.find(r=>r.reference==='CLAIM-1').id}),payment=detail.payments.find(p=>!p.reversedBy);
