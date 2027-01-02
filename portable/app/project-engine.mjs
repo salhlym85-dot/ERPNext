@@ -1,3 +1,4 @@
+import {orderAllocated} from './order-cost-engine.mjs';
 // Project analytical attribution of sealed actual income/expense GL legs.
 // No financial journal is created or modified by assignment/release.
 // Generic reversal legs inherit the current allocation of their original
@@ -65,7 +66,7 @@ export function assignProjectGL(db,a,v,created=new Date().toISOString(),historic
  return db.transaction(()=>{
   const old=replay(db,a,'x_project_alloc',v);if(old)return old;const p=project(db,a,v.project),leg=glLeg(db,a,v.leg);
   ok(p?.status==='Open'&&leg&&!leg.reversalOf,'Invalid project or source GL leg');if(!historical&&leg.source==='G')ok(!db.rows("SELECT 1 FROM g_journal WHERE tenant=? AND id=? AND request LIKE 'NEXT-FISCAL-CLOSE:%'",a.tenant,leg.doc).length,'Fiscal closing transfers cannot be attributed to projects');
-  ok(v.amountMinor<=Math.abs(leg.signedMinor)-allocated(active(db,a,v.leg)),'Project allocation exceeds source GL');
+  ok(v.amountMinor<=Math.abs(leg.signedMinor)-allocated(active(db,a,v.leg))-orderAllocated(db,a,v.leg),'Project allocation exceeds source GL');
   const id=next(db,a,'x_project_alloc','PA-',5000),result=canonical({...leg,assignedMinor:v.amountMinor,signedAssignedMinor:Math.sign(leg.signedMinor)*v.amountMinor});
   db.run('INSERT INTO x_project_alloc VALUES(?,?,?,?,?,?,?,?,?,?)',a.tenant,id,v.project,v.requestId,v.leg,v.amountMinor,canonical(v),result,a.login,created);
   return {...read(db,a,'x_project_alloc','id',id),replayed:false};

@@ -870,3 +870,12 @@ html[dir=ltr] .developer-shell{direction:ltr}
 .expense-record-status{display:inline-flex;align-items:center;gap:5px;padding:3px 9px;border-radius:14px;background:#eee6da;color:#684a2e;font-size:.78rem;font-weight:650;white-space:nowrap}.expense-record-status:before{content:"";height:6px;width:6px;background:currentColor;border-radius:50%}.expense-record-status[data-state="Posted"],.expense-record-status[data-state="Approved"],.expense-record-status[data-state="Paid"]{background:#e3efe3;color:#215d39}.expense-record-status[data-state="Pending"],.expense-record-status[data-state="PartiallyPaid"]{background:#fff0d2;color:#855214}.expense-record-status[data-state="Rejected"],.expense-record-status[data-state="Reversed"],.expense-record-status[data-state="Voided"]{background:#f1e4e2;color:#94483b}.expense-register tbody tr[tabindex]{cursor:pointer}.expense-register tbody tr[tabindex]:focus-visible{outline:2px solid #a66c40;outline-offset:-2px}.expense-register-filters{align-items:end;gap:8px}.expense-register-filters input,.expense-register-filters select{min-width:0}.expense-register-filters label{min-width:0}
 
 .expense-detail{scroll-margin-top:85px}
+
+/* Profitability is a document-local analytical panel; keep financial values
+   readable in the narrower central workbench, not six cramped columns. */
+.order-profitability>.insights{grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+.order-profitability>.insights>div{min-width:0;padding:12px}
+.order-profitability>.insights>div>strong{white-space:nowrap;overflow-wrap:normal;word-break:normal;font-variant-numeric:tabular-nums;font-size:clamp(.85rem,1.55vw,1.3rem)}
+.order-profitability>.insights>div>span{font-size:.76rem;line-height:1.45}
+.order-profitability .commercial-result-summary .actions{flex-wrap:wrap}
+@media(max-width:720px){.order-profitability>.insights{grid-template-columns:repeat(2,minmax(0,1fr))}.order-profitability>.insights>div{padding:9px}.order-profitability>.insights>div>strong{font-size:.9rem}}

@@ -21,7 +21,7 @@ test('actual fixed hourly rate uses exact contract net including discounts witho
 });
 
 import {nodeStore} from '../src/node-store.mjs';
-import {initializeWorkspace,saveCompany,saveParty,saveItem,issueTrade,invoiceTrade,issueServiceProgress,changeServiceOrderLifecycle,attachCommercialEvidence,workspaceSalesTradeDetailSource,workspaceSalesDetailSource,workspacePrint,workspaceExport,restoreWorkspace} from '../app/workspace.mjs';
+import {initializeWorkspace,saveCompany,saveParty,saveItem,issueTrade,invoiceTrade,issueServiceProgress,changeServiceOrderLifecycle,attachCommercialEvidence,workspaceSalesTradeDetailSource,workspaceSalesDetailSource,workspacePrint,workspaceExport,restoreWorkspace,createWorkspaceAccount,postWorkspaceJournal,workspaceAssignOrderCost,workspaceOrderProfit} from '../app/workspace.mjs';
 import {verifyExpenseArchiveAttachments} from '../app/expense-attachments.mjs';
 const own={tenant:'WS-10000001-0000-4000-8000-000000000000',login:'owner',role:'owner'},restore={...own,tenant:'WS-10000002-0000-4000-8000-000000000000'};
 test('actual customer timesheet, monthly linked sales invoices, documented handover/return and final reviewed close, v83 byte-proven restore',async()=>{
@@ -50,5 +50,10 @@ test('actual customer timesheet, monthly linked sales invoices, documented hando
  assert.equal(db.rows('SELECT COUNT(*) n FROM p_stock WHERE tenant=?',own.tenant)[0].n,0);
  const archive=workspaceExport(db,own);assert.equal(archive.schemaVersion,83);await verifyExpenseArchiveAttachments(archive);restoreWorkspace(db,restore,archive);
  const recovered=workspaceSalesTradeDetailSource(db,restore,{id:so.id,kind:'Sales Order'}).commercial[0];assert.equal(recovered.serviceLifecycle.status,'Closed');assert.equal(recovered.progress.length,2);assert.equal(workspacePrint(db,restore,i1.id),workspacePrint(db,own,i1.id));
+ createWorkspaceAccount(db,own,{code:'5201',name:'Equipment expense',root:'Expense',control:'ordinary'});
+ const j=postWorkspaceJournal(db,own,{requestId:'actual-equipment-cost',kind:'Manual Journal',date:'2026-02-28',memo:'Actual equipment cost',original:null,lines:[{account:'5201',debit:500000,credit:0},{account:'1105',debit:0,credit:500000}]});
+ workspaceAssignOrderCost(db,own,{requestId:'assign-equipment-cost',order:so.id,leg:'G:'+j.id+':0',amountMinor:500000,reason:'Actual equipment cost'});
+ const profit=workspaceOrderProfit(db,own,{order:so.id});assert.equal(profit.totals.revenueMinor,6132692);assert.equal(profit.totals.assignedCostMinor,500000);assert.equal(profit.totals.marginOnKnownCostsMinor,5632692);
+ const archive84=workspaceExport(db,own);assert.equal(archive84.schemaVersion,84);await verifyExpenseArchiveAttachments(archive84);const restore84={...restore,tenant:'WS-10000003-0000-4000-8000-000000000000'};restoreWorkspace(db,restore84,archive84);assert.deepEqual(workspaceOrderProfit(db,restore84,{order:so.id}),profit);assert.equal(workspaceSalesTradeDetailSource(db,restore84,{id:so.id,kind:'Sales Order'}).commercial[0].serviceLifecycle.status,'Closed');
  }finally{db.close();}
 });

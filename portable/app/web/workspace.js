@@ -1,4 +1,5 @@
 import {calculateMeasuredService,measuredServiceUnit} from './service-usage.mjs';
+import {renderOrderProfit} from './order-profit-screen.mjs';
 import {translate,markLanguageText,markLanguageAttribute,switchLanguageNodes,personalLanguageStore,persistLanguage,uiMessage,uiLabel,isUiMessage,uiTextNode,setUiText,setUiAttribute,setUiProperty,setUiLanguage,uiOption} from './workspace-language.mjs';
 import {navigationDomains,commercialParent,primaryModule,commercialStages} from './workspace-navigation.mjs?v=2';
 'use strict';
@@ -294,6 +295,7 @@ function commercialNav(purchase,active=view){
 }
 
 function documentWorkbench(d,panel){
+ if(d.orderProfit)renderOrderProfit({d,panel,E,add,btn,section,table,money,field,select,form,api,save,go,allow,pendingWrite});
  for(const [evidence,title] of [[d.customerPOEvidence,'أمر شراء العميل المرفق'],[d.customerTimesheetEvidence,'كشف الساعات الصادر من العميل المرفق']])if(evidence?.length){
   const download=r=>{const link=E('a',uiMessage('تنزيل الملف الأصلي'),'btn secondary');link.href='/api/commercial-evidence-download?id='+encodeURIComponent(r.id);link.download=r.name;return link;};
   panel.append(section(uiMessage(title),table([uiMessage('اسم الملف'),uiMessage('الحجم'),uiMessage('تاريخ الإرفاق'),uiMessage('تنزيل')],evidence.map(r=>[r.name,uiMessage('{0} كيلوبايت',(r.bytes/1024).toFixed(1)),r.created.slice(0,10),download(r)]))));
