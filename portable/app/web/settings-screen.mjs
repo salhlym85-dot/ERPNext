@@ -51,12 +51,12 @@ export function preferencesPanel(ctx){
  }
  queueMicrotask(()=>refresh());return panel;
 }
-export function settingsNavigation(sections,{E,btn,selected,onSelect}){
- const nav=E('nav',null,'settings-navigation');nav.setAttribute('aria-label','أقسام الإعدادات');
- const quick=E('select',null,'settings-mobile-navigation');quick.setAttribute('aria-label','انتقل إلى قسم الإعدادات');
+export function settingsNavigation(sections,{E,btn,labelText=E,setLabel=(n,a,v)=>n.setAttribute(a,v),selected,onSelect}){
+ const nav=E('nav',null,'settings-navigation');setLabel(nav,'aria-label','أقسام الإعدادات');
+ const quick=E('select',null,'settings-mobile-navigation');setLabel(quick,'aria-label','انتقل إلى قسم الإعدادات');
  // Group by the user's task, not by storage or API implementation.
  const groups=[['المنشأة',['account','company','printing']],['المالية',['fiscal']],['الإدارة والصلاحيات',['members','branches','roles']],['حماية البيانات',['capacity','backup','monthly']],['التفضيلات',['preferences']]];
- for(const [title,keys] of groups){const available=keys.map(k=>sections.find(s=>s.key===k)).filter(Boolean);if(!available.length)continue;const group=E('div',null,'settings-nav-group'),label=E('small',title),items=E('div',null,'settings-nav-items'),optgroup=E('optgroup');optgroup.label=title;group.append(label,items);for(const {key,label} of available){const item=btn(label,()=>onSelect(key),key===selected);item.dataset.settingsSection=key;item.setAttribute('aria-current',key===selected?'page':'false');items.append(item);const option=E('option',label);option.value=key;optgroup.append(option);}nav.append(group);quick.append(optgroup);}
+ for(const [title,keys] of groups){const available=keys.map(k=>sections.find(s=>s.key===k)).filter(Boolean);if(!available.length)continue;const group=E('div',null,'settings-nav-group'),label=labelText('small',title),items=E('div',null,'settings-nav-items'),optgroup=E('optgroup');setLabel(optgroup,'label',title);group.append(label,items);for(const {key,label} of available){const item=btn(label,()=>onSelect(key),key===selected);item.dataset.settingsSection=key;item.setAttribute('aria-current',key===selected?'page':'false');items.append(item);const option=labelText('option',label);option.value=key;optgroup.append(option);}nav.append(group);quick.append(optgroup);}
  quick.value=selected;quick.onchange=()=>{const key=quick.value;onSelect(key);};nav.append(quick);
  return nav;
 }

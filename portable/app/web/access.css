@@ -39,3 +39,9 @@ button:disabled{opacity:.65;cursor:wait}
  .sign{display:none}h1{margin:0 0 5px}label{margin-top:17px}
 }
 @media(min-width:691px){.brand{z-index:1;top:24%}.landscape{background-size:165% 86%}.sun{top:53%}}
+
+/* Page-local language control. No account settings are written at sign-in. */
+#auth-form{position:relative}#login-language{position:absolute;inset-block-start:12px;inset-inline-end:0;display:inline-flex;align-items:center;gap:5px;padding:6px 10px;min-height:36px;border:1px solid #d9c4ad;border-radius:10px;background:#fffdf8;color:#73401e;font:700 13px "Segoe UI",NextAr,Arial,sans-serif}#login-language svg{width:18px;height:18px}#login-language:hover{background:#f7e7d4}html[dir=ltr] body{font-family:"Segoe UI",NextAr,Arial,sans-serif}html[dir=ltr] #auth-submit svg{transform:scaleX(-1)}
+@media(min-width:691px){html[dir=ltr] aside{margin-right:0;margin-left:-17%;clip-path:polygon(0 0,100% 0,100% 100%,27% 100%)}html[dir=ltr] .brand{left:57%}}
+@media(min-width:691px) and (max-width:900px){html[dir=ltr] aside{clip-path:polygon(9% 0,100% 0,100% 100%,28% 100%)}html[dir=ltr] .brand{left:60%}}
+@media(max-width:690px){#login-heading{padding-inline-end:69px;min-height:36px}#login-language{inset-block-start:6px}}
