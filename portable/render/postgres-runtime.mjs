@@ -55,7 +55,14 @@ export async function createPostgresRuntime({connectionString,space,classes,env,
   }catch(e){await client.query('ROLLBACK').catch(()=>{});throw e;}
   finally{client.release();}
  }catch(e){await pool.end();throw e;}
- const entries=new Map();let closed=false;
+ const entries=new Map(),readyAlarms=new Set();let closed=false,runningAlarms=0;
+ // A monthly alarm holds its workspace transaction while it calls the
+ // separate encrypted-vault object. Unbounded overdue alarms can reserve
+ // every pool connection and then wait for another connection indefinitely.
+ // Leave eight connections available for the four interactive HTTP requests
+ // (each may also call a second object). At shutdown queued alarms remain
+ // durable in PostgreSQL and will be recovered by the next process.
+ const alarmCapacity=Math.max(1,Math.min(2,Math.floor((pool.options.max-8)/2)));
  const key=(kind,id)=>kind+':'+id;
  function entry(kind,id){
   if(!kinds.has(kind)||!objectId.test(id)||!classes[kind])throw Error('Invalid internal object');
@@ -83,14 +90,23 @@ export async function createPostgresRuntime({connectionString,space,classes,env,
   e.tail=p.then(()=>streaming).catch(()=>{}).finally(()=>{e.busy--;e.last=Date.now();prune();});
   return p;
  }
+ function dispatchAlarms(){
+  while(!closed&&runningAlarms<alarmCapacity&&readyAlarms.size){
+   const e=readyAlarms.values().next().value;readyAlarms.delete(e);runningAlarms++;
+   enqueue(e,()=>transact(e,async instance=>{
+    const current=await e.storage.getAlarm();if(current===null||current>Date.now())return;
+    await e.storage.deleteAlarm();
+    try{await instance.alarm?.();}catch{await e.storage.setAlarm(Date.now()+60000);}
+   })).catch(()=>{if(!closed)schedule(e,Date.now()+30000);}).finally(()=>{runningAlarms--;dispatchAlarms();});
+  }
+ }
  function schedule(e,due){
-  clearTimeout(e.timer);e.timer=null;if(closed||due===null||due===undefined)return;
+  clearTimeout(e.timer);e.timer=null;if(closed)return;
+  // An intervening foreground request may cancel or postpone a queued alarm.
+  readyAlarms.delete(e);
+  if(due===null||due===undefined)return;
   const at=Number(due);if(!Number.isSafeInteger(at)||at<0)throw Error('Invalid persisted alarm');
-  e.timer=setTimeout(()=>{if(closed)return;enqueue(e,()=>transact(e,async instance=>{
-   const current=await e.storage.getAlarm();if(current===null||current>Date.now())return;
-   await e.storage.deleteAlarm();
-   try{await instance.alarm?.();}catch{await e.storage.setAlarm(Date.now()+60000);}
-  })).catch(()=>{if(!closed)schedule(e,Date.now()+30000);});},Math.max(1,Math.min(at-Date.now(),2147483647)));e.timer.unref();
+  e.timer=setTimeout(()=>{e.timer=null;if(closed)return;readyAlarms.add(e);dispatchAlarms();},Math.max(1,Math.min(at-Date.now(),2147483647)));e.timer.unref();
  }
  async function load(client,e,h){
   if(!h){discard(e);e.storage=new Storage(':memory:',()=>{});}
@@ -144,5 +160,5 @@ export async function createPostgresRuntime({connectionString,space,classes,env,
  return {namespace(kind){return {
   idFromName:name=>({toString:()=>idFor(kind,name)}),
   getByName:name=>({fetch:(input,init)=>{const e=entry(kind,idFor(kind,name)),request=input instanceof Request?input:new Request(input,{...init,...(init?.body instanceof ReadableStream?{duplex:'half'}:{})});return enqueue(e,()=>transact(e,o=>o.fetch(request)));}})
- };},async close(){closed=true;for(const e of entries.values())clearTimeout(e.timer);await Promise.allSettled([...entries.values()].map(e=>e.tail));for(const e of entries.values())discard(e);await pool.end();}};
+ };},async close(){closed=true;readyAlarms.clear();for(const e of entries.values())clearTimeout(e.timer);await Promise.allSettled([...entries.values()].map(e=>e.tail));for(const e of entries.values())discard(e);await pool.end();}};
 }
