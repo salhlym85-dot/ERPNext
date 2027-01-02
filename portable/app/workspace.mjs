@@ -1580,14 +1580,28 @@ export function workspaceSalesPagedSource(db,a,v,purchase=false,pageSize=25){
 }
 // Locate adjacent records in the current authorized filtered register without
 // downloading the surrounding document payloads.
-export function workspaceSalesRecordPosition(db,a,v,purchase,id){
+function salesNavigationPredicate(db,a,v,purchase){
  salesActor(a,purchase);if(scopedBranch(a)||!commercialReadIndexReady(db,a.tenant)||(normalizeSearch(v.query)&&db.rows("SELECT 1 FROM w_commercial_read INDEXED BY next_commercial_read_unsafe WHERE tenant=? AND channel='Commercial' AND list_unsafe=1 LIMIT 1",a.tenant).length))return undefined;
  const prefix=purchase?'Purchase':'Sales',kinds=purchase?commercialPurchaseKinds:commercialSalesKinds,clauses=["tenant=?","channel='Commercial'","kind IN("+kinds.map(x=>"'"+x+"'").join(',')+")"],params=[a.tenant],add=(sql,...p)=>{clauses.push(sql);params.push(...p);};
  if(v.from)add('date>=?',v.from);if(v.to)add('date<=?',v.to);if(v.party)add('party_code=?',v.party);
  if(v.kind!=='All'){const chosen=v.kind==='Adjustments'?[prefix+' Credit Note',prefix+' Debit Note',prefix+' Return']:v.kind==='Physical'?kinds.slice(4):[v.kind];add('kind IN('+chosen.map(()=>'?').join(',')+')',...chosen);}
  if(v.status!=='All')add(({Open:'outstanding>0',Settled:'outstanding=0',Credit:'outstanding<0',Physical:'outstanding IS NULL'})[v.status]);
  const q=normalizeSearch(v.query);if(q)add('instr(list_key,?)>0',q);
- const where=' FROM w_commercial_read WHERE '+clauses.join(' AND '),current=db.rows('SELECT date,id'+where+' AND id=?',...params,id)[0];if(!current)return null;
+ return {where:' FROM w_commercial_read WHERE '+clauses.join(' AND '),params};
+}
+// Only indexed, provably exact predicates use the compact ID projection.
+// Scoped and Unicode-unsafe records keep the established authorized matcher.
+export function workspaceSalesNavigationIds(db,a,v,purchase=false){
+ const predicate=salesNavigationPredicate(db,a,v,purchase);if(!predicate)return undefined;
+ const {where,params}=predicate;
+ // Bound the cacheable snapshot; very large registers use the original
+ // indexed rank query instead of materializing an unbounded array.
+ const rows=db.rows('SELECT id'+where+' ORDER BY date DESC,id DESC LIMIT 6001',...params);
+ return rows.length>6000?null:rows.map(r=>r.id);
+}
+export function workspaceSalesRecordPosition(db,a,v,purchase,id){
+ const predicate=salesNavigationPredicate(db,a,v,purchase);if(!predicate)return undefined;
+ const {where,params}=predicate,current=db.rows('SELECT date,id'+where+' AND id=?',...params,id)[0];if(!current)return null;
  const before=' AND (date>? OR (date=? AND id>?))',after=' AND (date<? OR (date=? AND id<?))',args=[...params,current.date,current.date,current.id];
  const total=db.rows('SELECT COUNT(*) n'+where,...params)[0].n,position=db.rows('SELECT COUNT(*) n'+where+before,...args)[0].n+1,previous=db.rows('SELECT id'+where+before+' ORDER BY date ASC,id ASC LIMIT 1',...args)[0]?.id??null,next=db.rows('SELECT id'+where+after+' ORDER BY date DESC,id DESC LIMIT 1',...args)[0]?.id??null;
  return {position,total,previous,next};

@@ -1,0 +1,30 @@
+import assert from 'node:assert/strict';import {join,dirname} from 'node:path';import {fileURLToPath} from 'node:url';import {mkdtempSync,rmSync,readFileSync} from 'node:fs';import {tmpdir} from 'node:os';import {execFileSync} from 'node:child_process';import {Miniflare,convertV4MiniflareOptions} from 'miniflare';import {build} from 'esbuild';import {seedOwner} from './fixture-owner.mjs';
+const here=dirname(fileURLToPath(import.meta.url)),repo=join(here,'../../..'),app=join(repo,'portable/app'),root=mkdtempSync(join(tmpdir(),'next-nav-perf-'));let mf;
+try{
+ execFileSync(process.execPath,[join(app,'build.mjs')],{cwd:repo});const script=join(root,'worker.mjs');await build({entryPoints:[join(here,'navigation-performance-fixture.mjs')],bundle:true,format:'esm',platform:'browser',external:['cloudflare:workers'],outfile:script});
+ mf=new Miniflare({...convertV4MiniflareOptions({name:'navigation-perf',modules:true,script:readFileSync(script,'utf8'),compatibilityDate:'2026-12-31',durableObjects:{DEMO:{className:'DemoSession',useSQLite:true},GATE:{className:'DemoGate',useSQLite:true},DIRECTORY:{className:'WorkspaceDirectory',useSQLite:true},WORKSPACE:{className:'OperationalWorkspace',useSQLite:true}},bindings:{NEXT_APP_MODE:'workspace-development-v1'},assets:{directory:join(app,'dist'),binding:'ASSETS',run_worker_first:true,routerConfig:{has_user_worker:true},assetConfig:{html_handling:'none'}},cf:false}),resourcePersistencePath:join(root,'data')});
+ const auth=await seedOwner(mf,'navigationowner'),own=await auth.json(),ns=await mf.getDurableObjectNamespace('WORKSPACE'),stub=ns.get(ns.idFromName(own.tenant)),actor={tenant:own.tenant,role:'owner',login:'navigationowner'};
+ const fixture=async(path,v={})=>{const r=await stub.fetch('https://fixture/'+path,{method:'POST',body:JSON.stringify({actor,...v})});assert.ok(r.ok,await r.clone().text());return r.json();};
+ await fixture('scale-seed');for(let i=0;i<1005;i+=250){const count=Math.min(250,1005-i);assert.equal((await fixture('scale-batch',{start:i,count})).done,count);assert.equal((await fixture('navigation-seed',{start:i,count})).count,count);}await fixture('scale-finish');
+ const proof=await fixture('navigation-proof');assert.equal(proof.invoiceCount,1005);assert.equal(proof.tradeCount,1005);
+ const summary={};for(const [name,pair] of Object.entries(proof.summaries)){assert.deepEqual(pair.after.value,pair.before.value,name);const {value:v1,...before}=pair.before,{value:v2,...after}=pair.after;summary[name]={before,after,hits:pair.hits,misses:pair.misses};if(name!=='excludedBranch')assert.ok(after.rowsRead<before.rowsRead,name);}
+ console.log(JSON.stringify({invoiceCount:proof.invoiceCount,tradeCount:proof.tradeCount,summary}));
+ const cookie=auth.headers.get('set-cookie').split(';')[0],base='https://navigation.local',req=(p,v,c=cookie)=>mf.dispatchFetch(base+'/api/'+p,{method:v===undefined?'GET':'POST',headers:{Cookie:c,...(v===undefined?{}:{Origin:base,'Content-Type':'application/json'})},...(v===undefined?{}:{body:JSON.stringify(v)})}),api=async(p,v,c)=>{const r=await req(p,v,c);assert.ok(r.ok,await r.clone().text());return r.json();};
+ const q={kind:'Sales Invoice',status:'Open',query:'Customer',from:'2026-01-01',to:'2026-12-31',page:1},t={kind:'Quotation',query:'Customer',from:q.from,to:q.to,page:1};
+ const [id,next]=proof.invoiceIds,[quote,nextQuote]=proof.tradeIds;
+ const sales=(id,nav=q,c)=>(api('sales-detail',{id,navigation:nav},c)).then(r=>r.documents[0]);
+ const trade=(id,nav=t)=>(api('sales-trade-detail',{id,kind:'Quotation',navigation:nav})).then(r=>r.commercial[0]);
+ const a=await sales(id);assert.equal(a.recordPosition.position,1);assert.equal(a.recordPosition.next,next);
+ const before=await fixture('performance-cache');assert.equal((await req('commercial-preview/'+id)).status,200);assert.equal((await sales(next,{...q,page:2})).recordPosition.position,2);const warm=await fixture('performance-cache');assert.ok(warm.hits>before.hits,'preview preserves authorized navigation cache');
+ const x=await trade(quote);assert.equal(x.recordPosition.total,1005);assert.equal(x.recordPosition.next,nextQuote);const previous=await fixture('performance-cache');assert.equal((await req('commercial-preview/'+quote)).status,200);assert.equal((await trade(nextQuote,{...t,page:3})).recordPosition.position,2);assert.ok((await fixture('performance-cache')).hits>previous.hits);
+ // Fiscal mutation invalidates cached Open ranks; quote deletion does likewise.
+ await api('receipt',{requestId:'nav-settle',invoice:id,date:q.to,amountMinor:a.outstanding});assert.equal((await sales(id)).recordPosition,null);assert.equal((await sales(next)).recordPosition.position,1);
+ await api('trade',{kind:'Quotation',id:quote,lifecycle:'Cancel',expectedVersion:0,requestId:'nav-cancel'});assert.equal((await trade(quote)).recordPosition.total,1005);
+ await api('trade',{kind:'Quotation',id:quote,lifecycle:'Delete',expectedVersion:0,requestId:'nav-delete'});assert.equal((await trade(nextQuote)).recordPosition.total,1004);assert.equal((await trade(nextQuote)).recordPosition.position,1);
+ const foreign=(await seedOwner(mf,'navforeign')).headers.get('set-cookie').split(';')[0];assert.notEqual((await req('sales-detail',{id:next,navigation:q},foreign)).status,200);
+ // Uncommon Unicode deliberately uses the old NFKD matcher; the filter still
+ // distinguishes an accented name from unrelated customers.
+ await api('party',{code:'UNICODE',kind:'Customer',name:'Ångström',vat:'',city:''});const unicode=(await api('invoice',{requestId:'nav-unicode',kind:'Sales Invoice',date:q.to,party:'UNICODE',discount:'0',included:false,lines:[{item:'S',quantity:'1',unitPrice:'10'}]})).result.id;
+ assert.equal((await sales(unicode,{...q,query:'Ångström'})).recordPosition.total,1);assert.equal((await sales(next,{...q,query:'Ångström'})).recordPosition,null);
+ console.log('PASS: 2,010 actual records, exact filtered ranks, native SQLite read counts, cache survives preview, receipt and quote deletion invalidate, tenant and Unicode isolation');
+}finally{await mf?.dispose();rmSync(root,{recursive:true,force:true});}

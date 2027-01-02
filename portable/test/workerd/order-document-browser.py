@@ -7,7 +7,7 @@ with sync_playwright() as p:
  page.locator('.modulegrid [data-view=sales]').click();page.locator('[data-stage=salesOrders]').click();expect(page.get_by_role('heading',name='أوامر البيع',exact=True)).to_be_visible()
  # The first visible sorted order proves cross-record nav; filter by exact
  # document ID to open the selected order, which is not on the first page.
- page.locator('input[type=search]').last.fill(order);page.get_by_role('button',name=order,exact=True).click()
+ page.locator('.sales-filters input[type=search]').fill(order);page.get_by_role('button',name=order,exact=True).click()
  expect(page.locator('.order-document-fields')).to_contain_text('Invoice address test')
  expect(page.locator('.order-document-fields')).to_contain_text('Delivery address test')
  expect(page.locator('.record-position')).to_have_text('‹1 / 1›')
@@ -16,7 +16,7 @@ with sync_playwright() as p:
  page.locator('#language-toggle').click()
  # Return to list, clear prior filter and find the measured order.
  page.get_by_role('button',name='رجوع',exact=True).click()
- page.locator('input[type=search]').last.fill(os.environ['NEXT_RENTAL']);page.get_by_role('button',name=os.environ['NEXT_RENTAL'],exact=True).click()
+ page.locator('.sales-filters input[type=search]').fill(os.environ['NEXT_RENTAL']);page.get_by_role('button',name=os.environ['NEXT_RENTAL'],exact=True).click()
  charge=page.locator('.monthly-charge-box');expect(charge).to_be_visible()
  f=charge.locator('xpath=ancestor::form');f.locator('[name=hours0]').fill('2');f.locator('[name=periodFrom]').fill(os.environ['NEXT_FROM']);f.locator('[name=periodTo]').fill(os.environ['NEXT_FROM']);f.locator('[name=reference]').fill('JAN timesheet');f.locator('[name=customerTimesheetEvidence]').set_input_files({'name':'customer-timesheet.xlsx','mimeType':'application/octet-stream','buffer':b'actual synthetic customer hours'})
  charge.get_by_role('button',name='إضافة مبلغ قابل للفوترة').click();charge.locator('input[name^=chargeSearch]').fill('Diesel transport');expect(charge.locator('select option',has_text='Diesel transport')).to_have_count(1);charge.locator('select').select_option('D');charge.locator('input[name^=chargeAmount]').fill('125');charge.locator('input[name^=chargeReference]').fill('CUSTOMER-DIESEL');
@@ -25,9 +25,12 @@ with sync_playwright() as p:
 
  page.screenshot(path='/tmp/next-order-charge-posted.png',full_page=True)
  # Open a record in the entire filtered register, then navigate to its actual neighbor.
- page.locator('#language-toggle').click();page.get_by_role('button',name='رجوع',exact=True).click();page.locator('input[type=search]').last.fill('Customer');page.get_by_role('button',name=os.environ['NEXT_RENTAL'],exact=True).click()
- expect(page.locator('.record-position')).to_have_text('‹1 / 81›');page.get_by_role('button',name='السجل التالي في النتائج').click();expect(page.locator('.record-position')).to_have_text('‹2 / 81›')
+ page.locator('#language-toggle').click();page.get_by_role('button',name='رجوع',exact=True).click();page.locator('.sales-filters input[type=search]').fill('Customer');expect(page.locator('.pagination')).to_contain_text('81');page.get_by_role('button',name=os.environ['NEXT_RENTAL'],exact=True).click()
+ expect(page.locator('.record-position')).to_have_text('‹1 / 81›');expect(page.frame_locator('.document-preview-area iframe').locator('body')).to_contain_text(os.environ['NEXT_RENTAL'])
+ requests=[];page.on('request',lambda r:requests.append(r.url))
+ page.get_by_role('button',name='السجل التالي في النتائج').click();expect(page.locator('.record-position')).to_have_text('‹2 / 81›')
  page.get_by_role('button',name='السجل السابق في النتائج').click();expect(page.locator('.record-position')).to_have_text('‹1 / 81›')
+ assert sum(u.endswith('/api/sales-trade-detail') for u in requests)==2,requests;assert not any(u.endswith('/api/sales-trade-list') for u in requests),requests
  for width in [320,390]:
   page.set_viewport_size({'width':width,'height':844});page.evaluate('window.scrollTo(0,0)')
   docid=page.locator('.document-context-id');expect(docid).to_have_text(os.environ['NEXT_RENTAL']);assert docid.evaluate('(el)=>el.getBoundingClientRect().height<45')
