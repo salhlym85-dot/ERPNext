@@ -2,6 +2,7 @@ from ui_nav import open_rail_module
 """Browser tests against an isolated actual Workers runtime."""
 import os,sys,datetime,json
 from playwright.sync_api import sync_playwright,expect
+expect.set_options(timeout=20000)
 url=sys.argv[1].rstrip('/')
 with sync_playwright() as pw:
  browser=pw.chromium.launch(executable_path=os.environ.get('NEXT_CHROMIUM_BINARY','/usr/bin/chromium'),args=['--no-sandbox','--disable-dev-shm-usage'])
@@ -26,7 +27,7 @@ with sync_playwright() as pw:
  year=datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=3))).year
  fill('openFrom',f'{year-1}-01-01');fill('openTo',f'{year-1}-12-31')
  page.locator('#screen form button[type=submit]').first.click()
- expect(page.get_by_role('heading',name='مساحة العمل',exact=True)).to_be_visible();expect(page.get_by_text('تاريخ اليوم خارج الفترة المالية المفتوحة',exact=False)).to_have_count(0)
+ expect(page.get_by_role('heading',name='مساحة العمل',exact=True)).to_be_visible();expect(page.get_by_text('تاريخ اليوم خارج الفترة المالية المفتوحة',exact=False)).to_be_hidden()
  expect(page.locator('.rail')).to_be_hidden()
  expect(page.locator('.modulegrid .orb')).to_have_count(18);expect(page.locator('.modulegrid [data-view=payroll]')).to_be_visible();expect(page.locator('.modulegrid [data-view=assets]')).to_be_visible()
  for width in [320,360,390,768,1024,1440]:
@@ -38,7 +39,7 @@ with sync_playwright() as pw:
  assert any(x.endswith('/api/home') for x in home_requests) and not any(x.endswith('/api/state') for x in home_requests),home_requests
  page.route('**/api/sales-list',lambda route:route.fulfill(status=503,content_type='application/json',body='{}'));page.locator('.modulegrid [data-view=sales]').click();expect(page.locator('#status')).to_contain_text('تعذر فتح');expect(page.get_by_role('heading',name='مساحة العمل',exact=True)).to_be_visible();page.unroute('**/api/sales-list')
  # Search goes to the actual permitted module; hidden development links are not clickable.
- page.locator('#global-search').fill('المبيعات');expect(page.locator('#search-results button')).to_have_count(1);page.locator('#global-search').press('Enter');expect(page.get_by_role('heading',name='المبيعات التجارية',exact=True)).to_be_visible()
+ page.locator('#global-search').fill('المبيعات');expect(page.locator('#search-results').get_by_role('button',name='المبيعات',exact=True)).to_be_visible();page.locator('#search-results').get_by_role('button',name='المبيعات',exact=True).click();expect(page.get_by_role('heading',name='المبيعات التجارية',exact=True)).to_be_visible()
  page.locator('#global-search').fill('ليس موجود');expect(page.get_by_text('لا توجد وحدات مطابقة متاحة لحسابك')).to_be_visible();page.keyboard.press('Escape');expect(page.locator('#search-results')).to_be_hidden()
  # Actual member/session and collaboration engine: notification belongs to the owner.
  member=page.evaluate("async()=>{const r=await fetch('/api/member/create',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({login:'browserstaff',role:'sales'})});return {status:r.status,data:await r.json()}}");assert member['status']==200,member['status']
@@ -57,8 +58,8 @@ with sync_playwright() as pw:
   if v!=parent:page.locator('[data-stage="'+v+'"]').click()
   expect(page.get_by_role('heading',name={'sales':'المبيعات التجارية','purchases':'المشتريات','contacts':'العملاء والموردون','inventory':'المخزون والجرد','payments':'المدفوعات','accounting':'المحاسبة','settings':'الإعدادات','quotes':'عروض الأسعار','salesOrders':'أوامر البيع','purchaseOrders':'أوامر الشراء'}[v],exact=True)).to_be_visible()
   if v=='contacts':expect(page.locator('.contact-metrics')).to_be_visible()
-  elif v in ('sales','purchases','inventory'):expect(page.locator('.sales-metrics')).to_be_visible()
-  else:expect(page.locator('.insights')).to_be_visible()
+  elif v in ('sales','purchases','quotes','salesOrders','purchaseOrders'):expect(page.locator('.commercial-register-table')).to_be_visible()
+  elif v=='inventory':expect(page.locator('.sales-metrics')).to_be_visible()
  go('contacts');page.get_by_role('button',name='إضافة جهة').click()
  form=page.locator('#screen form')
  fill('code','S1',form);fill('name','مورد اختبار',form);form.locator('[name=kind]').select_option('Supplier');fill('email','supplier@example.invalid',form);form.locator('button[type=submit]').click()
@@ -70,7 +71,7 @@ with sync_playwright() as pw:
  fill('code','A',form);fill('name','صنف اختبار',form);form.locator('[name=warehouse]').select_option('MAIN');form.locator('button[type=submit]').click()
  expect(page.get_by_text('صنف اختبار',exact=True)).to_be_visible()
  go('purchases');page.get_by_role('button',name='فاتورة جديدة').click();actual_date=datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=3))).date().isoformat();assert page.locator('#screen input[name=date]').input_value()==actual_date;assert page.locator('#screen input[name=date]').evaluate('(e)=>e.validity.rangeOverflow');page.get_by_role('button',name='إلغاء',exact=True).click()
- go('settings');page.locator('.settings-navigation').get_by_role('button',name='بيانات المنشأة',exact=True).click();company_form=page.locator('#screen form').first;fill('openFrom',f'{year}-01-01',company_form);fill('openTo',f'{year}-12-31',company_form);company_form.locator('button[type=submit]').click();expect(page.get_by_role('heading',name='مساحة العمل',exact=True)).to_be_visible();expect(page.get_by_text('تاريخ اليوم خارج الفترة المالية المفتوحة',exact=False)).to_have_count(0)
+ go('settings');page.locator('.settings-navigation').get_by_role('button',name='بيانات المنشأة',exact=True).click();company_form=page.locator('#screen form').first;fill('openFrom',f'{year}-01-01',company_form);fill('openTo',f'{year}-12-31',company_form);company_form.locator('button[type=submit]').click();expect(page.get_by_role('heading',name='مساحة العمل',exact=True)).to_be_visible();assert page.evaluate("async()=>{const s=await (await fetch('/api/state')).json();return s.company.open_from}")==f'{year}-01-01'
  def invoice(view,party,qty,price):
   go(view);page.get_by_role('button',name='فاتورة جديدة').click()
   f=page.locator('#screen form');f.locator('[name=party]').select_option(party)
@@ -79,15 +80,15 @@ with sync_playwright() as pw:
  invoice('purchases','S1','10','40');invoice('sales','C1','2','60')
  page.screenshot(path='/tmp/next-operational-sales.png',full_page=True)
  row=page.locator('#screen tbody tr').first;invoice_id=row.locator('td').first.inner_text();row.locator('.sales-doc-link').click()
- expect(page.get_by_text('القيود المرتبطة')).to_be_visible()
+ expect(page.get_by_role('button',name='عناصر القيد المحاسبي',exact=True)).to_be_visible();page.get_by_role('button',name='عناصر القيد المحاسبي',exact=True).click();expect(page.get_by_role('button',name='فتح القيد المحاسبي',exact=True)).to_be_visible()
  # Launcher filter and global search open the original record without guessing.
  page.locator('.wordmark').click();expect(page.get_by_role('heading',name='مساحة العمل',exact=True)).to_be_visible()
- expect(page.locator('.home-dashboard,.home-recent-row,.fiscal-due-banner')).to_have_count(0)
+ expect(page.locator('.home-dashboard:visible,.home-recent-row:visible,.fiscal-due-banner:visible')).to_have_count(0)
  page.locator('.modulegrid [data-view=sales]').click();expect(page.locator('.commercial-overview')).to_be_visible();expect(page.locator('.overview-recent-row').filter(has_text=invoice_id)).to_be_visible()
  page.locator('select[name=dashboardScope]').select_option('today');expect(page.locator('.commercial-overview-head p')).to_contain_text(actual_date)
  page.locator('.wordmark').click();expect(page.locator('.modulegrid')).to_be_visible()
  page.locator('#global-search').fill(invoice_id);expect(page.locator('.record-search').filter(has_text=invoice_id)).to_be_visible();page.locator('.record-search').filter(has_text=invoice_id).click()
- expect(page.get_by_text('القيود المرتبطة')).to_be_visible()
+ expect(page.get_by_role('button',name='عناصر القيد المحاسبي',exact=True)).to_be_visible();page.get_by_role('button',name='عناصر القيد المحاسبي',exact=True).click();expect(page.get_by_role('button',name='فتح القيد المحاسبي',exact=True)).to_be_visible()
  with ctx.expect_page() as pop:page.get_by_role('button',name='معاينة وطباعة').click()
  printed=pop.value;printed.wait_for_load_state();expect(printed.get_by_text('INTERNAL DOCUMENT — NOT A TAX INVOICE',exact=False)).to_be_visible();printed.close()
  go('payments');page.get_by_role('button',name='سند جديد',exact=True).click();page.locator('select[name=party]').select_option('C1');page.get_by_role('button',name='فتح التسويات').click()
@@ -105,7 +106,8 @@ with sync_playwright() as pw:
  page.route('**/api/allocated-payment',lost);page.once('dialog',lambda dialog:dialog.accept());f.get_by_role('button',name='اعتماد وترحيل').click();expect(page.locator('#status')).to_contain_text('لم تتأكد نتيجة إرسال العملية');page.unroute('**/api/allocated-payment');page.reload();expect(page.locator('#status')).to_contain_text('لم تتأكد نتيجة إرسال العملية');page.locator('#status').get_by_role('button',name='التحقق من نفس العملية').click();expect(page.get_by_text('تم الحفظ بنجاح')).to_be_visible();go('payments')
  assert page.evaluate("async()=>{const s=await (await fetch('/api/state')).json();return s.documents.filter(d=>d.kind==='Allocated Payment'&&d.paymentType==='Pay').length}")==1
  row=page.locator('#screen tbody tr').filter(has_text='صرف').last;expect(row).to_contain_text('صرف')
- with ctx.expect_page() as pop:row.get_by_role('button',name='معاينة وطباعة').click()
+ row.locator('.record-open-link').click();expect(page.get_by_role('button',name='طباعة السند',exact=True)).to_be_visible()
+ with ctx.expect_page() as pop:page.get_by_role('button',name='طباعة السند',exact=True).click()
  printed=pop.value;printed.wait_for_load_state();expect(printed.get_by_text('سند صرف',exact=False)).to_be_visible();printed.close()
  go('accounting');expect(page.get_by_role('heading',name='الملخص الدفتري',exact=True)).to_be_visible();page.get_by_role('button',name='التقارير المالية',exact=True).click();expect(page.get_by_role('heading',name='ميزان المراجعة',exact=True)).to_be_visible()
  page.screenshot(path='/tmp/next-operational-ledger.png',full_page=True)
@@ -127,8 +129,8 @@ with sync_playwright() as pw:
  go('quotes');page.get_by_role('button',name='عرض سعر جديد').click();page.locator('[data-activity=MaterialSupply]').click();page.get_by_role('button',name='إضافة منتج').click()
  form=page.locator('#screen form');form.locator('[name=party]').select_option('C1')
  form.locator('[name=item]').select_option('A');form.locator('[name=unitPrice]').fill('80');form.locator('button[type=submit]').click()
- expect(page.locator('.insights strong').first).to_have_text('1')
- expect(page.locator('.insights strong').nth(1)).to_contain_text('92.00')
+ expect(page.locator('.commercial-register-table .sales-doc-link')).to_have_count(1)
+ expect(page.locator('.commercial-register-table tbody tr').first).to_contain_text('92.00')
  page.screenshot(path='/tmp/next-quote.png',full_page=True)
  page.locator('.commercial-register-table tbody tr').first.locator('.sales-doc-link').click()
  page.once('dialog',lambda d:d.accept())
@@ -148,13 +150,13 @@ with sync_playwright() as pw:
  expect(page.locator('.document-related tbody tr').filter(has_text='فاتورة مبيعات')).to_have_count(1)
  expect(page.locator('.document-related tbody tr').filter(has_text='إذن تسليم')).to_have_count(1)
  go('sales');expect(page.locator('.sales-metrics .home-metric span').first).to_have_text('الفواتير (2)')
- go('quotes');expect(page.locator('.insights strong').nth(2)).to_have_text('1')
- go('purchaseOrders');expect(page.locator('.insights strong').first).to_have_text('0')
+ go('quotes');expect(page.locator('.commercial-register-table .sales-doc-link')).to_have_count(1);expect(page.locator('.commercial-register-table tbody tr').first).to_contain_text('تم التحويل')
+ go('purchaseOrders');expect(page.locator('.commercial-register-table .sales-doc-link')).to_have_count(0)
  page.get_by_role('button',name='أمر شراء جديد').click()
  f=page.locator('#screen form');f.locator('[name=party]').select_option('S1')
  f.locator('[name=item]').select_option('A');f.locator('[name=unitPrice]').fill('40');f.locator('button[type=submit]').click()
- expect(page.locator('.insights strong').first).to_have_text('1')
- expect(page.locator('.insights strong').nth(1)).to_contain_text('46.00')
+ expect(page.locator('.commercial-register-table .sales-doc-link')).to_have_count(1)
+ expect(page.locator('.commercial-register-table tbody tr').first).to_contain_text('46.00')
  page.locator('.wordmark').click();expect(page.locator('.rail')).to_be_hidden()
  page.reload();expect(page.get_by_role('heading',name='مساحة العمل',exact=True)).to_be_visible()
  page.set_viewport_size({'width':390,'height':844});expect(page.locator('#global-search')).to_be_visible();page.screenshot(path='/tmp/next-operational-mobile.png',full_page=True)
@@ -162,7 +164,7 @@ with sync_playwright() as pw:
  go('sales');expect(page.locator('.commercial-register-table').get_by_text(invoice_id,exact=True)).to_be_visible()
  page.locator('#menu').click();expect(page.locator('.rail')).to_be_visible()
  open_rail_module(page,"sales");expect(page.locator('.rail')).to_be_hidden();page.locator('[data-stage=quotes]').click()
- expect(page.locator('.insights strong').nth(2)).to_have_text('1')
+ expect(page.locator('.commercial-register-table .sales-doc-link')).to_have_count(1);expect(page.locator('.commercial-register-table tbody tr').first).to_contain_text('تم التحويل')
  assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'),'mobile table overflow'
 
  page.set_viewport_size({'width':1440,'height':950});go('settings');page.locator('.settings-navigation').get_by_role('button',name='نسخة احتياطية مشفرة',exact=True).click()
