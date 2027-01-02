@@ -7,7 +7,7 @@ with sync_playwright() as p:
  page=ctx.new_page();errors=[];page.on('pageerror',lambda e:errors.append(str(e)))
  page.goto(url+'/login');page.locator('#login').fill('allocatedowner');page.locator('#key').fill(os.environ['NEXT_ALLOCATED_KEY']);page.locator('#auth-submit').click();page.wait_for_url('**/desk')
  page.locator('.modulegrid [data-view=sales]').click();page.locator('[data-stage=salesOrders]').click();expect(page.get_by_role('heading',name='أوامر البيع',exact=True)).to_be_visible()
- page.locator('#screen tbody tr').filter(has_text=os.environ['NEXT_ALLOCATED_ORDER']).get_by_role('button',name='فتح').click()
+ page.locator('#screen tbody tr').filter(has_text=os.environ['NEXT_ALLOCATED_ORDER']).locator('.sales-doc-link').click()
  physical=page.locator('.workspace-panel').filter(has=page.get_by_role('heading',name='تنفيذ أمر البيع',exact=True))
  deliver=physical.locator('form').filter(has=page.get_by_role('button',name='ترحيل إذن تسليم جزئي'))
  deliver.locator('input[name=date]').fill('2026-12-31');deliver.locator('input[name=qty0]').fill('1')

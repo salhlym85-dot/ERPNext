@@ -27,7 +27,7 @@ with sync_playwright() as p:
  page.get_by_role('button',name='رجوع',exact=True).click()
  # Search references include the original invoice ID and new credit note.
  page.get_by_role('searchbox',name='بحث برقم المستند، المورد أو مرجع الفاتورة').fill(id)
- row=page.locator('#screen tbody tr').filter(has_text='إشعار دائن من المورد');expect(row).to_have_count(1);row.get_by_role('button',name='فتح',exact=True).click()
+ row=page.locator('#screen tbody tr').filter(has_text='إشعار دائن من المورد');expect(row).to_have_count(1);row.locator('.sales-doc-link').click()
  expect(page.get_by_text('تعديل قيمة الشراء دون تغيير الكميات؛ وُزعت الفروق على المخزون المتبقي والتكلفة المنصرفة وفق المصدر الفعلي.',exact=True)).to_be_visible()
  with ctx.expect_page() as pop:page.get_by_role('button',name='معاينة وطباعة',exact=True).click()
  note=pop.value;note.wait_for_load_state();expect(note.get_by_text('Purchase cost adjustment without a quantity change.',exact=False)).to_be_visible();note.pdf(path='/tmp/next-purchase-stock-credit.pdf',prefer_css_page_size=True);note.close()

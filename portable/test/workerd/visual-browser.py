@@ -26,7 +26,7 @@ with sync_playwright() as pw:
     assert all(c['left']>=-1 and c['right']<=width+1 and c['height']>=40 for c in f['controls']),(name,width,f)
    result['filterForms']=filters
   if os.getenv('NEXT_TOUCH_PROOF') and width<=760:
-   buttons=page.evaluate("""()=>[...document.querySelectorAll('.wordmark,.commercial-register-table tbody button,.document-related button,.commercial-quick-preview button,.document-preview-toolbar>button,.document-preview-head>button')].filter(b=>b.getClientRects().length&&!b.disabled).map(b=>({name:b.innerText.trim()||b.getAttribute('aria-label'),width:b.getBoundingClientRect().width,height:b.getBoundingClientRect().height,toolbar:b.matches('.document-preview-toolbar>button,.document-preview-head>button')}))""")
+   buttons=page.evaluate("""()=>[...document.querySelectorAll('.wordmark,.commercial-register-table tbody button,.document-related button,.document-preview-toolbar>button,.document-preview-head>button')].filter(b=>b.getClientRects().length&&!b.disabled).map(b=>({name:b.innerText.trim()||b.getAttribute('aria-label'),width:b.getBoundingClientRect().width,height:b.getBoundingClientRect().height,toolbar:b.matches('.document-preview-toolbar>button,.document-preview-head>button')}))""")
    assert all(b['height']>=39 and (not b['toolbar'] or (b['width']>=43 and b['height']>=43)) for b in buttons),(name,width,buttons)
    result['touchTargets']=buttons
    compact=page.evaluate("""()=>[...document.querySelectorAll('.commercial-register-table td .actions .btn')].filter(b=>b.getClientRects().length).map(b=>({name:b.innerText.trim(),height:b.getBoundingClientRect().height,clipped:b.scrollWidth>b.clientWidth+1}))""")
@@ -59,12 +59,12 @@ with sync_playwright() as pw:
  payment_row=page.locator('#screen tbody tr').filter(has_text='سند قبض').first
  if payment_row.count()==0:payment_row=page.locator('#screen tbody tr').filter(has_text='سند').first
  payid=payment_row.locator('td').first.inner_text();payment_row.get_by_role('button',name='فتح',exact=True).click();expect(page.get_by_role('heading',name='تفاصيل السند · '+payid,exact=True)).to_be_visible()
- go('sales');page.locator('#screen tbody tr').first.get_by_role('button',name='فتح',exact=True).click();expect(page.get_by_role('heading',name=invoice_id,exact=True)).to_be_visible()
+ go('sales');page.locator('#screen tbody tr').first.locator('.sales-doc-link').click();expect(page.get_by_role('heading',name=invoice_id,exact=True)).to_be_visible()
  related=page.locator('.document-related');payrow=related.get_by_role('row').filter(has_text=payid);expect(payrow).to_have_count(1)
  payrow.locator('[data-preview-record]').click();expect(page.locator('.document-preview-name')).to_have_text(payid)
  expect(page.locator('.document-workbench')).to_have_attribute('data-document-id',invoice_id)
- payrow.locator('.record-open-link').click();expect(page.get_by_role('heading',name='تفاصيل السند · '+payid,exact=True)).to_be_visible()
- go('sales');page.locator('#screen tbody tr').first.get_by_role('button',name='فتح',exact=True).click();expect(page.get_by_role('heading',name=invoice_id,exact=True)).to_be_visible()
+ payrow.get_by_role('button',name='فتح',exact=True).click();expect(page.get_by_role('heading',name='تفاصيل السند · '+payid,exact=True)).to_be_visible()
+ go('sales');page.locator('#screen tbody tr').first.locator('.sales-doc-link').click();expect(page.get_by_role('heading',name=invoice_id,exact=True)).to_be_visible()
  for w in [1440,390,320]:capture('sales-detail',w)
  if os.getenv('NEXT_TOUCH_PROOF'):
   # Real mobile preview actions, not only target dimensions.
@@ -76,11 +76,9 @@ with sync_playwright() as pw:
   toolbar.get_by_role('button',name='إغلاق التوسيع',exact=True).click();expect(side).not_to_have_class(re.compile(r'preview-expanded'))
   toolbar.get_by_role('button',name='ملاءمة',exact=True).click();expect(area).to_have_attribute('data-zoom','100')
   go('sales');page.set_viewport_size({'width':320,'height':844})
-  quick=page.locator('.commercial-quick-preview');expect(quick).to_be_visible();quick.get_by_role('button',name='إغلاق المعاينة',exact=True).click();expect(quick).to_be_hidden()
-  page.get_by_role('button',name='إظهار المعاينة',exact=True).click();expect(quick).to_be_visible()
-  quick.get_by_role('button',name='معاينة المستند',exact=True).click();expect(quick.locator('iframe')).to_be_visible()
-  quick.get_by_role('button',name='فتح السجل',exact=True).click();expect(page.get_by_role('heading',name=invoice_id,exact=True)).to_be_visible()
-  print('PASS: 320px actual preview zoom, expansion, close, reopen and linked record navigation',flush=True)
+  expect(page.locator('.commercial-quick-preview')).to_have_count(0)
+  row=page.locator('.commercial-register-table tbody tr').first;expect(row.locator('button')).to_have_count(1);row.locator('td').nth(3).click();expect(page.get_by_role('heading',name=invoice_id,exact=True)).to_be_visible();expect(page.locator('.document-preview-area iframe')).to_be_visible()
+  print('PASS: 320px actual preview zoom, expansion, row opening and linked record navigation',flush=True)
  page.set_viewport_size({'width':1440,'height':900});go('sales');page.get_by_role('button',name='فاتورة جديدة').click()
  for w in [1440,390,320]:capture('sales-form',w)
  for width in [390,320]:
@@ -92,7 +90,7 @@ with sync_playwright() as pw:
  assert page.locator('.invoice-line-table input[name=quantity]').get_attribute('aria-label')
  # A restricted sales user must never see the new accounting link or payment links merely because a related document exists.
  staffctx=browser.new_context(ignore_https_errors=True,viewport={'width':390,'height':844});staff=staffctx.new_page();staff.goto(url+'/login');staff.locator('#login').fill('visualstaff');staff.locator('#key').fill(os.environ['NEXT_VISUAL_STAFF']);staff.locator('#auth-submit').click();staff.wait_for_url('**/desk');expect(staff.locator('.modulegrid [data-view=sales]')).to_be_visible();expect(staff.locator('.modulegrid [data-view=accounting]')).to_have_count(0)
- staff.locator('.modulegrid [data-view=sales]').click();staff.locator('[data-stage=sales]').click();staff.locator('#screen tbody tr').first.get_by_role('button',name='فتح',exact=True).click();expect(staff.get_by_role('heading',name=invoice_id,exact=True)).to_be_visible();expect(staff.get_by_role('button',name='فتح القيد المحاسبي')).to_have_count(0)
+ staff.locator('.modulegrid [data-view=sales]').click();staff.locator('[data-stage=sales]').click();staff.locator('#screen tbody tr').first.locator('.sales-doc-link').click();expect(staff.get_by_role('heading',name=invoice_id,exact=True)).to_be_visible();expect(staff.get_by_role('button',name='فتح القيد المحاسبي')).to_have_count(0)
  assert staff.evaluate("async id=>(await fetch('/api/accounting-detail',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({source:'P',id})})).status",invoice_id)==403
  staffctx.close()
  (out/'metrics.json').write_text(json.dumps({'screens':metrics,'errors':errors},ensure_ascii=False,indent=2))

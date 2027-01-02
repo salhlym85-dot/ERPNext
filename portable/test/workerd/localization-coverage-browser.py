@@ -62,7 +62,7 @@ with sync_playwright() as pw:
  # Open seeded fiscal and commercial records, audit actual workbench and
  # verify switching language never reissues or alters the displayed identity.
  for v in ('quotes','sales','purchases'):
-  go(v);page.locator('.commercial-quick-actions').get_by_role('button',name='Open record').click();expect(page.locator('.document-workbench')).to_be_visible()
+  go(v);page.locator('.sales-doc-link').first.click();expect(page.locator('.document-workbench')).to_be_visible()
   record=page.locator('.document-context-id').inner_text();expect(page.locator('.document-context-id')).to_have_text(record);capture(v+'/record')
   page.locator('#language-toggle').click();expect(page.locator('html')).to_have_attribute('dir','rtl');expect(page.locator('.document-context-id')).to_have_text(record);expect(page.locator('.document-progress')).to_be_visible()
   page.locator('#language-toggle').click();expect(page.locator('html')).to_have_attribute('dir','ltr');expect(page.locator('.document-context-id')).to_have_text(record)

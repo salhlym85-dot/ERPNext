@@ -1,5 +1,6 @@
 // Authored Arabic UI message keys and English presentation only. No tenant data; server print payloads untouched.
 export const uiCatalog=Object.freeze({
+  "ملخص النتائج": "Results summary",
   " (لا توجد قيود مقارنة)": " (No comparative entries)",
   " (موقوفة)": " (Inactive)",
   " + بدلات ": " + allowances ",

@@ -75,10 +75,10 @@ with sync_playwright() as pw:
   go(view);page.get_by_role('button',name='فاتورة جديدة').click()
   f=page.locator('#screen form');f.locator('[name=party]').select_option(party)
   f.locator('[name=item]').select_option('A');f.locator('[name=quantity]').fill(qty);f.locator('[name=unitPrice]').fill(price)
-  f.locator('button[type=submit]').click();expect(page.get_by_role('button',name='فتح',exact=True)).to_be_visible()
+  f.locator('button[type=submit]').click();expect(page.locator('.commercial-register-table .sales-doc-link').first).to_be_visible()
  invoice('purchases','S1','10','40');invoice('sales','C1','2','60')
  page.screenshot(path='/tmp/next-operational-sales.png',full_page=True)
- row=page.locator('#screen tbody tr').first;invoice_id=row.locator('td').first.inner_text();row.get_by_role('button',name='فتح').click()
+ row=page.locator('#screen tbody tr').first;invoice_id=row.locator('td').first.inner_text();row.locator('.sales-doc-link').click()
  expect(page.get_by_text('القيود المرتبطة')).to_be_visible()
  # Launcher filter and global search open the original record without guessing.
  page.locator('.wordmark').click();expect(page.get_by_role('heading',name='مساحة العمل',exact=True)).to_be_visible()
@@ -90,7 +90,7 @@ with sync_playwright() as pw:
  expect(page.get_by_text('القيود المرتبطة')).to_be_visible()
  with ctx.expect_page() as pop:page.get_by_role('button',name='معاينة وطباعة').click()
  printed=pop.value;printed.wait_for_load_state();expect(printed.get_by_text('INTERNAL DOCUMENT — NOT A TAX INVOICE',exact=False)).to_be_visible();printed.close()
- go('payments');page.get_by_role('button',name='قبض وصرف وتسوية',exact=True).click();page.locator('select[name=party]').select_option('C1');page.get_by_role('button',name='فتح التسويات').click()
+ go('payments');page.get_by_role('button',name='سند جديد',exact=True).click();page.locator('select[name=party]').select_option('C1');page.get_by_role('button',name='فتح التسويات').click()
  f=page.locator('.payment-operation');f.locator('select[name=account]').select_option('1102');f.get_by_role('textbox',name='المبلغ المخصص '+invoice_id,exact=True).fill('50')
  # Reproduce an actual committed receipt with a deliberately failed view refresh.
  before=page.evaluate("async id=>(await (await fetch('/api/state')).json()).documents.find(d=>d.id===id).outstanding",invoice_id)
@@ -189,7 +189,7 @@ with sync_playwright() as pw:
  for field_review in period.locator('.fiscal-period-detail input[name^=evidence_]').all():field_review.fill('FIXTURE-EVIDENCE')
  period.locator('.fiscal-period-detail select[name=reportingFramework]').select_option('SA_IFRS_SME');assert period.locator('.fiscal-period-detail form').evaluate('(f)=>f.checkValidity()');page.once('dialog',lambda dialog:dialog.accept());forbidden.click();expect(period.get_by_text('مقفلة محاسبيًا',exact=True)).to_be_visible()
  currentrow=period.locator('tbody tr').filter(has_text=f'FY-{year}-01-01');currentrow.get_by_role('button',name='الأرصدة').click();expect(period.get_by_role('heading',name='الأرصدة الفعلية',exact=False)).to_be_visible();opening=page.evaluate("async id=>(await (await fetch('/api/fiscal-balance',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({period:id})})).json()).rows.find(r=>r.account.startsWith('3200')).openingCredit",f'FY-{year}-01-01');assert opening==10000
- go('payments');page.get_by_role('button',name='قبض وصرف وتسوية',exact=True).click();page.locator('select[name=party]').select_option('C');page.get_by_role('button',name='فتح التسويات').click();receipt=page.locator('.payment-operation');receipt.locator('select[name=account]').select_option('1102');assert receipt.locator('[name=date]').input_value()==datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=3))).date().isoformat();receipt.get_by_role('textbox',name='المبلغ المخصص '+sample,exact=True).fill('5');page.once('dialog',lambda dialog:dialog.accept());receipt.get_by_role('button',name='اعتماد وترحيل').click();expect(page.get_by_text('تم الحفظ بنجاح')).to_be_visible();assert page.evaluate("async id=>(await (await fetch('/api/state')).json()).documents.find(d=>d.id===id).outstanding",sample)==11000
+ go('payments');page.get_by_role('button',name='سند جديد',exact=True).click();page.locator('select[name=party]').select_option('C');page.get_by_role('button',name='فتح التسويات').click();receipt=page.locator('.payment-operation');receipt.locator('select[name=account]').select_option('1102');assert receipt.locator('[name=date]').input_value()==datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=3))).date().isoformat();receipt.get_by_role('textbox',name='المبلغ المخصص '+sample,exact=True).fill('5');page.once('dialog',lambda dialog:dialog.accept());receipt.get_by_role('button',name='اعتماد وترحيل').click();expect(page.get_by_text('تم الحفظ بنجاح')).to_be_visible();assert page.evaluate("async id=>(await (await fetch('/api/state')).json()).documents.find(d=>d.id===id).outstanding",sample)==11000
  page.set_viewport_size({'width':390,'height':844});go('settings');expect(period.get_by_text('مقفلة محاسبيًا',exact=True)).to_be_visible();assert page.evaluate('document.documentElement.scrollWidth<=innerWidth');page.screenshot(path='/tmp/next-fiscal-mobile.png',full_page=True)
  # Actual v33 closed-year encrypted export, staged browser restore and period lock.
  page.set_viewport_size({'width':1440,'height':950});page.locator('.settings-navigation').get_by_role('button',name='نسخة احتياطية مشفرة',exact=True).click();backup=page.locator('.workspace-panel').filter(has=page.get_by_role('heading',name='نسخة احتياطية مشفرة'));fill('passphrase',phrase,backup);fill('repeat',phrase,backup)
