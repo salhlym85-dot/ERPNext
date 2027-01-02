@@ -1324,3 +1324,16 @@ html[dir=ltr] .record-activity .event-en { display:inline }
   #screen .accounting-filters .workspace-filter-form:has(>button:nth-child(4))>label:nth-child(3):has(input[name=query]) { grid-column:span 3 }
   #screen .accounting-filters .workspace-filter-form:has(>label:nth-child(3) input[name=query])>button:nth-child(4) { grid-column:4; padding-inline:5px }
 }
+
+/* Keep actionable validation beside the submitted form, including long records. */
+#screen .operation-feedback {
+  grid-column:1/-1; flex:1 0 100%; min-width:0; max-width:100%;
+  margin:0 0 8px; padding:9px 13px; background:#fff5ed; color:#672d1e;
+  border:1px solid #e8bdab; border-inline-start:4px solid #a33e24;
+  border-radius:7px; font-size:13px; line-height:1.65; overflow-wrap:anywhere;
+  scroll-margin-top:calc(var(--bar) + 14px)
+}
+#screen .operation-feedback strong {display:block;font-size:14px;color:#893218}
+#screen [data-operation-field][aria-invalid=true] {border-color:#b23e23;outline:2px solid #b23e2336;outline-offset:2px}
+#screen .rental-compose label:has(.field-note) {justify-content:flex-start}
+#screen .rental-compose .field-note {font-size:12px;line-height:1.5;font-weight:400}

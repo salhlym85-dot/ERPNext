@@ -42,7 +42,13 @@ export function printSettingsPanel(ctx){
    p.quotation=emptyDetails();for(const key of Object.keys(defaultLabels))p.quotation[key]=String(v['quotation_'+key]??'').trim();const days=v.quotation_paymentDays;if(days!==undefined&&days!=='')p.quotation.paymentDays=Number(days);for(const k of legacyKinds.filter(k=>k!=='quotation'))p[k]=emptyDetails();
    setUiText(status,uiMessage("جارٍ حفظ هوية المطبوعات…"));for(const b of formEl.querySelectorAll('button'))b.disabled=true;
    const command={requestId:crypto.randomUUID(),scope:'company',expectedRevision:snapshot.revision,value:{...snapshot.value,printing:p}};
-   try{await api('settings-save',command);setUiText(status,uiMessage("تم حفظ هوية المطبوعات."));await refresh();}catch(e){setUiText(status,(e.definitive?uiMessage("تعذر الحفظ. راجع الحقول أو حدّث الإصدار قبل المحاولة."):uiMessage("لم تتأكد نتيجة الحفظ؛ حدّث الصفحة للتحقق من الإصدار قبل أي تعديل جديد.")));await refresh();}
+   try{await api('settings-save',command);setUiText(status,uiMessage("تم حفظ هوية المطبوعات."));await refresh();}catch(e){setUiText(status,e.feedback?uiLabel(e.feedback):(e.definitive?uiMessage("تعذر الحفظ. راجع الحقول أو حدّث الإصدار قبل المحاولة."):uiMessage("لم تتأكد نتيجة الحفظ؛ حدّث الصفحة للتحقق من الإصدار قبل أي تعديل جديد.")));
+    if(e.definitive&&e.code!=='Settings revision conflict'){
+     for(const b of formEl.querySelectorAll('button'))b.disabled=false;
+     if(e.code==='Invalid IBAN')f.elements.iban.focus({preventScroll:true});
+    }else await refresh();
+    status.scrollIntoView({block:'center'});
+   }
   },uiMessage("حفظ هوية المطبوعات"));
   const submit=f.querySelector('button[type=submit]'),assets=E('div',null,'print-letterhead-editor wide'),controls=E('div',null,'print-letterhead-uploads'),preview=E('div',null,'print-letterhead-preview');
   assets.append(E('h3',uiMessage("ورق المنشأة · A4 / Letter")),E('p',uiMessage("تتكرر الترويسة والتذييل على كل صفحة. تظهر العلامة المائية في عروض الأسعار والفواتير فقط."),'field-note'),controls,preview);
