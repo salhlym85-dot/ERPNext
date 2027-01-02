@@ -1126,3 +1126,91 @@ html[dir=ltr] #screen input[data-iso].iso-empty:not(:focus)::before{direction:lt
 @media(max-width:1180px){.register-bar{grid-template-columns:max-content minmax(200px,1fr) max-content}.register-pager{flex-wrap:nowrap}.register-pager .btn.with-icon{font-size:0;gap:0;padding:4px 9px}.commercial-view .commercial-register-table :is(th,td){padding-inline:8px}.document-layout{grid-template-columns:minmax(0,1fr)}.document-history .document-timeline{max-height:none}}
 @media(max-width:900px){.register-bar{grid-template-columns:minmax(0,1fr) auto}.register-search{grid-column:1/-1;grid-row:2}}
 @media(max-width:700px){.document-facts{grid-template-columns:minmax(0,1fr);gap:9px}.document-sheet{padding:15px 14px}.document-smart{margin-inline:0}.register-filters{grid-template-columns:minmax(0,1fr)}.document-more-list{inset-inline:auto 0}.document-steps li{padding:7px 12px}.commercial-view .commercial-register-table .workspace-table{border:0;background:transparent}.commercial-view .commercial-register-table td{border:0;padding:3px 4px}}
+
+/* Shared commercial and accounting records. Inherit the workspace palette and typography. */
+.document-workbench {
+  --gutter: clamp(12px, 1.2vw, 22px);
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+}
+.document-workbench :is(.document-main,.document-sheet,.document-tab-panel) {
+  grid-template-columns: minmax(0, 1fr);
+}
+.document-workbench .document-crumbs {
+  padding: 6px 10px;
+  border-block: 1px solid var(--line);
+  background: var(--paper);
+  overflow-wrap: anywhere;
+}
+.document-workbench .document-bar, .document-workbench .document-history-head { min-height: 36px }
+#screen .document-workbench :is(.document-bar,.document-history-head,.document-crumbs) .btn {
+  min-height: 34px;
+  padding: 4px 10px;
+  border-radius: 4px;
+  font-size: 13px;
+}
+.document-workbench .document-steps { border-radius: 3px; max-width:100%; overflow-x:auto }
+.document-workbench .document-steps li { padding: 5px 16px; white-space:nowrap; position:relative }
+.document-steps li:not(:last-child)::after {
+  content:""; position:absolute; z-index:1; top:50%; inset-inline-end:-6px;
+  width:10px; height:10px; background:inherit; border-block-start:1px solid var(--muted);
+  border-inline-end:1px solid var(--muted); transform:translateY(-50%) rotate(45deg);
+}
+.document-steps li:dir(rtl)::after { transform:translateY(-50%) rotate(-45deg) }
+.document-steps li:not([aria-current]) { background:#fbf5ec }
+#screen .document-workbench .document-sheet {
+  padding: 16px var(--gutter) 24px;
+  background:var(--paper); border:1px solid var(--line); border-radius:4px;
+  box-shadow:none; gap:14px;
+}
+.document-title>div,.document-facts dl,.document-smart { min-width:0; max-width:100% }
+.document-workbench .document-facts dl {
+  grid-template-columns: fit-content(40%) minmax(0,1fr);
+  gap: 6px 16px; font-size:13px; overflow-wrap:anywhere;
+}
+.document-workbench .document-tabs {
+  margin-inline:calc(-1 * var(--gutter)); padding-inline:var(--gutter);
+}
+.document-workbench .document-tab { border-radius:4px 4px 0 0; min-height:36px; padding:6px 14px; font-size:13px }
+.document-workbench .document-tab[aria-selected=true] { background:var(--paper) }
+#screen .document-sheet .document-tab-panel>.workspace-table:first-child {
+  margin:-14px calc(-1 * var(--gutter)) 0;
+  width:auto; max-width:none; border:0; border-radius:0;
+}
+#screen .document-sheet .workspace-table :is(th,td) {
+  padding:8px 12px; font-size:13px; border-bottom:1px solid var(--line);
+}
+#screen .document-sheet .workspace-table th { background:var(--paper);color:var(--ink) }
+#screen .journal-lines tr>:not(:first-child) { text-align:end; white-space:nowrap; font-variant-numeric:tabular-nums }
+#screen .journal-lines tbody tr:last-child td { font-weight:700; border:0; background:var(--paper) }
+.document-workbench .document-history .document-timeline { gap:12px }
+.document-workbench .document-timeline li:not(.document-timeline-day) {
+  border:0; margin:0; padding:0; padding-inline-start:42px; min-height:34px; font-size:13px;
+}
+.document-workbench .document-timeline li[data-initial]::before {
+  content:attr(data-initial); display:grid; place-items:center; inset-inline-start:0; top:0;
+  background:var(--copper); color:var(--paper); width:32px; height:32px;
+  font-size:15px; border-radius:5px; box-shadow:none;
+}
+.document-workbench .document-timeline .document-timeline-day {
+  display:flex; align-items:center; gap:10px; color:var(--muted); font-weight:400;
+}
+.document-workbench .document-timeline .document-timeline-day:is(li)::before,
+.document-workbench .document-timeline .document-timeline-day::after {
+  content:""; display:block; position:static; flex:1; height:1px; background:var(--line); box-shadow:none;
+}
+.journal-preview-history { grid-column:1/-1 }
+@media(min-width:1050px){
+  .document-workbench .document-layout { grid-template-columns:minmax(0, 2fr) minmax(260px, 1fr) }
+  .document-workbench .document-layout:has(.accounting-preview-card) { grid-template-columns:repeat(2,minmax(0,1fr)) }
+}
+@media(max-width:1049px){
+  .document-workbench .document-history { border-top:1px solid var(--line); padding-top:12px }
+}
+@media(max-width:700px){
+  .document-workbench .document-steps { flex-wrap:wrap }
+  .document-workbench .document-steps li { padding-inline:10px }
+  .document-workbench .document-tab { padding-inline:8px }
+  #screen .document-workbench .document-bar .btn { min-height:42px }
+  #screen .document-sheet .journal-lines :is(th,td) { padding:7px 5px; font-size:12px }
+}

@@ -60,10 +60,12 @@ export function mountDocumentWorkbench({root,d,page,E,add,btn,table,money,kind,a
  const side=E('aside',null,'document-history');setUiAttribute(side,'aria-label',uiMessage('سجل المستند'));
  const head=E('div',null,'document-history-head');head.append(E('h3',uiMessage('سجل المستند')));if(page.note){const b=btn(uiMessage('ملاحظة على المستند'),page.note);b.dataset.openCollaboration='1';head.append(b);}side.append(head);
  const events=(page.history??graph.history).filter(e=>{const r=graph.records.find(x=>x.id===e.entity);return !r||visible(r);});
- if(events.length){const list=E('ol',null,'document-timeline');let day='';
+ if(page.timeline)side.append(page.timeline);
+ else if(events.length){const list=E('ol',null,'document-timeline');let day='';
   for(const e of events){const local=saudi(e.created);if(local.slice(0,10)!==day){day=local.slice(0,10);list.append(E('li',day,'document-timeline-day'));}
    const li=E('li'),record=graph.records.find(r=>r.id===e.entity),fromOrder=d.commercialReference&&e.entity===d.id&&['invoice.post','trade.invoice','fulfillment.bill','progress.post'].includes(e.action);
    const label=fromOrder?uiMessage(purchase?'ترحيل الفاتورة من أمر الشراء':'ترحيل الفاتورة من أمر البيع'):e.action==='trade.create'&&e.entity===d.id&&d.kind==='Sales Order'&&d.original?uiMessage('إنشاء أمر البيع من عرض السعر'):uiLabel(eventLabels[e.action]);
+   li.dataset.initial=Array.from(String(e.actor??'').trim())[0]||'•';
    li.append(E('span',label??uiMessage('عملية مسجلة'),'document-event-name'));if(record&&record.id!==d.id){if(canOpen(record)){const b=E('button',null,'document-reference');b.type='button';b.textContent=record.number??record.id;b.onclick=()=>void openRecord(record);li.append(b);}else li.append(E('bdi',record.number??record.id));}
    li.append(E('small',local.slice(11,16)+' · '+e.actor));list.append(li);}
   side.append(list);}else side.append(E('p',uiMessage('لا توجد أحداث إضافية في سجل المستند.'),'field-note'));
@@ -76,7 +78,7 @@ export function mountDocumentWorkbench({root,d,page,E,add,btn,table,money,kind,a
    if(graph.limited)box.append(E('p',uiMessage('تم عرض أول 500 سجل؛ استخدم مركز المستندات لعرض السجلات الإضافية.'),'field-note'));};draw();return box;
  }
  const open=[...(page.actions??[]),...more].find(a=>a.key&&a.key===page.open);if(open?.panel)openTask(open,buttons.querySelector('[data-document-action="'+open.key+'"]'));
- return {showTab,openTask:key=>{const a=[...(page.actions??[]),...more].find(x=>x.key===key);if(a?.panel&&opened!==a)openTask(a);}};
+ return {grid,side,showTab,openTask:key=>{const a=[...(page.actions??[]),...more].find(x=>x.key===key);if(a?.panel&&opened!==a)openTask(a);}};
 }
 // The exact printed document, in a sandboxed frame over the page.
 export function openDocumentPreview({E,btn,id,name=id}){
