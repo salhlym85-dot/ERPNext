@@ -58,6 +58,7 @@ import {initializeAlerts,alertConditionKey,activeAlertEpisodes,recordAlertEvent}
 import {initializeNotifications,notificationInbox,markNotification,emitNotification,validateNotificationQuery} from './notification-engine.mjs';
 import {initializeCollaboration,sendInternalMessage,markInternalMessage,internalMessages,createNote,reviseNote,notesInbox} from './collaboration-engine.mjs';
 import {initializeSettings,settingsState,saveSettings,settingsHistory} from './settings-engine.mjs';
+import {initializeActiveCartIndex,activeCartIndexReady,overdueCartCandidates} from './pos-active-cart-index.mjs';
 import {initializePOSCarts,createPOSTable,createPOSCart,revisePOSCart,checkoutPOSCart,cancelPOSCart,dispatchPOSKitchen,POSCartState,POSKitchenRecord,POSMoveRecord} from './pos-cart-engine.mjs';
 import {financialAuditPage} from './financial-audit-view.mjs';
 import {initializeFinancialBudgets,saveFinancialBudget} from './financial-budget.mjs';
@@ -176,7 +177,7 @@ export function initializeWorkspace(db){
   // Add chart only for previously configured workspaces on migration.
   // The static source-document account labels/rows remain unmodified.
   for(const row of db.rows('SELECT tenant FROM w_company c WHERE NOT EXISTS(SELECT 1 FROM g_account g WHERE g.tenant=c.tenant)'))seedAccountingChart(nested(db),{tenant:row.tenant,login:'system-migration',capabilities:['chart:admin']});
- });initializeBranches(db);initializeServiceBranches(db);initializeFiscalPeriods(db);initializeContactProfiles(db);initializeConfirmations(db);initializeExpenseAttachments(db);initializeExpenseTypes(db);initializeCommercialEvidence(db);initializeHRRecords(db);initializeLeave(db);initializeLeavePolicy(db);initializePOSCatalog(db);initializeFinancialBudgets(db);initializePaymentTerms(db);initializeHROrganization(db);initializeClaimBatches(db);initializeCommercialReadIndex(db);initializeContactReadIndex(db);initializeContactStatementIndex(db);initializeInventoryReadIndex(db);initializeArchiveCapacity(db,RESTORE_TABLES);
+ });initializeBranches(db);initializeServiceBranches(db);initializeFiscalPeriods(db);initializeContactProfiles(db);initializeConfirmations(db);initializeExpenseAttachments(db);initializeExpenseTypes(db);initializeCommercialEvidence(db);initializeHRRecords(db);initializeLeave(db);initializeLeavePolicy(db);initializePOSCatalog(db);initializeFinancialBudgets(db);initializePaymentTerms(db);initializeHROrganization(db);initializeClaimBatches(db);initializeCommercialReadIndex(db);initializeContactReadIndex(db);initializeContactStatementIndex(db);initializeInventoryReadIndex(db);initializeActiveCartIndex(db);initializeArchiveCapacity(db,RESTORE_TABLES);
 }
 function audit(db,a,action,entity){const seq=(db.rows('SELECT MAX(seq) n FROM w_audit WHERE tenant=?',a.tenant)[0]?.n??0)+1;db.run('INSERT INTO w_audit VALUES(?,?,?,?,?,?)',a.tenant,seq,a.login,action,entity,isoNow());}
 function company(db,a,required=true){const c=db.rows('SELECT * FROM w_company WHERE tenant=?',a.tenant)[0];if(required)ok(c,'Complete company setup first');return c??null;}
@@ -1483,7 +1484,10 @@ export function refreshWorkspaceNotifications(db,a){
    const candidates=complete?db.rows("SELECT item,warehouse FROM w_stock_latest WHERE tenant=? AND qty<=? ORDER BY item,warehouse",a.tenant,policy.stockThreshold):db.rows("SELECT s.item,s.warehouse FROM p_stock s WHERE s.tenant=? AND s.balance_qty<=? AND s.seq=(SELECT MAX(x.seq) FROM p_stock x WHERE x.tenant=s.tenant AND x.item=s.item AND x.warehouse=s.warehouse) ORDER BY s.item,s.warehouse",a.tenant,policy.stockThreshold);
    for(const r of candidates)add({type:'StockLow',item:r.item,warehouse:r.warehouse});
   }
-  if(hasModule(a,'pos')&&policy.staleDraft)for(const r of db.rows("SELECT c.id FROM ps_cart c WHERE c.tenant=? AND c.created<=? AND NOT EXISTS(SELECT 1 FROM ps_cart_final f WHERE f.tenant=c.tenant AND f.cart=c.id) ORDER BY c.id",a.tenant,new Date(Date.parse(observedAt)-policy.staleDraftHours*3600000).toISOString()))add({type:'StaleCart',cart:r.id});
+  if(hasModule(a,'pos')&&policy.staleDraft){
+   const complete=activeCartIndexReady(nested(db),a.tenant);
+   for(const r of overdueCartCandidates(db,a.tenant,new Date(Date.parse(observedAt)-policy.staleDraftHours*3600000).toISOString(),complete))add({type:'StaleCart',cart:r.id});
+  }
   for(const target of targets.values()){
    const row=recordAlertEvent(nested(db),{...auth,capabilities:['notice:emit']},target,policy,sources,observedAt);
    if(row){audit(db,a,'alert.observe',row.id);if(row.kind==='Open')created++;}
