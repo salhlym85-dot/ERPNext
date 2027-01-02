@@ -1,5 +1,9 @@
 // Authored Arabic UI message keys and English presentation only. No tenant data; server print payloads untouched.
 export const uiCatalog=Object.freeze({
+  "إلغاء عرض السعر غير المحوّل؟": "Cancel the unconverted quotation?",
+  "حذف عرض السعر الملغى وإتاحة رقمه لإنشاء عرض آخر؟": "Delete the cancelled quotation and release its number for another quotation?",
+  "إلغاء عرض السعر": "Cancel quotation",
+  "حذف عرض السعر": "Delete quotation",
   "ملخص النتائج": "Results summary",
   " (لا توجد قيود مقارنة)": " (No comparative entries)",
   " (موقوفة)": " (Inactive)",

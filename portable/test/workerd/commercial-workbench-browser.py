@@ -124,4 +124,22 @@ with sync_playwright() as pw:
  report.pdf(path=str(out/'trial-letterhead.pdf'),prefer_css_page_size=True,print_background=False);report.close()
  rd=fitz.open(out/'trial-letterhead.pdf');assert all(len(p.get_image_info())>=3 for p in rd);rd[0].get_pixmap().save(str(out/'trial-letterhead.png'));rd.close()
 
+ # Actual user workflow: cancel and delete the unconverted long quote;
+ # released external number must not resolve the old internal URL.
+ open_rail_module(page,'sales');page.locator('[data-stage=quotes]').click()
+ row=page.locator('[data-record-id="'+long+'"]');expect(row).to_be_visible();row.locator('.sales-doc-link').click()
+ expect(page.get_by_role('button',name='إلغاء عرض السعر',exact=True)).to_be_visible()
+ page.once('dialog',lambda d:d.accept());page.get_by_role('button',name='إلغاء عرض السعر',exact=True).click()
+ expect(page.locator('[data-record-id="'+long+'"]')).to_contain_text('ملغى');page.locator('[data-record-id="'+long+'"] .sales-doc-link').click()
+ expect(page.get_by_role('button',name='تعديل عرض السعر',exact=True)).to_have_count(0)
+ expect(page.get_by_role('button',name='تحويل إلى أمر بيع',exact=True)).to_have_count(0)
+ expect(page.locator('.document-preview-area iframe')).to_have_count(0)
+ page.once('dialog',lambda d:d.accept());page.get_by_role('button',name='حذف عرض السعر',exact=True).click()
+ expect(page.locator('[data-record-id="'+long+'"]')).to_have_count(0)
+ active=page.evaluate('async id=>(await fetch("/api/print/"+id)).status',qid);assert active==200,active;status=page.evaluate('async id=>(await fetch("/api/print/"+id)).status',long);assert status in [403,404,409],status
+ page.get_by_role('button',name='عرض سعر جديد').click();f=page.locator('#screen form');f.locator('select[name=party]').select_option('C');f.locator('select[name=item]').select_option('S1');f.locator('input[name=quantity]').fill('1');f.locator('input[name=unitPrice]').fill('19');f.get_by_role('button',name='حفظ المستند').click()
+ new=page.locator('.commercial-register-table tbody tr').first;expect(new.locator('.sales-doc-link')).to_have_text(long);replacement=new.get_attribute('data-record-id');assert replacement!=long
+ new.locator('.sales-doc-link').click();expect(page.locator('.document-context-id')).to_have_text(long);expect(page.locator('.document-workbench')).to_have_attribute('data-document-id',replacement);expect(page.frame_locator('.document-preview-area iframe').get_by_text(long,exact=False).first).to_be_visible()
+ page.screenshot(path=str(out/'quotation-number-reused.png'),full_page=True)
+ print('CHROMIUM PASS: cancellation then deletion, old ID blocked, reallocated printed number has different internal identity')
  assert not errors,errors;browser.close();print('CHROMIUM PASS: domain rail, row open, scoped CSV download, same-number quotation revision and conversion lock, record-only preview/zoom/expanded view; actual company form + logo + 45 payment days + five selectable units, 5 lines and 11 terms one A4 page, 50 lines paginate, linked order/invoice same workspace, mobile without overflow')

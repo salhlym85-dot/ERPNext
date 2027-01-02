@@ -27,10 +27,10 @@ export function tradeListInput(v,purchase=false){
  ok(v&&Object.keys(v).length===5&&['kind','query','from','to','page'].every(k=>Object.hasOwn(v,k))&&(purchase?['Purchase Order']:['Quotation','Sales Order']).includes(v.kind)&&typeof v.query==='string'&&v.query.length<=120&&typeof v.from==='string'&&typeof v.to==='string'&&(!v.from||iso(v.from))&&(!v.to||iso(v.to))&&(!v.from||!v.to||v.from<=v.to)&&Number.isSafeInteger(v.page)&&v.page>=1&&v.page<=100000,'Invalid sales trade query');return v;
 }
 export function commercialTradePage(state,v,purchase=false,pageSize=25,allRows=false){
- tradeListInput(v,purchase);const q=normalize(v.query),all=state.commercial.filter(x=>x.kind===v.kind&&(!v.from||x.date>=v.from)&&(!v.to||x.date<=v.to)),matching=all.filter(x=>normalize([x.id,x.party.name,x.party.code,x.linkedOrder,x.linkedInvoice,x.date].join(' ')).includes(q));
- const linked=all.filter(x=>v.kind==='Quotation'?x.linkedOrder:x.linkedInvoice||x.billingComplete||x.progressStatus==='Complete'),pages=Math.max(1,Math.ceil(matching.length/pageSize)),page=Math.min(v.page,pages);
- const totalMinor=all.reduce((n,x)=>{ok(Number.isSafeInteger(x.calculation.totalMinor)&&Number.isSafeInteger(n+x.calculation.totalMinor),'Trade amount limit');return n+x.calculation.totalMinor;},0);
- return {...state,commercial:[],tradePage:{kind:v.kind,page,pages,total:matching.length,rows:allRows?matching:matching.slice((page-1)*pageSize,page*pageSize),metrics:{count:all.length,totalMinor,linked:linked.length,unlinked:all.length-linked.length}}};
+ tradeListInput(v,purchase);const q=normalize(v.query),all=state.commercial.filter(x=>x.kind===v.kind&&(!v.from||x.date>=v.from)&&(!v.to||x.date<=v.to)),matching=all.filter(x=>normalize([x.number??x.id,x.party.name,x.party.code,x.linkedOrder,x.linkedInvoice,x.date].join(' ')).includes(q));
+ const eligible=all.filter(x=>x.quoteState!=='Cancelled'),linked=eligible.filter(x=>v.kind==='Quotation'?x.linkedOrder:x.linkedInvoice||x.billingComplete||x.progressStatus==='Complete'),pages=Math.max(1,Math.ceil(matching.length/pageSize)),page=Math.min(v.page,pages);
+ const totalMinor=eligible.reduce((n,x)=>{ok(Number.isSafeInteger(x.calculation.totalMinor)&&Number.isSafeInteger(n+x.calculation.totalMinor),'Trade amount limit');return n+x.calculation.totalMinor;},0);
+ return {...state,commercial:[],tradePage:{kind:v.kind,page,pages,total:matching.length,rows:allRows?matching:matching.slice((page-1)*pageSize,page*pageSize),metrics:{count:eligible.length,totalMinor,linked:linked.length,unlinked:eligible.length-linked.length}}};
 }
 
 // Exports reuse the very same filtered, tenant/branch-scoped rows as the
@@ -43,6 +43,6 @@ const fiscalStatus={Open:'مبلغ مستحق',Settled:'مسدد / مسوّى',C
 export function commercialListCSV(data,trade=false){
  const rows=trade?data.tradePage.rows:data.salesPage.rows;
  const headers=trade?['رقم المستند','النوع','التاريخ','الجهة','الإجمالي (SAR)','أمر البيع المرتبط','الفاتورة المرتبطة','الحالة']:['رقم المستند','النوع','التاريخ','الجهة','الإجمالي (SAR)','المتبقي (SAR)','الحالة','المرجع'];
- const cells=rows.map(r=>trade?[r.id,fiscalKind[r.kind],r.date,r.party.name,minor(r.calculation.totalMinor),r.linkedOrder,r.linkedInvoice,r.linkedOrder||r.linkedInvoice||r.billingComplete||r.progressStatus==='Complete'?'مكتمل / مرتبط':r.fulfillmentCount||r.progressStatus?'تنفيذ جزئي':'قائم']: [r.id,fiscalKind[r.kind],r.date,r.party.name,minor(r.totalMinor),minor(r.outstanding),fiscalStatus[r.status],r.original]);
+ const cells=rows.map(r=>trade?[r.number??r.id,fiscalKind[r.kind],r.date,r.party.name,minor(r.calculation.totalMinor),r.linkedOrder,r.linkedInvoice,r.quoteState==='Cancelled'?'ملغى':r.linkedOrder||r.linkedInvoice||r.billingComplete||r.progressStatus==='Complete'?'مكتمل / مرتبط':r.fulfillmentCount||r.progressStatus?'تنفيذ جزئي':'قائم']: [r.id,fiscalKind[r.kind],r.date,r.party.name,minor(r.totalMinor),minor(r.outstanding),fiscalStatus[r.status],r.original]);
  return '\ufeff'+[headers,...cells].map(row=>row.map(csvCell).join(',')).join('\r\n');
 }

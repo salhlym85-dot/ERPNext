@@ -9,7 +9,7 @@ export const modules = [
  ['accounting','المحاسبة',9],['expenses','المصروفات',8],['hr','الموارد البشرية',5],['payroll','الرواتب',20],['projects','المشاريع',13],['assets','الأصول الثابتة',14],['rental','تأجير المعدات',15],['manufacturing','التصنيع والإنتاج',16],['approvals','الموافقات والمراجعة',17],['documents','مركز المستندات',18],['reports','مركز التقارير',19],['settings','الإعدادات',11]
 ];
 export function tradeStatus(row){
- if(row.kind==='Quotation')return row.linkedOrder?'تم التحويل':'غير محوّل';
+ if(row.kind==='Quotation')return row.quoteState==='Cancelled'?'ملغى':row.linkedOrder?'تم التحويل':'غير محوّل';
  if(row.linkedInvoice||row.billingComplete)return 'تمت الفوترة';
  if(row.progressStatus)return row.progressStatus==='Complete'?'تمت فوترة المستخلصات':row.progressStatus==='ServiceComplete'?'تمت فوترة الخدمات':'فوترة مرحلية';
  if(row.progress?.length)return row.progress.at(-1).result.remaining.every(n=>n===0)?(row.lines?.some(l=>l.warehouse)?'تمت فوترة الخدمات':'تمت فوترة المستخلصات'):'فوترة مرحلية';

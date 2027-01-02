@@ -31,3 +31,32 @@ test('same quotation identity, optional revise number, stale version protection,
 test('migrate the original immutable trigger without rewriting existing quotations',()=>{const db=nodeStore();try{setup(db);const id=issueTrade(db,a,quote).id,old=db.rows('SELECT * FROM w_trade WHERE tenant=?',a.tenant);db.run('DROP TRIGGER w_trade_update');db.run("CREATE TRIGGER w_trade_update BEFORE UPDATE ON w_trade BEGIN SELECT RAISE(ABORT,'Immutable workspace record'); END");initializeWorkspace(db);assert.deepEqual(db.rows('SELECT * FROM w_trade WHERE tenant=?',a.tenant),old);assert.equal(issueAttributedWorkspaceDocument(db,a,'trade',edit(id)).id,id);initializeWorkspace(db);assert.equal(detail(db,a,id).quoteVersion,1);}finally{db.close();}});
 
 test('non-fiscal edits retain the quote number across years, and preserve branch scope and source attribution',()=>{const db=nodeStore();try{setup(db);createWorkspaceBranch(db,a,{requestId:'east',code:'EAST',nameAr:'الشرق',nameEn:'East',city:''});createWorkspaceBranchWarehouse(db,a,{requestId:'east-w',branch:'EAST',warehouse:'EAST-W',name:'East warehouse'});saveItem(db,a,{code:'STOCK',name:'Material',stock:true,wholeUnit:true,warehouse:'MAIN'});const id=issueAttributedWorkspaceDocument(db,a,'trade',{...quote,branch:'EAST'}).id;const scoped={...a,roleProfile:{branchCodes:['EAST'],viewModules:['sales'],operations:['trade'],discounts:true}};const input=edit(id,0,{date:'2027-01-01',revisionNo:'01'});enforceBranchScope(db,scoped,'trade',input);issueAttributedWorkspaceDocument(db,scoped,'trade',input);assert.deepEqual(tradeBranches(db,a,id),['EAST']);assert.equal(detail(db,a,id).date,'2027-01-01');assert.match(id,/QT-2026/);const wrong=edit(id,1,{lines:[{item:'STOCK',quantity:'1',unitPrice:'11',warehouse:'MAIN'}]});assert.throws(()=>enforceBranchScope(db,scoped,'trade',wrong),/Permission denied/);assert.throws(()=>issueAttributedWorkspaceDocument(db,scoped,'trade',wrong),/Permission denied/);restoreWorkspace(db,b,workspaceExport(db,a));assert.deepEqual(tradeBranches(db,b,id),['EAST']);assert.equal(detail(db,b,id).date,'2027-01-01');}finally{db.close();}});
+
+test('unconverted quotation cancellation then removal releases only the visible number; old links, revisions and replays cannot touch the replacement; archive parity',()=>{
+ const db=nodeStore();try{setup(db);const x=issueTrade(db,a,{...quote,requestId:'q1'}),y=issueTrade(db,a,{...quote,requestId:'q2'}),z=issueTrade(db,a,{...quote,requestId:'q3'});
+ const change=(id,lifecycle,requestId,expectedVersion=0,user=a)=>issueAttributedWorkspaceDocument(db,user,'trade',{kind:'Quotation',id,lifecycle,requestId,expectedVersion});
+ issueAttributedWorkspaceDocument(db,a,'trade',edit(y.id,0,{requestId:'q2edit'}));
+ assert.throws(()=>change(y.id,'Delete','early',1),/Invalid quotation lifecycle/);
+ assert.throws(()=>change(y.id,'Cancel','stale',0),/changed/);
+ assert.throws(()=>change(y.id,'Cancel','foreign',1,{...a,role:'purchasing'}),/Permission denied/);
+ change(y.id,'Cancel','cancel-q2',1);assert.equal(change(y.id,'Cancel','cancel-q2',1).replayed,true);
+ assert.equal(detail(db,a,y.id).quoteState,'Cancelled');assert.equal(workspacePrint(db,a,y.id),null);
+ assert.throws(()=>issueAttributedWorkspaceDocument(db,a,'trade',edit(y.id,1,{requestId:'invalid-edit'})),/cancelled/);
+ assert.throws(()=>issueTrade(db,a,{...quote,requestId:'invalid-convert',kind:'Sales Order',original:y.id,quoteVersion:1}),/cancelled/);
+ change(y.id,'Delete','delete-q2',1);assert.equal(change(y.id,'Delete','delete-q2',1).replayed,true);
+ assert.throws(()=>detail(db,a,y.id),/Unknown commercial/);assert.equal(workspacePrint(db,a,y.id),null);
+ const fresh=issueTrade(db,a,{...quote,requestId:'q4'});assert.notEqual(fresh.id,y.id);assert.equal(fresh.number,y.id);assert.equal(detail(db,a,fresh.id).number,y.id);
+ const fifth=issueTrade(db,a,{...quote,requestId:'q5'});assert.equal(fifth.number,'QT-2026-000004');
+ assert.equal(issueTrade(db,a,{...quote,requestId:'q2'}).replayed,true);assert.equal(workspaceSalesTradeSource(db,a,'Quotation').commercial.length,4);
+ assert.throws(()=>change(y.id,'Cancel','old-link',1),/Invalid quotation lifecycle/);
+ const order=issueTrade(db,a,{...quote,requestId:'so',kind:'Sales Order',original:x.id});assert.ok(order.id);
+ assert.throws(()=>change(x.id,'Cancel','locked'),/converted/);assert.throws(()=>change(x.id,'Delete','locked2'),/converted/);
+ assert.equal(db.rows('SELECT COUNT(*) n FROM p_gl WHERE tenant=?',a.tenant)[0].n,0);
+ assert.match(workspacePrint(db,a,fresh.id),new RegExp(y.id));
+ const archive=workspaceExport(db,a);assert.equal(archive.schemaVersion,79);assert.equal(archive.data.w_quote_event.length,4);
+ const bad=structuredClone(archive);bad.data.w_quote_event.find(e=>e.event==='Number').number=x.id;assert.throws(()=>restoreWorkspace(db,b,bad));restoreWorkspace(db,b,archive);
+ assert.equal(detail(db,b,fresh.id).number,y.id);assert.equal(detail(db,b,fifth.id).number,fifth.number);assert.throws(()=>detail(db,b,y.id),/Unknown commercial/);assert.equal(workspacePrint(db,b,fresh.id),workspacePrint(db,a,fresh.id));
+ const next=issueTrade(db,b,{...quote,requestId:'q6'});assert.equal(next.number,'QT-2026-000005');
+ assert.equal(db.rows('SELECT n FROM w_contact_history_count WHERE tenant=? AND party_code=? AND category=?',a.tenant,'C','Orders')[0].n,5);
+ }finally{db.close();}
+});

@@ -16,7 +16,7 @@ export function commercialWorkflow(db,a,id,purchase=false,{legacy=false}={}){
  ok(key(id),'Invalid commercial document ID');
  const tenant=a.tenant,allowed=purchase?purchaseKinds:salesKinds,partyKind=purchase?'Supplier':'Customer',financial=['owner','accountant','viewer'].includes(a.role);
  const scoped=legacy?branchScopedReadStore(db,a):db,cache=new Map(),nodes=new Map(),queue=[];let limited=false;
- const trade=id=>db.rows('SELECT id,kind,date,created,actor,original,party_json,calculation_json FROM w_trade WHERE tenant=? AND id=?',tenant,id)[0];
+ const trade=id=>db.rows('SELECT id,display_number,quote_state,kind,date,created,actor,original,party_json,calculation_json FROM w_trade_active WHERE tenant=? AND id=?',tenant,id)[0];
  const doc=id=>db.rows(`SELECT d.id,d.kind,d.date,d.result,m.created,m.actor,m.party_kind,m.party_json,
   CASE WHEN EXISTS(SELECT 1 FROM ps_sale x WHERE x.tenant=d.tenant AND x.invoice=d.id) OR EXISTS(SELECT 1 FROM ps_refund x WHERE x.tenant=d.tenant AND x.credit=d.id) OR EXISTS(SELECT 1 FROM ps_payment x WHERE x.tenant=d.tenant AND x.id=d.id) OR EXISTS(SELECT 1 FROM ps_settlement x WHERE x.tenant=d.tenant AND x.document=d.id) OR EXISTS(SELECT 1 FROM ps_refund x,json_each(x.result,'$.payments') p WHERE x.tenant=d.tenant AND json_extract(p.value,'$.kind')='Credit' AND json_extract(p.value,'$.id')=d.id) THEN 1 ELSE 0 END pos
   FROM p_doc d JOIN w_meta m ON m.tenant=d.tenant AND m.id=d.id WHERE d.tenant=? AND d.id=? AND d.sealed=1`,tenant,id)[0];
@@ -25,7 +25,7 @@ export function commercialWorkflow(db,a,id,purchase=false,{legacy=false}={}){
   const t=trade(id),d=t??doc(id);
   if(!d||(!allowed.has(d.kind)&&!(financial&&paymentKinds.has(d.kind)&&d.party_kind===partyKind))||d.pos||!permittedDocument(db,a,id)||(legacy||scopedBranch(a))&&!branchScopeAllows(a,businessDocumentBranches(scoped,a,id))){cache.set(id,null);return null;}
   const result=t?JSON.parse(t.calculation_json):JSON.parse(d.result);
-  const x={id:d.id,kind:d.kind,date:d.date,created:d.created,actor:d.actor,party:JSON.parse(d.party_json).name,
+  const x={id:d.id,...(t?.kind==='Quotation'?{number:t.display_number,quoteState:t.quote_state}:{}),kind:d.kind,date:d.date,created:d.created,actor:d.actor,party:JSON.parse(d.party_json).name,
    totalMinor:money(t?result.totalMinor:result.calculation?.totalMinor??result.amountMinor??result.ple?.amountMinor),payment:paymentKinds.has(d.kind),trade:!!t,
    original:t?t.original:result.original??null};
   cache.set(id,x);return x;
