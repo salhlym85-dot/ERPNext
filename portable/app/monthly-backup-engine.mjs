@@ -105,9 +105,9 @@ export async function runMonthlyBackup(db,tenant,vault,exportRaw,now=Date.now(),
 // vault table. Only an intact ordered ciphertext sequence ending at the expected
 // terminator is atomically published. Actual AEAD verification occurs with
 // the recovery key; the vault server never has a private key.
-const STREAM_VAULT_MAX=Math.ceil((STREAM_REPLAY_LIMIT+65536)*4/3)+1024*1024;
+export const STREAM_VAULT_MAX=Math.ceil((STREAM_REPLAY_LIMIT+65536)*4/3)+1024*1024;
 async function* bodyBytes(body){const r=body.getReader();try{for(;;){const p=await r.read();if(p.done)break;yield p.value;}}finally{try{await r.cancel();}catch{}r.releaseLock();}}
-const checkEncryptedFrame=(f,part)=>{ok(exact(f,['kind','index','data'])&&f.index===part-1&&['data','final'].includes(f.kind)&&typeof f.data==='string'&&f.data.length>0&&f.data.length<=Math.ceil((STREAM_PACKED_BYTES+16)/3)*4&&/^[A-Za-z0-9+/]*={0,2}$/.test(f.data),'Invalid backup stream frame');if(f.kind==='final')ok(f.data.length<=172,'Invalid backup terminator');};
+export const checkEncryptedFrame=(f,part)=>{ok(exact(f,['kind','index','data'])&&f.index===part-1&&['data','final'].includes(f.kind)&&typeof f.data==='string'&&f.data.length>0&&f.data.length<=Math.ceil((STREAM_PACKED_BYTES+16)/3)*4&&/^[A-Za-z0-9+/]*={0,2}$/.test(f.data),'Invalid backup stream frame');if(f.kind==='final')ok(f.data.length<=172,'Invalid backup terminator');};
 const chainDigest=(prior,line)=>digest(prior+'\n'+line);
 function clearStreamStage(db,slot){db.run('DELETE FROM backup_vault_stream_part WHERE slot=?',slot);db.run('DELETE FROM backup_vault_stream_stage WHERE slot=?',slot);}
 export async function storeVaultStream(db,tenant,body,now=Date.now(),budget=VAULT_BUDGET){

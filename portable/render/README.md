@@ -66,3 +66,57 @@ Run `NEXT_TEST_DATABASE_URL=postgresql://... node portable/render/test-alarm-bur
 against disposable loopback PostgreSQL. It schedules 12 independent overdue
 workspace-to-vault transactions, restarts the runtime, verifies unrelated
 interactive access, and checks one committed capture per workspace and vault.
+
+### Optional native PostgreSQL encrypted vault (disabled by default)
+
+The isolated Render runtime now has a separate relational writer for encrypted
+monthly artifacts, not a larger serialized SQLite image. The existing
+workspace database, fiscal records, archive formats and previously stored
+vault are unchanged. Native storage validates the v1 or v2 encrypted envelope
+and frame sequence, stores ordered chunks and artifact metadata in one
+PostgreSQL transaction, and refuses mutation/deletion or appending to a
+committed artifact. A secondary read verifies the full ciphertext digest,
+scope, length and final frame before a bounded chunk stream is delivered.
+Neither writer nor server has the recovery private key.
+
+For this preview the optional native allowance is **128 MiB per tenant**
+(including existing legacy archives), with **192 MiB total native ciphertext
+per database namespace**. The source workspace remains limited to 20 MiB;
+these bounds are conservative application admission controls, not free
+PostgreSQL disk guarantees or a commercial retention policy. Native storage
+still shares the database failure domain. Keep independent verified encrypted
+copies elsewhere; a free database can expire and sleeping compute can miss
+the calendar deadline.
+
+Do **not** enable this mode during a mixed-version rolling deployment. It is
+opt-in via `NEXT_RENDER_NATIVE_VAULT=1` only on the PostgreSQL-backed preview,
+after a separately approved maintenance cutover:
+
+1. Verify the current encrypted recovery files and an independent recoverable
+   backup of the existing database; establish a rollback/recovery destination.
+2. Stop all old application replicas, including any other process connected
+   to the same namespace. Confirm no old backup writer is running.
+3. Start the new runtime with the same namespace and the native flag. The
+   first protected vault access freezes the existing legacy vault by its
+   exact database object lock and a durable write fence. Legacy artifacts
+   remain readable, unchanged, and appear alongside native artifacts.
+4. Verify the existing archive list and hash-checked download before capturing
+   a new baseline. Verify the new archive with its recovery key, independently
+   of the server, and test restoration on an isolated empty workspace.
+5. Do not turn the flag off once a tenant is fenced. New runtime startup
+   refuses that downgrade, and database triggers reject old writes to the
+   frozen image. A legacy release cannot see new native artifacts; rollbacks
+   must retain the native-aware reader, or restore a verified independent
+   backup into a separate, suitable recovery environment. No legacy image
+   or native artifact is automatically deleted by this feature.
+
+The feature remains disabled unless explicitly selected; there is no
+automatic conversion or activation of hosted customer data.
+
+Run `NEXT_TEST_DATABASE_URL=postgresql://... node portable/render/test-native-vault-pg.mjs`
+on a disposable loopback cluster. It creates a real historical legacy capture,
+preserves both legacy formats, adds native captures with real attachments,
+checks cross-replica idempotency and tenant boundaries, terminates an actual
+in-flight PostgreSQL connection, verifies no incomplete rows survive, and
+recovers the original invoice, ledger and attachments after restart. The
+test also exercises the old-writer fence and refuses corrupted ciphertext.

@@ -20,6 +20,9 @@ export async function startDemoServer(config=process.env){
  // Fail early when Build Command has not been run.
  JSON.parse(readFileSync(resolve(assetRoot,'version.json'),'utf8'));
  const pgMode=Boolean(config.DATABASE_URL);
+ const nativeVault=config.NEXT_RENDER_NATIVE_VAULT==='1';
+ if(config.NEXT_RENDER_NATIVE_VAULT!==undefined&&!['0','1'].includes(config.NEXT_RENDER_NATIVE_VAULT))throw Error('Invalid native vault setting');
+ if(nativeVault&&!pgMode)throw Error('Native vault requires PostgreSQL');
  if(config.RENDER==='true'&&!pgMode)throw Error('DATABASE_URL is required on Render; ephemeral financial data are prohibited');
  const root=pgMode?null:prepareDemoDirectory(config.NEXT_DATA_DIR);
  // The 64 MiB PostgreSQL image also contains isolated snapshot/replay data.
@@ -27,7 +30,7 @@ export async function startDemoServer(config=process.env){
  // preview, leaving room for two copies and SQLite indexes during recovery.
  const env={NEXT_APP_MODE:'workspace-development-v1',NEXT_DEVELOPER_KEY:config.NEXT_DEVELOPER_KEY,ASSETS:assets(),...(pgMode?{NEXT_RUNTIME_ARCHIVE_BUDGET:20*1024*1024,NEXT_RUNTIME_VAULT_BUDGET:28*1024*1024}:{})};
  const classes={directory:worker.WorkspaceDirectory,workspace:worker.OperationalWorkspace};
- const runtime=pgMode?await createPostgresRuntime({connectionString:config.DATABASE_URL,space:config.NEXT_DB_NAMESPACE,classes,env}):createSQLiteRuntime(root,classes,env);
+ const runtime=pgMode?await createPostgresRuntime({connectionString:config.DATABASE_URL,space:config.NEXT_DB_NAMESPACE,classes,env,nativeVault}):createSQLiteRuntime(root,classes,env);
  env.DIRECTORY=runtime.namespace('directory');env.WORKSPACE=runtime.namespace('workspace');
  let inFlight=0;const waiting=[];
  function acquire(req){if(inFlight<4){inFlight++;return Promise.resolve(true);}if(waiting.length>=128)return Promise.resolve(false);
