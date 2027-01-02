@@ -293,6 +293,11 @@ function commercialNav(purchase,active=view){
 }
 
 function documentWorkbench(d,panel){
+ for(const [evidence,title] of [[d.customerPOEvidence,'أمر شراء العميل المرفق'],[d.customerTimesheetEvidence,'كشف الساعات الصادر من العميل المرفق']])if(evidence?.length){
+  const download=r=>{const link=E('a',uiMessage('تنزيل الملف الأصلي'),'btn secondary');link.href='/api/commercial-evidence-download?id='+encodeURIComponent(r.id);link.download=r.name;return link;};
+  panel.append(section(uiMessage(title),table([uiMessage('اسم الملف'),uiMessage('الحجم'),uiMessage('تاريخ الإرفاق'),uiMessage('تنزيل')],evidence.map(r=>[r.name,uiMessage('{0} كيلوبايت',(r.bytes/1024).toFixed(1)),r.created.slice(0,10),download(r)]))));
+ }
+
  const back=documentTrail.length?()=>{const prev=documentTrail.pop();void go(prev.view,prev.id,{fromTrail:true});}:null;
  mountDocumentWorkbench({root,d,panel,E,add,btn,section,table,money,kind:{...kind,Quotation:'عرض سعر','Sales Order':'أمر بيع','Purchase Order':'أمر شراء'},allow,operation,go,previewId:documentPreview?.document===d.id?documentPreview.id:null,onPreview:id=>documentPreview={document:d.id,id},back});
 }
@@ -308,6 +313,26 @@ function linkedBillingFields(purchase){
 function linkedBillingDetails(purchase,v){
  const source={reference:String(v.billingReference??'').trim()};if(purchase){source.paymentTerms=String(v.billingPaymentTerms??'').trim();if(v.billingPaymentDays!==undefined&&v.billingPaymentDays!=='')source.paymentDays=Number(v.billingPaymentDays);}
  return documentTerms(purchase?'Purchase Invoice':'Sales Invoice',source);
+}
+// Reusable original customer PO upload control for every billing workflow.
+function customerPOUploadField(order,flow='trade-invoice'){return customerEvidenceUploadField(order,flow,'CustomerPO',false);}
+function customerEvidenceUploadField(order,flow='trade-invoice',purpose='CustomerPO',required=false){
+ const timesheet=purpose==='CustomerTimesheet',field=E('label',uiMessage(timesheet?(required?'إرفاق كشف الساعات الصادر من العميل (مطلوب)':'إرفاق كشف الساعات الصادر من العميل (اختياري)'):'إرفاق أمر شراء العميل (اختياري)')),input=E('input');input.type='file';input.name=timesheet?'customerTimesheetEvidence':'customerPOEvidence';input.required=required;let intent=null;
+ input.addEventListener('change',()=>{intent=null;});field.append(input,E('small',uiMessage('جميع أنواع الملفات · حتى 5 ميغابايت للملف'),'field-note'));
+ return {field,async upload(day){
+  if(sessionEnding||busy||loading||pendingWrite())return {ok:false};
+  const file=input.files?.[0];if(!file){if(required){setUiText($('status'),uiMessage('يجب إرفاق كشف الساعات الصادر من العميل قبل ترحيل الفاتورة.'));return {ok:false};}return {ok:true};}
+  if(!file.size||file.size>5*1024*1024){setUiText($('status'),uiMessage('اختر ملفًا غير فارغ لا يتجاوز 5 ميغابايت. لم تُرحّل الفاتورة.'));return {ok:false};}
+  if(outsidePeriod(day)){setUiText($('status'),uiMessage('التاريخ خارج الفترة المالية المفتوحة. اختر تاريخًا صالحًا أو افتح فترة جديدة من الإدارة.'));return {ok:false};}
+  intent??={requestId:'PO-'+crypto.randomUUID()};busy=true;lockWrites(true);input.disabled=true;
+  try{
+   setUiText($('status'),uiMessage(timesheet?'جارٍ حفظ كشف الساعات المرفق قبل ترحيل الفاتورة…':'جارٍ حفظ أمر الشراء المرفق قبل ترحيل الفاتورة…'));
+   const bytes=new Uint8Array(await file.arrayBuffer());let raw='';for(let i=0;i<bytes.length;i+=32768)raw+=String.fromCharCode(...bytes.subarray(i,i+32768));
+   const response=await api('commercial-evidence-upload',{order,flow,purpose,requestId:intent.requestId,name:file.name,data:btoa(raw)});
+   const evidenceId=response.result?.id;if(typeof evidenceId!=='string'||!evidenceId.startsWith('CE-'))throw Error('Invalid commercial evidence acknowledgement');return {ok:true,evidenceId};
+  }catch(e){setUiText($('status'),uiMessage(timesheet?'لم يتأكد حفظ كشف الساعات؛ لم تُرحّل الفاتورة. أعد المحاولة على الملف نفسه.':'لم يتأكد حفظ أمر الشراء؛ لم تُرحّل الفاتورة. أعد المحاولة على الملف نفسه.'));return {ok:false};}
+  finally{busy=false;input.disabled=false;lockWrites(pendingWrite());}
+ }};
 }
 function tradeList(){
  const type=tradeTypes[view],purchase=view==='purchaseOrders',q=view==='quotes';
@@ -334,13 +359,18 @@ function tradeList(){
    const day=field('date',uiMessage("تاريخ المستند الجديد"),date(),'date');
    day.querySelector('input').min=d.date>state.company.open_from?d.date:state.company.open_from;
    const extra=q?[optional(field('customerPO',uiMessage("رقم أمر شراء العميل (إن وجد)")))]:linkedBillingFields(purchase);if(q)extra[0].querySelector('input').maxLength=100;
-   root.append(section(uiLabel(label),form([day,...extra],v=>{
+   const po=!q&&!purchase?customerPOUploadField(d.id):null;if(po)extra.push(po.field);
+   root.append(section(uiLabel(label),form([day,...extra],async(v,f)=>{
+    if(sessionEnding||busy||loading||pendingWrite())return;
     if(!confirm(translate(uiMessage("{0} · {1} · {2}؟",uiLabel(label),d.id,money(c.totalMinor)))))return;
     const requestId='REQ-'+crypto.randomUUID();
     if(q){
      const {party,lines,discount,included}=d.command;
      const printDetails=documentTerms('Sales Order',d.command.printDetails??{},{fromQuotation:true});printDetails.reference=String(v.customerPO??'').trim();save('trade',{kind:'Sales Order',requestId,party,lines,discount,included,original:d.id,date:v.date,printDetails,...(d.quoteVersion?{quoteVersion:d.quoteVersion}:{})});
-    }else save('trade-invoice',{order:d.id,date:v.date,requestId,printDetails:linkedBillingDetails(purchase,v)});
+    }else{
+     const verified=po?await po.upload(v.date):{ok:true};if(!verified.ok)return;const evidenceId=verified.evidenceId;
+     await save('trade-invoice',{order:d.id,date:v.date,requestId,printDetails:linkedBillingDetails(purchase,v),...(evidenceId?{evidenceId}:{})});
+    }
    },uiLabel(label))));
   }
   if(!q&&!d.linkedInvoice){if(d.lines.some(l=>state.items.find(i=>i.code===l.item)?.stock===false))serviceProgressPanel(d);if(d.lines.some(l=>state.items.find(i=>i.code===l.item)?.stock===true))orderExecutionPanel(d);}
@@ -369,7 +399,7 @@ function serviceProgressPanel(d){
  const panel=section(uiMessage("المستخلصات وفوترة الخدمات المرحلية"),E('p',uiMessage("فوترة جزء من قيمة أمر الخدمة حسب المستخلص أو المرحلة المعتمدة، دون حركة مخزون. الضريبة تُحسب على كل فاتورة مستقلة."),'field-note'),table([uiMessage("البند"),uiMessage("صافي العقد"),uiMessage("المفوّتَر"),uiMessage("المتبقي")],services.map(({l,i})=>[l.name,money(d.calculation.lines[i].netMinor),money(d.calculation.lines[i].netMinor-remaining[i]),money(remaining[i])])));if(progress.length)panel.append(table([uiMessage("المستخلص"),uiMessage("التاريخ"),uiMessage("رقم الفاتورة"),uiMessage("الصافي"),''],progress.map(p=>[p.reference,p.date,p.invoice,money(p.result.netMinor),btn(uiMessage("فتح الفاتورة"),()=>void go(purchase?'purchases':'sales',p.invoice))])));
  if(can(purchase?'purchasing':'sales')&&operation(path)&&remaining.some(n=>n>0)){
   const inputs=d.lines.map((l,i)=>remaining[i]>0?field('amount'+i,uiMessage("{0} · المتبقي {1}",l.name,money(remaining[i])),'0'):null).filter(Boolean);
-  const formEl=form([field('date',uiMessage("تاريخ الفاتورة"),date(),'date'),field('reference',uiMessage("مرجع المستخلص / المرحلة")),...linkedBillingFields(purchase),...inputs],v=>{try{const lines=d.lines.map((_,i)=>({lineIndex:i,netMinor:v['amount'+i]===undefined?0:parseNoteMoney(v['amount'+i])})).filter(x=>x.netMinor>0);if(!lines.length||lines.some(l=>l.netMinor>remaining[l.lineIndex]))throw Error('أدخل قيمة مستخلص ضمن المتبقي.');if(!confirm(translate(uiMessage("ترحيل فاتورة المستخلص؟"))))return;save(path,{requestId:'REQ-'+crypto.randomUUID(),order:d.id,date:v.date,reference:v.reference.trim(),lines,printDetails:linkedBillingDetails(purchase,v)});}catch(e){setUiText($('status'),e.message);}},uiMessage("ترحيل فاتورة المستخلص"));formEl.elements.reference.maxLength=120;panel.append(formEl);
+  const po=!purchase?customerPOUploadField(d.id,'service-progress'):null;const formEl=form([field('date',uiMessage("تاريخ الفاتورة"),date(),'date'),field('reference',uiMessage("مرجع المستخلص / المرحلة")),...linkedBillingFields(purchase),...(po?[po.field]:[]),...inputs],async v=>{try{const lines=d.lines.map((_,i)=>({lineIndex:i,netMinor:v['amount'+i]===undefined?0:parseNoteMoney(v['amount'+i])})).filter(x=>x.netMinor>0);if(!lines.length||lines.some(l=>l.netMinor>remaining[l.lineIndex]))throw Error('أدخل قيمة مستخلص ضمن المتبقي.');if(!confirm(translate(uiMessage("ترحيل فاتورة المستخلص؟"))))return;const verified=po?await po.upload(v.date):{ok:true};if(!verified.ok)return;await save(path,{requestId:'REQ-'+crypto.randomUUID(),order:d.id,date:v.date,reference:v.reference.trim(),lines,printDetails:linkedBillingDetails(purchase,v),...(verified.evidenceId?{evidenceId:verified.evidenceId}:{})});}catch(e){setUiText($('status'),e.message);}},uiMessage("ترحيل فاتورة المستخلص"));formEl.elements.reference.maxLength=120;panel.append(formEl);
  }
  root.append(panel);
 }
@@ -383,7 +413,7 @@ function orderExecutionPanel(d){
  const eligible=counts.some(x=>x.stock)&&counts.filter(x=>x.stock).every(x=>Number.isSafeInteger(x.ordered));
  const panel=section((purchase?uiMessage("استلام وفوترة أمر الشراء"):uiMessage("تنفيذ أمر البيع")),table([uiMessage("البند"),uiMessage("المطلوب"),...(purchase?[]:['محجوز']),(purchase?uiMessage("مستلم"):uiMessage("مسلّم")),uiMessage("مفوّتَر"),uiMessage("جاهز للفوترة")],lines.map((l,i)=>({l,i})).filter(({i})=>counts[i].stock).map(({l,i})=>[l.name,counts[i].ordered,...(purchase?[]:[counts[i].reserved]),counts[i].fulfilled,(counts[i].free?uiMessage("مجاني"):counts[i].billed),(counts[i].free?uiMessage("لا يتطلب فاتورة"):counts[i].fulfilled-counts[i].billed)])));
  const make=(label,event,available,path)=>{const ixs=counts.map((x,i)=>({i,x,available:available(x)})).filter(x=>x.available>0&&x.x.stock);if(!ixs.length)return;
-  const f=form([field('date',uiMessage("التاريخ"),date(),'date'),...(event==='Bill'?linkedBillingFields(purchase):[]),...ixs.map(v=>field('qty'+v.i,uiMessage("{0} · المتاح {1}",lines[v.i].name,v.available),'0'))],v=>{try{const selected=ixs.map(x=>({lineIndex:x.i,quantity:Number(v['qty'+x.i])})).filter(x=>x.quantity>0);if(!selected.length||!selected.every(l=>Number.isSafeInteger(l.quantity)&&l.quantity<=available(counts[l.lineIndex])))throw Error('حدد كمية صحيحة ضمن المتاح.');if(!confirm(translate(uiMessage("تأكيد {0}؟",uiLabel(label)))))return;save(path,{requestId:'REQ-'+crypto.randomUUID(),order:d.id,date:v.date,event,lines:selected,...(event==='Bill'?{printDetails:linkedBillingDetails(purchase,v)}:{})});}catch(e){setUiText($('status'),e.message);}},uiLabel(label));panel.append(f);
+  const po=event==='Bill'&&!purchase?customerPOUploadField(d.id,'fulfillment'):null;const f=form([field('date',uiMessage("التاريخ"),date(),'date'),...(event==='Bill'?linkedBillingFields(purchase):[]),...(po?[po.field]:[]),...ixs.map(v=>field('qty'+v.i,uiMessage("{0} · المتاح {1}",lines[v.i].name,v.available),'0'))],async v=>{try{const selected=ixs.map(x=>({lineIndex:x.i,quantity:Number(v['qty'+x.i])})).filter(x=>x.quantity>0);if(!selected.length||!selected.every(l=>Number.isSafeInteger(l.quantity)&&l.quantity<=available(counts[l.lineIndex])))throw Error('حدد كمية صحيحة ضمن المتاح.');if(!confirm(translate(uiMessage("تأكيد {0}؟",uiLabel(label)))))return;const verified=po?await po.upload(v.date):{ok:true};if(!verified.ok)return;await save(path,{requestId:'REQ-'+crypto.randomUUID(),order:d.id,date:v.date,event,lines:selected,...(event==='Bill'?{printDetails:linkedBillingDetails(purchase,v)}:{}),...(verified.evidenceId?{evidenceId:verified.evidenceId}:{})});}catch(e){setUiText($('status'),e.message);}},uiLabel(label));panel.append(f);
  };
  if(!purchase&&can('sales')&&operation('reservation')){make('حجز الكميات','Reserve',x=>x.ordered-x.fulfilled-x.reserved,'reservation');make('تحرير الحجز','Release',x=>x.reserved,'reservation');}
  if(eligible&&can(purchase?'purchasing':'sales')&&operation('fulfillment')){if(purchase&&counts.some((x,i)=>x.stock&&d.calculation.lines[i].netMinor<0)){panel.append(E('p',uiMessage("راجع تكلفة البنود قبل الاعتماد. لا تُرحّل حركة غير متوازنة."),'field-note'));}else{make(purchase?'ترحيل إذن استلام جزئي':'ترحيل إذن تسليم جزئي',purchase?'Receive':'Deliver',x=>x.ordered-x.fulfilled,'fulfillment');make(purchase?'فوترة الكميات المستلمة':'فوترة الكميات المسلّمة','Bill',x=>x.free?0:x.fulfilled-x.billed,'fulfillment');}}

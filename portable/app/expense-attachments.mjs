@@ -1,3 +1,4 @@
+import {verifyCommercialEvidenceArchive} from './commercial-evidence.mjs';
 import {BUSINESS_BUDGET} from './archive-capacity.mjs';
 // Immutable supporting evidence; never interpreted as a fiscal invoice.
 // Base64 storage participates in the recoverable archive byte budget.
@@ -35,6 +36,7 @@ export function storeExpenseAttachment(db,a,v){const prior=db.rows('SELECT * FRO
 export async function attachmentBytes(row){const b=evidence(row);ok(b.length===row.bytes&&await digest(b)===row.sha256,'Invalid attachment integrity');return b;}
 const verifiedArchives=new WeakMap();
 export async function verifyExpenseArchiveAttachments(archive){
+ await verifyCommercialEvidenceArchive(archive);
  const groups=[archive?.data?.e_attachment,archive?.data?.h_employee_attachment];if(groups.every(rows=>rows===undefined))return;
  for(let i=0;i<groups.length;i++){const rows=groups[i];if(rows===undefined)continue;ok(Array.isArray(rows)&&rows.length<=100000,'Invalid attachment archive');
  for(const r of rows){ok(r&&id(r.id)&&id(r.request)&&id(r.actor)&&(i===0?id(r.source_id)&&['direct','claim'].includes(r.source_kind):id(r.employee)&&['Identity','Contract','Certificate','Other'].includes(r.kind))&&typeof r.sha256==='string'&&/^[a-f0-9]{64}$/.test(r.sha256),'Invalid attachment archive metadata');await attachmentBytes(r);}}
