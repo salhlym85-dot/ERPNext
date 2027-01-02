@@ -121,7 +121,7 @@ export function enforceBranchScope(db,a,path,v){
  if(['state','branches','branch-stock','settings-read','settings-save','settings-history','messages','message-send','message-mark','notes','note-create','note-revise','notifications','notification-mark','pos-read','pos-carts'].includes(path))return;
  let branches=null;
  if(['invoice','trade','stock-entry','stock-count'].includes(path)){
-  branches=path==='trade'&&v?.lifecycle?tradeBranches(db,a,v.id):branchesForWarehouseInput(db,a,v);
+  branches=path==='trade'&&v?.lifecycle?tradeBranches(db,a,v.id):path==='trade'&&v?.serviceEvent?tradeBranches(db,a,v.order):branchesForWarehouseInput(db,a,v);
   if(path==='trade'&&v?.original)branches=combine([branches,tradeBranches(db,a,v.original)]);
   if(path==='trade'&&v?.revisionOf)branches=combine([tradeBranches(db,a,v.revisionOf),branchesForWarehouseInput(db,a,{...v,branch:serviceAttribution(db,a,'Trade',v.revisionOf)?.branch??'MAIN'})]);
  }else if(['reservation','fulfillment','trade-invoice','service-progress','purchase-progress'].includes(path))branches=tradeBranches(db,a,v?.order);

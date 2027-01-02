@@ -1,7 +1,7 @@
 // Pricing unit describes an actual service quantity; it must never silently
 // change a stock unit or FIFO quantity. Stock conversions require a separate
 // inventory UOM conversion contract.
-const labels=Object.freeze({unit:'Unit',hour:'Hr',day:'Day',week:'Week',month:'Month',year:'Year',shift:'Shift',job:'Job',trip:'Trip',meter:'m',area:'m²',volume:'m³',weight:'kg',tonne:'t',distance:'km'});
+const labels=Object.freeze({unit:'Unit',hour:'Hr',day:'Day',week:'Week',month:'Month','monthly-hours':'Month (260 h)','actual-hours':'Hr (actual)',year:'Year',shift:'Shift',job:'Job',trip:'Trip',meter:'m',area:'m²',volume:'m³',weight:'kg',tonne:'t',distance:'km'});
 export const COMMERCIAL_BILLING_UNITS=Object.freeze(Object.keys(labels));
 export function billingUnitLabel(line,item){
  if(!Object.hasOwn(line,'billingUnit'))return (item.whole||item.wholeUnit)?'Nos':'Unit';

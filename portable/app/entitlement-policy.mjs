@@ -63,7 +63,7 @@ export function enforceWorkspaceEntitlement(db,a,path,v){
  if(a.entitlement?.managed)require(a.entitlement.canWrite||reads.has(path));
  if(a.roleProfile){
   require(a.roleProfile.operations.includes(path));
-  if(!a.roleProfile.discounts&&(path==='invoice'||path==='trade'&&!v?.lifecycle))require(typeof v?.discount==='string'&&/^0+(?:\.0+)?$/.test(v.discount));
+  if(!a.roleProfile.discounts&&(path==='invoice'||path==='trade'&&!v?.lifecycle&&!v?.serviceEvent))require(typeof v?.discount==='string'&&/^0+(?:\.0+)?$/.test(v.discount));
   // Cost-free roles can operate sales/POS and stock quantities. Inventory
   // receipts/count valuations require cost access; the selected sales and
   // stock posting responses are projected by an explicit allow-list.

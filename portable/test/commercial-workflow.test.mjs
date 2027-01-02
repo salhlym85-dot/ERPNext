@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {nodeStore} from '../src/node-store.mjs';
-import {initializeWorkspace,saveCompany,saveParty,saveItem,issueInvoice,issueTrade,invoiceTrade,workspaceState,workspaceExport,restoreWorkspace,workspacePrint} from '../app/workspace.mjs';
+import {initializeWorkspace,saveCompany,saveParty,saveItem,issueInvoice,issueTrade,invoiceTrade,issueFulfillment,workspaceState,workspaceExport,restoreWorkspace,workspacePrint} from '../app/workspace.mjs';
 const d='2026-12-31',a={tenant:'WS-00000001-0000-4000-8000-000000000000',login:'owner',role:'owner'},b={tenant:'WS-00000002-0000-4000-8000-000000000000',login:'newowner',role:'owner'};
 const company={name:'Test',legalName:'Test legal',vat:'',city:'',openFrom:'2026-01-01',openTo:d,taxRateBps:1500};
 function setup(db){
@@ -15,18 +15,19 @@ test('commercial order and quotation create no fiscal/stock rows; exact conversi
  const so={...quote,requestId:'so',kind:'Sales Order',original:q.id};const o=issueTrade(db,a,so);assert.equal(o.id,'SO-2026-000001');
  assert.deepEqual(workspaceState(db,a).ledger,base.ledger);assert.deepEqual(workspaceState(db,a).stocks,base.stocks);
  assert.throws(()=>issueTrade(db,a,{...so,requestId:'duplicate-conversion'}),/already converted/);
- assert.throws(()=>invoiceTrade(db,a,{requestId:'bill',order:o.id,date:d}),/Insufficient/);
+ assert.throws(()=>invoiceTrade(db,a,{requestId:'bill',order:o.id,date:d}),/delivery before invoicing/);
+ assert.throws(()=>issueFulfillment(db,a,{requestId:'deliver',order:o.id,date:d,event:'Deliver',lines:[{lineIndex:0,quantity:2}]}),/Insufficient/);
  assert.equal(workspaceState(db,a).commercial.find(x=>x.id===o.id).linkedInvoice,null);
  const po=issueTrade(db,a,{...quote,requestId:'po',kind:'Purchase Order',party:'S'});
  assert.equal(invoiceTrade(db,a,{requestId:'receive',order:po.id,date:d}).id,'PI-2026-000001');
- const sale=invoiceTrade(db,a,{requestId:'bill',order:o.id,date:d});assert.equal(sale.id,'SI-2026-000001');assert.equal(sale.calculation.totalMinor,q.calculation.totalMinor);
- assert.equal(invoiceTrade(db,a,{requestId:'bill',order:o.id,date:d}).replayed,true);
- assert.throws(()=>invoiceTrade(db,a,{requestId:'again',order:o.id,date:d}),/already invoiced/);
+ const delivery={requestId:'deliver',order:o.id,date:d,event:'Deliver',lines:[{lineIndex:0,quantity:2}]};issueFulfillment(db,a,delivery);const billing={...delivery,requestId:'bill',event:'Bill'};const sale=issueFulfillment(db,a,billing);assert.equal(sale.id,'SI-2026-000001');assert.equal(sale.calculation.totalMinor,q.calculation.totalMinor);
+ assert.equal(issueFulfillment(db,a,billing).replayed,true);
+ assert.throws(()=>invoiceTrade(db,a,{requestId:'again',order:o.id,date:d}),/requires fulfillment/);assert.throws(()=>issueFulfillment(db,a,{...billing,requestId:'again'}),/remaining|delivered|fulfilled|available|overbilling/i);
  assert.equal(workspaceState(db,a).documents.find(x=>x.id===sale.id).commercialReference,o.id);
  assert.match(workspacePrint(db,a,q.id),/Quotation/);assert.equal(workspacePrint(db,{...a,role:'purchasing'},q.id),null);
  const archive=workspaceExport(db,a),bad=structuredClone(archive);bad.data.w_trade_link[0].invoice_id=sale.id;
  assert.throws(()=>restoreWorkspace(db,b,bad),/Invalid archived order invoice link/);assert.equal(workspaceState(db,b).company,null);
- assert.equal(restoreWorkspace(db,b,archive).restored,2);assert.equal(workspaceState(db,b).commercial.length,3);
+ assert.equal(restoreWorkspace(db,b,archive).restored,3);assert.equal(workspaceState(db,b).commercial.length,3);
  assert.deepEqual(workspaceState(db,b).stocks,workspaceState(db,a).stocks);
  }finally{db.close();}
 });

@@ -1,5 +1,5 @@
 import test from 'node:test';import assert from 'node:assert/strict';import {nodeStore} from '../src/node-store.mjs';
-import {initializeWorkspace,saveCompany,saveParty,saveWarehouse,saveItem,createWorkspaceAccount,issueStockEntry,issueStockCount,issueTrade,issueReservation,issueInvoice,invoiceTrade,workspaceInventorySource,workspaceInventoryPagedSource,workspaceInventoryControls,workspaceStockLedger,workspaceExport,restoreWorkspace} from '../app/workspace.mjs';
+import {initializeWorkspace,saveCompany,saveParty,saveWarehouse,saveItem,createWorkspaceAccount,issueStockEntry,issueStockCount,issueTrade,issueReservation,issueInvoice,invoiceTrade,issueFulfillment,workspaceInventorySource,workspaceInventoryPagedSource,workspaceInventoryControls,workspaceStockLedger,workspaceExport,restoreWorkspace} from '../app/workspace.mjs';
 import {unifiedReport} from '../app/report-preview.mjs';
 import {stockEntrySearchReady} from '../app/inventory-history-index.mjs';
 import {inventoryDirectory} from '../app/inventory-view.mjs';import {inventoryReadIndexReady} from '../app/inventory-read-index.mjs';
@@ -16,7 +16,7 @@ test('derived stocks and reservations retain exact FIFO values across bounded mi
  assert.equal(inventoryReadIndexReady(db,a.tenant,20),false);
  issueInvoice(db,a,{requestId:'direct-sale',kind:'Sales Invoice',date,party:'C',discount:'0',included:false,lines:[{item:'A',warehouse:'MAIN',quantity:'3',unitPrice:'100'}]});
  while(!inventoryReadIndexReady(db,a.tenant,50)){}parity();
- invoiceTrade(db,a,{requestId:'order-invoice',order:order.id,date});parity();assert.equal(workspaceInventorySource(db,a,{tab:'catalog'}).stocks[0].reserved,0);
+ assert.throws(()=>invoiceTrade(db,a,{requestId:'order-direct',order:order.id,date}),/delivery before invoicing/);const delivery={requestId:'order-delivery',order:order.id,date,event:'Deliver',lines:[{lineIndex:0,quantity:5}]};issueFulfillment(db,a,delivery);parity();issueFulfillment(db,a,{...delivery,event:'Bill',requestId:'order-invoice'});parity();assert.equal(workspaceInventorySource(db,a,{tab:'catalog'}).stocks[0].reserved,0);
  saveItem(db,a,{code:'SERVICE',name:'Service',stock:false,wholeUnit:false,warehouse:''});saveItem(db,a,{code:'EMPTY',name:'Empty',stock:true,wholeUnit:true,warehouse:'W2'});
  const controls=workspaceInventoryControls(db,a);
  for(const tab of ['catalog','balances'])for(const warehouse of ['','MAIN','W2'])for(const status of ['All','Stock','Service','Available','Zero','Reserved','Low'])for(const page of [1,99999]){const q={tab,warehouse,status,query:'',page};assert.deepEqual(workspaceInventoryPagedSource(db,a,q,controls,25),inventoryDirectory(workspaceInventorySource(db,a,{tab},{legacy:true}),controls,q,false,25),JSON.stringify(q));}

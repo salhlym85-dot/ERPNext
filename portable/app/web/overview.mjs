@@ -10,6 +10,7 @@ export const modules = [
 ];
 export function tradeStatus(row){
  if(row.kind==='Quotation')return row.quoteState==='Cancelled'?'ملغى':row.linkedOrder?'تم التحويل':'غير محوّل';
+ if(row.serviceState==='Close'||row.serviceLifecycle?.closed)return 'مقفل';if(row.serviceState==='Return'||row.serviceLifecycle?.returned)return 'تم إرجاع المعدة';if(row.serviceState==='Handover'||row.serviceLifecycle?.handover)return 'قيد التنفيذ';
  if(row.linkedInvoice||row.billingComplete)return 'تمت الفوترة';
  if(row.progressStatus)return row.progressStatus==='Complete'?'تمت فوترة المستخلصات':row.progressStatus==='ServiceComplete'?'تمت فوترة الخدمات':'فوترة مرحلية';
  if(row.progress?.length)return row.progress.at(-1).result.remaining.every(n=>n===0)?(row.lines?.some(l=>l.warehouse)?'تمت فوترة الخدمات':'تمت فوترة المستخلصات'):'فوترة مرحلية';

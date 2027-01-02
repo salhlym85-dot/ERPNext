@@ -21,10 +21,10 @@ test('release cannot exceed original line reservation and only linked full conve
 });
 
 import {nodeStore} from '../src/node-store.mjs';
-import {initializeWorkspace,saveCompany,saveWarehouse,saveItem,saveParty,createWorkspaceAccount,issueStockEntry,issueTrade,issueReservation,issueInvoice,invoiceTrade,issueStockCount,workspaceState,workspaceExport,restoreWorkspace} from '../app/workspace.mjs';
+import {initializeWorkspace,saveCompany,saveWarehouse,saveItem,saveParty,createWorkspaceAccount,issueStockEntry,issueTrade,issueReservation,issueInvoice,invoiceTrade,issueFulfillment,issueStockCount,workspaceState,workspaceExport,restoreWorkspace} from '../app/workspace.mjs';
 const a={tenant:'WS-00000000-0000-4000-8000-000000000001',role:'owner',login:'owner'};
 const date='2026-12-31';
-test('workspace reservation prevents direct sales, transfers and counts spending another order stock; linked invoice atomically consumes',()=>{
+test('workspace reservation prevents direct sales, transfers and counts spending another order stock; linked delivery atomically consumes, then invoice posts',()=>{
  const db=nodeStore();try{
   initializeWorkspace(db);
   saveCompany(db,a,{name:'Test',legalName:'Test',vat:'',city:'',openFrom:'2026-01-01',openTo:date,taxRateBps:1500});
@@ -43,17 +43,17 @@ test('workspace reservation prevents direct sales, transfers and counts spending
   assert.deepEqual(workspaceState(db,a),reservedState);
   assert.throws(()=>issueReservation(db,a,{...reserve,requestId:'more',lines:[{lineIndex:0,quantity:1}]}),/remaining order/);
   issueInvoice(db,a,{...sale,lines:[{...sale.lines[0],quantity:'4'}]});
-  const linked=invoiceTrade(db,a,{requestId:'linked',order:order.id,date});
+  assert.throws(()=>invoiceTrade(db,a,{requestId:'linked-direct',order:order.id,date}),/delivery before invoicing/);const delivery={requestId:'linked-delivery',order:order.id,date,event:'Deliver',lines:[{lineIndex:0,quantity:5}]};issueFulfillment(db,a,delivery);const bill={...delivery,event:'Bill',requestId:'linked'};const linked=issueFulfillment(db,a,bill);
   const after=workspaceState(db,a);assert.equal(after.stocks[0].qty,1);assert.equal(after.stocks[0].reserved,0);assert.equal(after.reservations.filter(x=>x.event==='Consume').length,1);
-  assert.equal(invoiceTrade(db,a,{requestId:'linked',order:order.id,date}).id,linked.id);assert.deepEqual(workspaceState(db,a),after);
-  assert.throws(()=>issueReservation(db,a,{...reserve,requestId:'after'}),/Invalid reservation order/);
+  assert.equal(issueFulfillment(db,a,bill).id,linked.id);assert.deepEqual(workspaceState(db,a),after);
+  assert.throws(()=>issueReservation(db,a,{...reserve,requestId:'after'}),/Invalid reservation order|remaining order quantity/);
   // A separate unfulfilled order keeps a live reservation through recovery.
   const open=issueTrade(db,a,{requestId:'open-order',kind:'Sales Order',date,party:'C',lines:[{item:'A',warehouse:'MAIN',quantity:'1',unitPrice:'100'}],discount:'0',included:false,original:null});
   const pending={requestId:'open-reserve',order:open.id,date,event:'Reserve',lines:[{lineIndex:0,quantity:1}]};issueReservation(db,a,pending);
   const archived=workspaceExport(db,a),b={...a,tenant:'WS-00000000-0000-4000-8000-000000000002',login:'second'};
   const corrupt=structuredClone(archived),rr=JSON.parse(corrupt.data.w_reservation[0].result);rr.lines[0].afterReserved=999;corrupt.data.w_reservation[0].result=JSON.stringify(rr);
   assert.throws(()=>restoreWorkspace(db,b,corrupt),/reservation parity/);assert.equal(workspaceState(db,b).company,null);
-  assert.equal(restoreWorkspace(db,b,archived).restored,3);assert.deepEqual(workspaceState(db,b).reservations,workspaceState(db,a).reservations);assert.deepEqual(workspaceState(db,b).stocks,workspaceState(db,a).stocks);
+  assert.equal(restoreWorkspace(db,b,archived).restored,4);assert.deepEqual(workspaceState(db,b).reservations,workspaceState(db,a).reservations);assert.deepEqual(workspaceState(db,b).stocks,workspaceState(db,a).stocks);
   const released=issueReservation(db,b,{...pending,requestId:'release',event:'Release'});assert.equal(released.lines[0].afterReserved,0);assert.equal(workspaceState(db,b).stocks[0].available,1);assert.equal(workspaceState(db,a).stocks[0].available,0);
 
  }finally{db.close();}
