@@ -9,12 +9,12 @@ export const navigationDomains=Object.freeze([
  {id:'admin',label:'الإدارة',icon:11,keys:['settings']}
 ]);
 export const navigationGroups=Object.freeze(navigationDomains.map(({label,keys})=>[label,keys]));
-export const commercialParent=v=>['quotes','salesOrders','sales','salesOverview','salesDelivery'].includes(v)?'sales':['purchaseOrders','purchases','purchaseOverview'].includes(v)?'purchases':null;
+export const commercialParent=v=>['quotes','salesOrders','sales','salesOverview','salesDelivery'].includes(v)?'sales':['purchaseOrders','purchases','purchaseOverview','purchaseDelivery'].includes(v)?'purchases':null;
 export const primaryModule=v=>!['quotes','salesOrders','purchaseOrders'].includes(v);
 export const commercialStages=purchase=>purchase?[
- ['purchaseOverview','نظرة عامة'],['purchaseOrders','أوامر الشراء'],['purchase-physical','الاستلام'],['purchases','الفواتير والسجل'],['purchase-adjustments','الإشعارات والمرتجعات'],['payments','السداد والتسويات']
+ ['purchaseOverview','نظرة عامة'],['purchaseOrders','طلبات الشراء'],['purchaseDelivery','الاستلام والإرجاع'],['purchases','الفواتير'],['purchase-adjustments','الإشعارات والمرتجعات'],['payments','السداد والتسويات']
 ]:[
- ['salesOverview','نظرة عامة'],['quotes','عروض الأسعار'],['salesOrders','أوامر البيع'],['salesDelivery','التسليم والإرجاع'],['sales-rental','التأجير وإدارة المعدات'],['sales','الفواتير والسجل'],['sales-adjustments','الإشعارات والمرتجعات'],['payments','التحصيل والتسويات']
+ ['salesOverview','نظرة عامة'],['quotes','عروض الأسعار'],['salesOrders','أوامر البيع'],['salesDelivery','التسليم والإرجاع'],['sales-rental','التأجير وإدارة المعدات'],['sales','الفواتير'],['sales-adjustments','الإشعارات والمرتجعات'],['payments','التحصيل والتسويات']
 ];
 export const commercialRecordRoute=kind=>({
  Quotation:'quotes','Sales Order':'salesOrders','Purchase Order':'purchaseOrders',

@@ -1,5 +1,6 @@
 import {SALES_ACTIVITIES} from './web/sales-activity.mjs';
 import {ACTIVITY_FILTERS,matchesActivity} from './sales-cycle.mjs';
+import {saudiToday} from './invoice-due.mjs';
 // List projection over tenant/branch/plan-authorized commercial documents.
 // Return only one page of compact records; no stock, journal or line payload.
 const ok=(v,m)=>{if(!v)throw Error(m);};
@@ -7,18 +8,21 @@ const normalize=v=>String(v??'').normalize('NFKD').replace(/[\u064B-\u065F\u0670
 const iso=v=>typeof v==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(v)&&Number.isFinite(Date.parse(v))&&new Date(v).toISOString().slice(0,10)===v;
 const types=['All','Adjustments','Physical','Sales Invoice','Sales Return','Sales Credit Note','Sales Debit Note','Delivery Note','Delivery Return'];
 const purchaseTypes=['All','Adjustments','Physical','Purchase Invoice','Purchase Return','Purchase Credit Note','Purchase Debit Note','Purchase Receipt','Purchase Receipt Return'];
-const statuses=['All','Open','Settled','Credit','Physical'];
+const statuses=['All','Open','Unpaid','Partial','Overdue','Settled','Credit','Physical'];
+const limit=(v,k)=>!Object.hasOwn(v,k)||Number.isSafeInteger(v[k])&&v[k]>=0&&v[k]<=1e13;
 function sum(rows,key){let n=0;for(const r of rows){const v=r[key]??0;ok(Number.isSafeInteger(v)&&Number.isSafeInteger(n+v),'Sales total exceeds exact range');n+=v;}return n;}
+const matchesStatus=(x,v)=>v.status==='All'||(v.status==='Overdue'?x.outstanding>0&&!!x.dueDate&&x.dueDate<saudiToday():v.status==='Unpaid'?x.outstanding>0&&x.outstanding>=x.totalMinor:v.status==='Partial'?x.outstanding>0&&x.outstanding<x.totalMinor:status(x)===v.status);
+const matchesAmount=(x,v)=>!(Object.hasOwn(v,'min')&&!(Math.abs(x.totalMinor)>=v.min))&&!(Object.hasOwn(v,'max')&&!(Math.abs(x.totalMinor)<=v.max));
 function status(r){return r.outstanding===null?'Physical':r.outstanding<0?'Credit':r.outstanding>0?'Open':'Settled';}
 export function salesListInput(v,purchase=false){
- ok(v&&Object.keys(v).length===6+(Object.hasOwn(v,'party')?1:0)+(Object.hasOwn(v,'activity')?1:0)&&(!Object.hasOwn(v,'activity')||!purchase&&ACTIVITY_FILTERS.includes(v.activity))&&(!Object.hasOwn(v,'party')||typeof v.party==='string'&&v.party.length<=96)&&['kind','status','query','from','to','page'].every(k=>Object.hasOwn(v,k))&&(purchase?purchaseTypes:types).includes(v.kind)&&statuses.includes(v.status)&&typeof v.query==='string'&&v.query.length<=120&&typeof v.from==='string'&&typeof v.to==='string'&&(!v.from||iso(v.from))&&(!v.to||iso(v.to))&&(!v.from||!v.to||v.from<=v.to)&&Number.isSafeInteger(v.page)&&v.page>=1&&v.page<=100000,'Invalid sales list query');
+ ok(v&&Object.keys(v).length===6+['party','activity','min','max'].filter(k=>Object.hasOwn(v,k)).length&&limit(v,'min')&&limit(v,'max')&&(!Object.hasOwn(v,'activity')||!purchase&&ACTIVITY_FILTERS.includes(v.activity))&&(!Object.hasOwn(v,'party')||typeof v.party==='string'&&v.party.length<=96)&&['kind','status','query','from','to','page'].every(k=>Object.hasOwn(v,k))&&(purchase?purchaseTypes:types).includes(v.kind)&&statuses.includes(v.status)&&typeof v.query==='string'&&v.query.length<=120&&typeof v.from==='string'&&typeof v.to==='string'&&(!v.from||iso(v.from))&&(!v.to||iso(v.to))&&(!v.from||!v.to||v.from<=v.to)&&Number.isSafeInteger(v.page)&&v.page>=1&&v.page<=100000,'Invalid sales list query');
  return v;
 }
 export function commercialSalesPage(state,v,purchase=false,pageSize=25,allRows=false){
  salesListInput(v,purchase);const kinds=purchase?purchaseTypes:types,prefix=purchase?'Purchase':'Sales';
  const q=normalize(v.query),all=state.documents.filter(x=>x.channel==='Commercial'&&kinds.includes(x.kind)&&matchingActivity(x,v)&&(!v.party||x.party.code===v.party)&&(!v.from||x.date>=v.from)&&(!v.to||x.date<=v.to));
  const groupMatch=x=>v.kind==='All'||x.kind===v.kind||v.kind==='Adjustments'&&[prefix+' Credit Note',prefix+' Debit Note',prefix+' Return'].includes(x.kind)||v.kind==='Physical'&&[purchase?'Purchase Receipt':'Delivery Note',purchase?'Purchase Receipt Return':'Delivery Return'].includes(x.kind);
- const matching=all.filter(x=>groupMatch(x)&&(v.status==='All'||status(x)===v.status)&&[[x.id,x.kind,x.party.name,x.party.code,x.original],[x.salesOrder,x.customerPO]].some(part=>normalize(part.join(' ')).includes(q)));
+ const matching=all.filter(x=>groupMatch(x)&&matchesStatus(x,v)&&matchesAmount(x,v)&&[[x.id,x.kind,x.party.name,x.party.code,x.original],[x.salesOrder,x.customerPO]].some(part=>normalize(part.join(' ')).includes(q)));
  const pages=Math.max(1,Math.ceil(matching.length/pageSize)),page=Math.min(v.page,pages);
  const invoices=all.filter(x=>x.kind===prefix+' Invoice'),debits=all.filter(x=>x.kind===prefix+' Debit Note'),credits=all.filter(x=>[prefix+' Return',prefix+' Credit Note'].includes(x.kind));
  const source=all.filter(x=>x.outstanding!==null);
@@ -26,21 +30,25 @@ export function commercialSalesPage(state,v,purchase=false,pageSize=25,allRows=f
 }
 
 export function tradeListInput(v,purchase=false){
- ok(v&&Object.keys(v).length===5+(Object.hasOwn(v,'activity')?1:0)&&(!Object.hasOwn(v,'activity')||!purchase&&ACTIVITY_FILTERS.includes(v.activity))&&['kind','query','from','to','page'].every(k=>Object.hasOwn(v,k))&&(purchase?['Purchase Order']:['Quotation','Sales Order']).includes(v.kind)&&typeof v.query==='string'&&v.query.length<=120&&typeof v.from==='string'&&typeof v.to==='string'&&(!v.from||iso(v.from))&&(!v.to||iso(v.to))&&(!v.from||!v.to||v.from<=v.to)&&Number.isSafeInteger(v.page)&&v.page>=1&&v.page<=100000,'Invalid sales trade query');return v;
+ ok(v&&Object.keys(v).length===5+['activity','status'].filter(k=>Object.hasOwn(v,k)).length&&(!Object.hasOwn(v,'status')||(v.kind==='Quotation'?['Open','Ordered','Cancelled']:['None','Partial','Invoiced']).includes(v.status))&&(!Object.hasOwn(v,'activity')||!purchase&&ACTIVITY_FILTERS.includes(v.activity))&&['kind','query','from','to','page'].every(k=>Object.hasOwn(v,k))&&(purchase?['Purchase Order']:['Quotation','Sales Order']).includes(v.kind)&&typeof v.query==='string'&&v.query.length<=120&&typeof v.from==='string'&&typeof v.to==='string'&&(!v.from||iso(v.from))&&(!v.to||iso(v.to))&&(!v.from||!v.to||v.from<=v.to)&&Number.isSafeInteger(v.page)&&v.page>=1&&v.page<=100000,'Invalid sales trade query');return v;
 }
+// The one word a register row shows: what became of a quotation, or how far
+// an order has been invoiced.
+export const tradeListStatus=x=>x.kind==='Quotation'?x.quoteState==='Cancelled'?'Cancelled':x.linkedOrder?'Ordered':'Open':x.linkedInvoice||x.billingComplete||x.progressStatus==='Complete'?'Invoiced':x.billCount>0||x.progressStatus||x.billedMinor>0?'Partial':'None';
+const matchingStatus=(x,v)=>!v.status||tradeListStatus(x)===v.status;
 const matchingActivity=(x,v)=>matchesActivity(x.activityType,v.activity);
 export function tradeNavigationIds(rows,v){
- const q=normalize(v.query);return rows.filter(x=>matchingActivity(x,v)&&x.kind===v.kind&&(!v.from||x.date>=v.from)&&(!v.to||x.date<=v.to)&&normalize([x.number??x.id,x.party.name,x.party.code,x.linkedOrder,x.linkedInvoice,x.date,x.customerPO].join(' ')).includes(q)).map(x=>x.id);
+ const q=normalize(v.query);return rows.filter(x=>matchingActivity(x,v)&&matchingStatus(x,v)&&x.kind===v.kind&&(!v.from||x.date>=v.from)&&(!v.to||x.date<=v.to)&&normalize([x.number??x.id,x.party.name,x.party.code,x.linkedOrder,x.linkedInvoice,x.date,x.customerPO].join(' ')).includes(q)).map(x=>x.id);
 }
 export function recordPosition(ids,id){
  const index=ids.indexOf(id);return index<0?null:{position:index+1,total:ids.length,previous:ids[index-1]??null,next:ids[index+1]??null};
 }
 export function tradeRecordPosition(rows,v,id){return recordPosition(tradeNavigationIds(rows,v),id);}
 export function commercialTradePage(state,v,purchase=false,pageSize=25,allRows=false){
- tradeListInput(v,purchase);const q=normalize(v.query),all=state.commercial.filter(x=>matchingActivity(x,v)&&x.kind===v.kind&&(!v.from||x.date>=v.from)&&(!v.to||x.date<=v.to)),matching=all.filter(x=>normalize([x.number??x.id,x.party.name,x.party.code,x.linkedOrder,x.linkedInvoice,x.date,x.customerPO].join(' ')).includes(q));
+ tradeListInput(v,purchase);const q=normalize(v.query),all=state.commercial.filter(x=>matchingActivity(x,v)&&x.kind===v.kind&&(!v.from||x.date>=v.from)&&(!v.to||x.date<=v.to)),matching=all.filter(x=>matchingStatus(x,v)&&normalize([x.number??x.id,x.party.name,x.party.code,x.linkedOrder,x.linkedInvoice,x.date,x.customerPO].join(' ')).includes(q));
  const eligible=all.filter(x=>x.quoteState!=='Cancelled'),linked=eligible.filter(x=>v.kind==='Quotation'?x.linkedOrder:x.linkedInvoice||x.billingComplete||x.progressStatus==='Complete'),pages=Math.max(1,Math.ceil(matching.length/pageSize)),page=Math.min(v.page,pages);
  const totalMinor=eligible.reduce((n,x)=>{ok(Number.isSafeInteger(x.calculation.totalMinor)&&Number.isSafeInteger(n+x.calculation.totalMinor),'Trade amount limit');return n+x.calculation.totalMinor;},0);
- return {...state,commercial:[],tradePage:{kind:v.kind,page,pages,total:matching.length,rows:allRows?matching:matching.slice((page-1)*pageSize,page*pageSize),metrics:{count:eligible.length,totalMinor,linked:linked.length,unlinked:eligible.length-linked.length}}};
+ return {...state,commercial:[],tradePage:{kind:v.kind,page,pages,total:matching.length,rows:(allRows?matching:matching.slice((page-1)*pageSize,page*pageSize)).map(x=>({...x,listStatus:tradeListStatus(x)})),metrics:{count:eligible.length,totalMinor,linked:linked.length,unlinked:eligible.length-linked.length}}};
 }
 
 // Exports reuse the very same filtered, tenant/branch-scoped rows as the

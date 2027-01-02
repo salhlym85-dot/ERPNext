@@ -25,7 +25,7 @@ try{
  assert.equal((await activity('private-lab',revision,'All')).status,200);assert.equal((await list('Quotation',lab)).tradePage.total,samples,'nothing was lost');
  // A customer: the owner sees only what the platform set, at once.
  const owner=await data('platform/owner',{login:'serviceco'},dc);
- await data('platform/plan',{requestId:'plan',code:'FULL',expectedRevision:0,nameAr:'كاملة',nameEn:'Full',modules:['sales','pos','rental','projects','accounting'],maxUsers:2,maxBranches:1,annualPriceMinor:0,enabled:true},dc);
+ await data('platform/plan',{requestId:'plan',code:'FULL',expectedRevision:0,nameAr:'كاملة',nameEn:'Full',modules:['sales','purchasing','pos','rental','projects','accounting'],maxUsers:2,maxBranches:1,annualPriceMinor:0,enabled:true},dc);
  assert.equal((await activity(owner.tenant,0,'Services')).status,200);assert.equal((await activity(owner.tenant,0,'Retail')).status,409,'stale revision');
  await data('platform/subscription',{requestId:'sub',tenant:owner.tenant,expectedRevision:0,plan:'FULL',planRevision:1,starts:day,ends:day,status:'Active',reason:'Check'},dc);
  const oc=cookie(await req('login',{login:owner.login,key:owner.key}));
@@ -35,6 +35,13 @@ try{
  const quote={kind:'Quotation',requestId:'q1',date:day,party:'C',discount:'0',included:false,original:null,activity:{...blankSalesActivity('Services'),scope:'Scope'},lines:[{item:'S',quantity:'1',unitPrice:'100'}]};
  const q=(await data('trade',quote,oc)).result;assert.equal((await req('trade',{...quote,requestId:'q2',activity:blankSalesActivity('MaterialSupply')},oc)).status,409);assert.equal((await list('Quotation',oc)).tradePage.total,1);
  assert.equal((await req('pos-screen',query['pos-screen'],oc)).status,403);
+ // An order saves a draft; the draft is listed, refused to others and posted once.
+ const so=(await data('trade',{...quote,kind:'Sales Order',requestId:'o1',original:q.id},oc)).result,command={order:so.id,date:day,reference:'Done',lines:[{lineIndex:0,netMinor:10000}]},draft={requestId:'d1',action:'Save',draft:null,expectedRevision:0,path:'service-progress',command},bills=()=>data('sales-list',{kind:'Sales Invoice',status:'All',query:'',from:'',to:'',page:1},oc);
+ assert.match((await (await req('invoice-draft',{...draft,requestId:'d3',path:'purchase-progress'},oc)).json()).error,/Permission/);
+ const made=(await data('invoice-draft',draft,oc)).result;assert.equal(made.draft,'DRAFT-000001');let register=await bills();assert.equal(register.salesPage.total,0);assert.deepEqual(register.invoiceDrafts.map(d=>[d.id,d.totalMinor]),[[made.draft,11500]]);
+ assert.equal((await req('invoice-draft',{...draft,requestId:'d2'},oc)).status,409);
+ assert.equal((await data('sales-detail',{id:made.draft},oc)).documents[0].status,'Draft');const post={requestId:'p1',action:'Post',draft:made.draft,expectedRevision:1},posted=(await data('invoice-draft',post,oc)).result;assert.equal((await data('invoice-draft',post,oc)).result.invoice,posted.invoice);
+ register=await bills();assert.deepEqual([register.invoiceDrafts.length,register.salesPage.rows[0].id,register.salesPage.rows[0].netMinor],[0,posted.invoice,10000]);assert.equal((await data('purchase-delivery',{activity:'All',stage:'All',query:'',page:1},oc)).deliveryPage.total,0);
  // A change applies to the open session; the earlier documents stay readable.
  assert.equal((await activity(owner.tenant,1,'MaterialSupply')).status,200);const after=await list('Quotation',oc);assert.equal(after.tradePage.total,0);assert.equal(after.otherActivityDocuments,true);
  const other=await data('sales-trade-list',{kind:'Quotation',query:'',from:'',to:'',page:1,activity:'Other'},oc);assert.deepEqual(other.tradePage.rows.map(r=>r.id),[q.id]);

@@ -35,6 +35,6 @@ export function projectCostlessStockDocument(d){
  return {...pick(d,['id','kind','date','original','commercialReference','fulfillmentLinked','stockPurpose','stockMemo','returnReason']),lines:d.lines.map(l=>pick(l,['item','name','quantity','warehouse','fromWarehouse','toWarehouse'])),calculation:null,gl:[],stocks:[],paymentAllocations:[],stockValueMinor:null,outstanding:null,amountMinor:null};
 }
 
-export function projectCommercialFulfillment(events){return events.map(e=>({...pick(e,['doc','date','event','reason']),...(Array.isArray(e.lines)?{lines:e.lines.map(l=>pick(l,['lineIndex','item','warehouse','quantity','fulfilled','returned','billed']))}:{}),...(Array.isArray(e.allocations)?{allocations:e.allocations.map(allocation)}:{})}));}
+export function projectCommercialFulfillment(events){return events.map(e=>({...pick(e,['doc','date','event','reason','original']),...(Array.isArray(e.lines)?{lines:e.lines.map(l=>pick(l,['lineIndex','item','warehouse','quantity','fulfilled','returned','billed']))}:{}),...(Array.isArray(e.allocations)?{allocations:e.allocations.map(allocation)}:{})}));}
 
 export function projectQuantityCount(result){return {...pick(result,['id','date','memo','receiptDoc','issueDoc','replayed']),lines:(result.lines??[]).map(l=>pick(l,['item','warehouse','expectedSeq','expectedQuantity','countedQuantity','difference','afterSeq','adjustmentDoc']))};}

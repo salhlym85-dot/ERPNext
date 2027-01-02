@@ -104,26 +104,28 @@ export const DELIVERY_STAGES=Object.freeze(['All','Waiting','Active','Done']);
 export function salesDeliveryInput(v){
  ok(exact(v,['activity','stage','query','page'])&&ACTIVITY_FILTERS.includes(v.activity)&&DELIVERY_STAGES.includes(v.stage)&&typeof v.query==='string'&&v.query.length<=120&&Number.isSafeInteger(v.page)&&v.page>=1&&v.page<=100000,'Invalid sales delivery query');return v;
 }
-export function salesDeliveryRows(db,tenant){
+// A purchase order is followed the same way: goods received and sent back.
+export function salesDeliveryRows(db,tenant,purchase=false){
+ const into=purchase?'Receive':'Deliver';
  const moves=new Map(),custody=new Map(),used=new Map(),units=new Map();
  const push=(m,k,v)=>{if(!m.has(k))m.set(k,[]);m.get(k).push(v);};
- for(const r of db.rows("SELECT order_id,doc,date,event,result FROM w_fulfillment WHERE tenant=? AND event='Deliver' UNION ALL SELECT order_id,doc,date,'Return' event,result FROM w_fulfillment_return WHERE tenant=? ORDER BY date,doc",tenant,tenant))push(moves,r.order_id,{doc:r.doc,date:r.date,event:r.event,lines:JSON.parse(r.result).lines??[]});
+ for(const r of db.rows("SELECT order_id,doc,date,event,result FROM w_fulfillment WHERE tenant=? AND event=? UNION ALL SELECT order_id,doc,date,'Return' event,result FROM w_fulfillment_return WHERE tenant=? ORDER BY date,doc",tenant,into,tenant))push(moves,r.order_id,{doc:r.doc,date:r.date,event:r.event,lines:JSON.parse(r.result).lines??[]});
  for(const r of db.rows("SELECT order_id,event,json_extract(input,'$.date') date FROM w_service_order_event WHERE tenant=?",tenant))push(custody,r.order_id,r);
  for(const r of db.rows("SELECT g.order_id,MAX(json_extract(l.value,'$.measurement.to')) upto FROM w_service_progress g,json_each(g.result,'$.lines') l WHERE g.tenant=? GROUP BY g.order_id",tenant))if(r.upto)used.set(r.order_id,r.upto);
  for(const r of db.rows("SELECT u.id,json_extract(i.result,'$.plate') plate FROM r_unit u LEFT JOIN r_unit_identity i ON i.tenant=u.tenant AND i.unit=u.id WHERE u.tenant=?",tenant))units.set(r.id,r.plate);
  const rows=[];
- for(const t of db.rows("SELECT t.id,t.date,t.request_json,json_extract(t.party_json,'$.name') name,json_extract(t.party_json,'$.code') code,"+poSQL+" customer_po,(SELECT 1 FROM w_trade_link x WHERE x.tenant=t.tenant AND x.order_id=t.id) invoiced FROM w_trade t WHERE t.tenant=? AND t.kind='Sales Order' ORDER BY t.date DESC,t.id DESC",tenant)){
+ for(const t of db.rows("SELECT t.id,t.date,t.request_json,json_extract(t.party_json,'$.name') name,json_extract(t.party_json,'$.code') code,"+poSQL+" customer_po,(SELECT 1 FROM w_trade_link x WHERE x.tenant=t.tenant AND x.order_id=t.id) invoiced FROM w_trade t WHERE t.tenant=? AND t.kind=? ORDER BY t.date DESC,t.id DESC",tenant,purchase?'Purchase Order':'Sales Order')){
   const v=JSON.parse(t.request_json),equipment=(v.layout??[]).filter(l=>l.kind==='line'&&l.equipment).map(l=>({id:l.equipment.id,number:l.equipment.number,name:l.equipment.name,plate:units.get(l.equipment.id)??null}));
   const rental=equipment.length>0||v.lines.some(l=>measuredServiceUnit(l.billingUnit)),stock=v.lines.map((l,i)=>({l,i})).filter(x=>x.l.warehouse);if(!rental&&!stock.length)continue;
-  const row={id:t.id,kind:'Sales Order',date:t.date,party:{kind:'Customer',code:t.code,name:t.name},activityType:salesActivityType(v.activity),customerPO:t.customer_po,equipment,fulfillment:[]};
+  const row={id:t.id,kind:purchase?'Purchase Order':'Sales Order',date:t.date,party:{kind:purchase?'Supplier':'Customer',code:t.code,name:t.name},activityType:salesActivityType(v.activity),customerPO:t.customer_po,equipment,fulfillment:[]};
   if(rental){
    const e=Object.fromEntries((custody.get(t.id)??[]).filter(x=>x.event!=='NoCharge').map(x=>[x.event,x.date]));
    rows.push({...row,mode:'Custody',status:e.Close?'Closed':e.Return?'Returned':e.Handover?'InService':'AwaitingHandover',stage:e.Return?'Done':e.Handover?'Active':'Waiting',handover:e.Handover??null,returned:e.Return??null,billedTo:used.get(t.id)??null,plannedTo:v.activity?.plannedTo||null});continue;
   }
-  const list=moves.get(t.id)??[],qty=event=>list.filter(m=>m.event===event).reduce((n,m)=>n+m.lines.reduce((s,l)=>s+Number(l.quantity),0),0),ordered=stock.reduce((n,x)=>n+Number(x.l.quantity),0),delivered=qty('Deliver'),returned=qty('Return');
+  const list=moves.get(t.id)??[],qty=event=>list.filter(m=>m.event===event).reduce((n,m)=>n+m.lines.reduce((s,l)=>s+Number(l.quantity),0),0),ordered=stock.reduce((n,x)=>n+Number(x.l.quantity),0),delivered=qty(into),returned=qty('Return');
   // A whole-order invoice posted before delivery notes existed moved the stock.
   const net=delivered-returned,complete=net>=ordered||!!t.invoiced,allBack=!complete&&delivered>0&&net<=0;
-  rows.push({...row,mode:'Stock',status:complete?'Delivered':allBack?'GoodsReturned':delivered?'PartialDelivery':'AwaitingDelivery',stage:complete||allBack?'Done':delivered?'Active':'Waiting',ordered,delivered:t.invoiced?ordered:delivered,returnedQuantity:returned,remaining:complete?0:ordered-net,lastDate:list.filter(m=>m.event==='Deliver').at(-1)?.date??null});
+  rows.push({...row,mode:'Stock',status:complete?'Delivered':allBack?'GoodsReturned':delivered?'PartialDelivery':'AwaitingDelivery',stage:complete||allBack?'Done':delivered?'Active':'Waiting',ordered,delivered:t.invoiced?ordered:delivered,returnedQuantity:returned,remaining:complete?0:ordered-net,lastDate:list.filter(m=>m.event===into).at(-1)?.date??null});
  }
  return rows;
 }
