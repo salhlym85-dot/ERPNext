@@ -42,3 +42,8 @@ Actual PostgreSQL integration and browser tests (isolated loopback PostgreSQL cl
 `NEXT_TEST_DATABASE_URL=postgresql://... NEXT_BROWSER_PROOF=1 NEXT_CHROMIUM_BINARY=/path/to/chromium node portable/render/test-postgres.mjs`
 
 Tests must be run against isolated synthetic data. The test runner refuses non-loopback database URLs. Neither successful local tests nor a successful Render startup establish production readiness.
+
+Additional storage adapter checks on a disposable loopback cluster (ideally empty, to exercise concurrent schema initialization):
+`NEXT_TEST_DATABASE_URL=postgresql://... node portable/render/test-runtime.mjs`
+
+These exercise eight concurrent starts, changed-page persistence, overdue alarm recovery across two runtime instances and deliberate page corruption rejection. The HTTP integration starts 100 invoice requests simultaneously against two instances, checking one recorded invoice for the repeated requests, then 100 distinct invoices and balanced postings.

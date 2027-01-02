@@ -42,7 +42,19 @@ export async function createPostgresRuntime({connectionString,space,classes,env,
  if(!Number.isSafeInteger(maxImageBytes)||maxImageBytes<1024*1024||maxImageBytes>256*1024*1024)throw Error('Invalid runtime image capacity');
  const pool=new Pool({connectionString,max:12,connectionTimeoutMillis:10000,idleTimeoutMillis:30000,...poolOptions});
  pool.on('error',()=>{}); // idle connection loss is retried on the next checkout, never crashes the process
- try{await pool.query(SCHEMA);}catch(e){await pool.end();throw e;}
+ // CREATE ... IF NOT EXISTS is not safe against concurrent first starts in
+ // PostgreSQL: catalog inserts can race even when the DDL is conditional.
+ // Serialize schema initialization across every namespace in this database.
+ try{
+  const client=await pool.connect();
+  try{
+   await client.query('BEGIN');
+   await client.query("SELECT pg_advisory_xact_lock(hashtextextended('bizmind:runtime-schema:v1',0))");
+   await client.query(SCHEMA);
+   await client.query('COMMIT');
+  }catch(e){await client.query('ROLLBACK').catch(()=>{});throw e;}
+  finally{client.release();}
+ }catch(e){await pool.end();throw e;}
  const entries=new Map();let closed=false;
  const key=(kind,id)=>kind+':'+id;
  function entry(kind,id){
