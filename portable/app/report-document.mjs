@@ -1,3 +1,4 @@
+import {applyCompanyLetterhead} from '../src/company-letterhead.mjs';
 // A presentation envelope around the authoritative native report HTML.
 // No totals, columns, filters or rows are recomputed or substituted.
 import {REPORT_CATALOG} from './report-catalog.mjs';
@@ -35,5 +36,5 @@ export function reportDocument(db,a,html,preview=false,query={},options={}){
  else if(/<header(?:\s[^>]*)?>/i.test(rendered))rendered=rendered.replace(/<header(?:\s[^>]*)?>/i,m=>band+m);
  else {const end=rendered.lastIndexOf('</style>');if(end>=0)rendered=rendered.slice(0,end+8)+band+rendered.slice(end+8);}
  if(footer)rendered=/<\/body>/i.test(rendered)?rendered.replace(/<\/body>/i,()=>footer+'</body>'):rendered.replace(/<\/html>/i,()=>footer+'</html>');
- return rendered;
+ return applyCompanyLetterhead(rendered,profile);
 }

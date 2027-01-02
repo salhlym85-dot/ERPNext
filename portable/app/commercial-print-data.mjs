@@ -1,3 +1,4 @@
+import {LETTERHEAD_LIMITS,rasterDimensions} from './web/letterhead-style.mjs';
 import {ROLE_POLICY,acceptsDocumentTerms,documentTerms,linkedInvoiceTerms,quotationDefaults,blankPrintDetails} from './web/commercial-roles.mjs';
 // Tenant-owned print identity and actual commercial terms. No credentials,
 // externally loaded logos, copied sample company data, or invented terms.
@@ -16,17 +17,22 @@ export function validatePrintDetails(v,issuedDate=null,kind=null){
  if(issuedDate&&v.validUntil)ok(v.validUntil>=issuedDate,'Quotation validity precedes document date');
  return v;
 }
-function logoDimensions(data,png){
- const u=i=>data.charCodeAt(i),word=i=>u(i)*256+u(i+1);
- if(png){if(data.slice(12,16)!=='IHDR')return null;const n=i=>u(i)*16777216+u(i+1)*65536+u(i+2)*256+u(i+3);return [n(16),n(20)];}
- for(let i=2;i<data.length-9;){if(u(i)!==255)return null;while(u(i)===255)i++;const tag=u(i++);if(tag===0xda||tag===0xd9)return null;const size=word(i);if(size<2||i+size>data.length)return null;if([0xc0,0xc1,0xc2].includes(tag))return [word(i+5),word(i+3)];i+=size;}
- return null;
-}
 export function validatePrintProfile(v){
- ok(exact(v,[...Object.keys(PRINT_PROFILE_FIELDS),'logoData','accent','quoteValidityDays','quotation','salesOrder','purchaseOrder','invoice'])&&Object.entries(PRINT_PROFILE_FIELDS).every(([k,n])=>plain(v[k],n)),'Invalid company print profile');
+ ok(exact(v,[...Object.keys(PRINT_PROFILE_FIELDS),'logoData','accent','quoteValidityDays','quotation','salesOrder','purchaseOrder','invoice',...(v&&Object.hasOwn(v,'letterhead')?['letterhead']:[])])&&Object.entries(PRINT_PROFILE_FIELDS).every(([k,n])=>plain(v[k],n)),'Invalid company print profile');
  ok(/^#[0-9a-fA-F]{6}$/.test(v.accent)&&Number.isSafeInteger(v.quoteValidityDays)&&v.quoteValidityDays>=0&&v.quoteValidityDays<=366,'Invalid company print style or quotation validity');
- if(v.logoData){ok(typeof v.logoData==='string'&&v.logoData.length<=24000&&/^data:image\/(png|jpeg);base64,[A-Za-z0-9+/]+={0,2}$/.test(v.logoData),'Invalid printable company logo');const [meta,encoded]=v.logoData.split(',');let bytes;try{bytes=atob(encoded);}catch{throw Error('Invalid printable company logo');}ok(bytes.length>16&&(meta.includes('/png')?bytes.startsWith('\x89PNG\r\n\x1a\n'):bytes.startsWith('\xff\xd8\xff')&&bytes.endsWith('\xff\xd9')),'Invalid printable company logo');const d=logoDimensions(bytes,meta.includes('/png'));ok(d&&d[0]>0&&d[0]<=512&&d[1]>0&&d[1]<=256,'Invalid printable company logo dimensions');}
+ if(v.logoData){ok(typeof v.logoData==='string'&&v.logoData.length<=24000&&/^data:image\/(png|jpeg);base64,[A-Za-z0-9+/]+={0,2}$/.test(v.logoData),'Invalid printable company logo');const [meta,encoded]=v.logoData.split(',');let bytes;try{bytes=atob(encoded);}catch{throw Error('Invalid printable company logo');}ok(bytes.length>16&&(meta.includes('/png')?bytes.startsWith('\x89PNG\r\n\x1a\n'):bytes.startsWith('\xff\xd8\xff')&&bytes.endsWith('\xff\xd9')),'Invalid printable company logo');const d=rasterDimensions(bytes,meta.includes('/png'));ok(d&&d[0]>0&&d[0]<=512&&d[1]>0&&d[1]<=256,'Invalid printable company logo dimensions');}
  else ok(v.logoData==='','Invalid printable company logo');
+ if(Object.hasOwn(v,'letterhead')){
+  const l=v.letterhead;ok(exact(l,[...Object.keys(LETTERHEAD_LIMITS),'secondary','unifiedNumber'])&&/^#[0-9a-fA-F]{6}$/.test(l.secondary)&&typeof l.unifiedNumber==='string'&&/^(?:[0-9]{10})?$/.test(l.unifiedNumber),'Invalid company letterhead');
+  for(const [k,limit] of Object.entries(LETTERHEAD_LIMITS)){
+   const x=l[k];ok(typeof x==='string'&&x.length<=limit.max,'Invalid letterhead image size');
+   if(!x)continue;ok(/^data:image\/(png|jpeg);base64,[A-Za-z0-9+/]+={0,2}$/.test(x),'Invalid letterhead image');
+   const [meta,encoded]=x.split(',');let bytes;try{bytes=atob(encoded);}catch{throw Error('Invalid letterhead image');}
+   const png=meta.includes('/png');ok(bytes.length>32&&(png?bytes.startsWith('\x89PNG\r\n\x1a\n'):bytes.startsWith('\xff\xd8\xff')&&bytes.endsWith('\xff\xd9')),'Invalid letterhead image');
+   const dims=rasterDimensions(bytes,png);ok(dims&&dims[0]>0&&dims[0]<=limit.width&&dims[1]>0&&dims[1]<=limit.height,'Invalid letterhead image dimensions');
+  }
+ }
+
  for(const k of ['quotation','salesOrder','purchaseOrder','invoice']){validatePrintDetails(v[k]);ok(!v[k].rolePolicy,'Document role policy is not a default');ok(!v[k].validUntil,'Default terms must not carry a fixed expiry date');}
  return v;
 }

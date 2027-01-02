@@ -36,8 +36,8 @@ try{
   const contest=await Promise.all([req('trade',converting),req('trade',{...revision,expectedVersion:1,requestId:'race-edit-3',revisionNo:''})]);assert.equal(contest.filter(r=>r.ok).length,1);
   let locked=(await data('sales-trade-detail',{id:raceId,kind:'Quotation'})).commercial[0];if(!locked.linkedOrder){await data('trade',{...locked.command,kind:'Sales Order',original:raceId,requestId:'race-order-final',quoteVersion:locked.quoteVersion});locked=(await data('sales-trade-detail',{id:raceId,kind:'Quotation'})).commercial[0];}
   assert.ok(locked.linkedOrder);assert.equal((await req('trade',{...revision,requestId:'edit-after-order',expectedVersion:locked.quoteVersion})).ok,false);assert.equal((await req('trade',{...revision,requestId:'foreign-edit'},foreign)).ok,false);
-  const archive=await data('export',undefined);assert.equal(archive.payload.schemaVersion,76);const phrase='isolated-quotation-revision-recovery';await uploadRecoveryArchive(await decryptWorkspaceArchive(await encryptWorkspaceArchive(JSON.stringify(archive),phrase),phrase),(p,v)=>data(p,v,foreign));
+  const archive=await data('export',undefined);assert.equal(archive.payload.schemaVersion,77);const phrase='isolated-quotation-revision-recovery';await uploadRecoveryArchive(await decryptWorkspaceArchive(await encryptWorkspaceArchive(JSON.stringify(archive),phrase),phrase),(p,v)=>data(p,v,foreign));
   assert.equal(await (await req('print/'+encodeURIComponent(short.id),undefined,foreign)).text(),await (await req('print/'+encodeURIComponent(short.id))).text());
  }
- console.log('PASS: actual Worker commercial workflow, same-origin authenticated preview, cross-tenant access rejected, v76 archive with exact rendered print restoration');
+ console.log('PASS: actual Worker commercial workflow, same-origin authenticated preview, cross-tenant access rejected, v77 archive with exact rendered print restoration');
 }finally{await mf?.dispose();rmSync(root,{recursive:true,force:true});}

@@ -59,5 +59,5 @@ export function saveSettings(db,a,v,created=new Date().toISOString()){
 export function settingsHistory(db,a,scope){
  authorize(a);ok(['company','user'].includes(scope),'Invalid settings scope');if(scope==='company')ok(a.capabilities.includes('settings:company'),'Permission denied');
  const subject=scope==='company'?'COMPANY':a.login;
- return db.rows('SELECT id,revision,input,actor,created FROM z_setting WHERE tenant=? AND scope=? AND subject=? ORDER BY revision DESC LIMIT 100',a.tenant,scope,subject);
+ return db.rows('SELECT id,revision,actor,created FROM z_setting WHERE tenant=? AND scope=? AND subject=? ORDER BY revision DESC LIMIT 100',a.tenant,scope,subject);
 }

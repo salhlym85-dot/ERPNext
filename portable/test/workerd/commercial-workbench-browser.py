@@ -1,5 +1,5 @@
 from ui_nav import open_rail_module
-import os,sys,io,subprocess,fitz
+import os,sys,io,subprocess,fitz,urllib.parse
 from pathlib import Path
 from PIL import Image,ImageDraw
 from playwright.sync_api import sync_playwright,expect
@@ -20,7 +20,16 @@ with sync_playwright() as pw:
  f=panel.locator('form');expect(f).to_be_visible()
  for k,v in {'nameAr':'شركة الاختبار التجارية','nameEn':'Example Trading Ltd','commercialId':'7000123456','address':'شارع المنشأة التجريبي، الخبر','phone':'0500000000','email':'office@example.invalid','website':'example.invalid','contactName':'مسؤول التواصل التجريبي','contactTitle':'مدير المبيعات','contactEmail':'sales@example.invalid','footer':'تذييل المنشأة'}.items():f.locator('[name="'+k+'"]').fill(v)
  image=Image.new('RGB',(180,60),'white');draw=ImageDraw.Draw(image);draw.rectangle((10,10,170,50),fill='#825133');draw.text((40,22),'EXAMPLE',fill='white');buf=io.BytesIO();image.save(buf,format='PNG')
- f.locator('input[type=file]').set_input_files({'name':'synthetic-logo.png','mimeType':'image/png','buffer':buf.getvalue()});expect(f.locator('.print-logo-settings img')).to_be_visible()
+ f.get_by_label('شعار المنشأة',exact=True).set_input_files({'name':'synthetic-logo.png','mimeType':'image/png','buffer':buf.getvalue()});expect(f.locator('.print-logo-settings img')).to_be_visible()
+ expect(f.locator('.print-letterhead-preview .letterhead-sample-watermark')).to_be_visible()
+ expect(f.get_by_role('button',name='حفظ هوية المطبوعات')).to_be_enabled()
+ for label,size in [('هيدر المنشأة',(1000,160)),('فوتر المنشأة',(1000,80))]:
+  image=Image.new('RGB',size,'white');d=ImageDraw.Draw(image);d.rectangle((10,10,size[0]-10,size[1]-10),fill='#123e70');d.rectangle((30,20,180,size[1]-20),fill='#e57913');d.text((220,30),'Example corporate letterhead',fill='white');b=io.BytesIO();image.save(b,format='PNG')
+  f.get_by_label(label,exact=True).set_input_files({'name':'synthetic-letterhead.png','mimeType':'image/png','buffer':b.getvalue()});expect(f.get_by_role('button',name='حفظ هوية المطبوعات')).to_be_enabled()
+ expect(f.locator('.letterhead-sample-top img')).to_be_visible();expect(f.locator('.letterhead-sample-bottom img')).to_be_visible()
+ assert all(abs(int(f.locator('[name=accent]').input_value()[i:i+2],16)-v)<16 for i,v in zip((1,3,5),(18,62,112))), f.locator('[name=accent]').input_value()
+ f.locator('[name=unifiedNumber]').fill('7001112223')
+
  expect(f.locator('.print-default-terms')).to_have_count(1);expect(f.locator('[name=quotation_attention],[name=quotation_reference],[name=purchaseOrder_conditions],[name=invoice_paymentTerms]')).to_have_count(0)
  f.get_by_text('الشروط الافتراضية · عرض السعر',exact=True).click();f.locator('[name=quoteValidityDays]').fill('30');f.locator('[name=quotation_paymentDays]').fill('45');f.locator('[name=quotation_paymentTerms]').fill('45 يومًا من تاريخ الفاتورة');f.locator('[name=quotation_deliveryTerms]').fill('ثلاثة أيام بعد أمر الشراء');f.locator('[name=quotation_intro]').fill('يسرنا تقديم عرضنا التجاري وفق المواصفات المطلوبة.')
  f.locator('[name=quotation_conditions]').fill('\n'.join([f'شرط تجريبي {i+1}: حسب الاتفاق المعتمد.' for i in range(11)]));page.evaluate('scrollTo(0,0)');page.screenshot(path=str(out/'sales-default-terms-settings.png'),full_page=True)
@@ -58,7 +67,7 @@ with sync_playwright() as pw:
  page.get_by_role('button',name='رجوع',exact=True).click();expect(page.locator('.commercial-register-table tbody tr')).to_have_count(1);page.locator('[data-record-id="'+original+'"]').get_by_role('button',name='فتح',exact=True).click()
 
  wb=page.locator('.document-workbench');expect(wb).to_be_visible();qid=wb.get_attribute('data-document-id');expect(wb.locator('.document-preview-name')).to_have_text(qid)
- frame=page.frame_locator('.document-preview-area iframe');expect(frame.get_by_text('شركة الاختبار التجارية',exact=True)).to_be_visible();expect(frame.get_by_text('45 يومًا من تاريخ الفاتورة',exact=True)).to_be_visible();expect(frame.locator('.company-logo')).to_be_visible();expect(frame.get_by_text('45 يوم / days',exact=True)).to_be_visible()
+ frame=page.frame_locator('.document-preview-area iframe');expect(frame.get_by_text('شركة الاختبار التجارية',exact=True)).to_be_visible();expect(frame.get_by_text('45 يومًا من تاريخ الفاتورة',exact=True)).to_be_visible();expect(frame.locator('.next-sheet-header-image')).to_be_visible();expect(frame.locator('.next-sheet-watermark')).to_be_visible();expect(frame.locator('.next-sheet-brand-footer img')).to_be_visible();expect(frame.get_by_text('45 يوم / days',exact=True)).to_be_visible()
  assert frame.locator('body').evaluate('(b)=>b.ownerDocument.documentElement.scrollWidth<=b.ownerDocument.documentElement.clientWidth')
  orig_width=wb.locator('.document-preview-area iframe').evaluate('(e)=>e.getBoundingClientRect().width')
  wb.get_by_role('button',name='+',exact=True).click();expect(wb.locator('.preview-zoom-label')).to_have_text('125%')
@@ -73,9 +82,9 @@ with sync_playwright() as pw:
 
  page.screenshot(path=str(out/'quote-workbench-1440.png'),full_page=True)
  with ctx.expect_page() as popup:page.get_by_role('button',name='معاينة وطباعة',exact=True).click()
- pdf=popup.value;pdf.wait_for_load_state();assert 'INTERNAL DOCUMENT' not in pdf.locator('body').inner_text();expect(pdf.get_by_text('مهندس العميل التجريبي',exact=True)).to_be_visible();expect(pdf.get_by_text('RFQ-TEST-01',exact=True)).to_be_visible();expect(pdf.get_by_text('رقم المراجعة / Revise no',exact=True)).to_be_visible();pdf.pdf(path=str(out/'quote-short.pdf'),prefer_css_page_size=True,print_background=True);pdf.close()
+ pdf=popup.value;pdf.wait_for_load_state();assert 'INTERNAL DOCUMENT' not in pdf.locator('body').inner_text();expect(pdf.get_by_text('مهندس العميل التجريبي',exact=True)).to_be_visible();expect(pdf.get_by_text('RFQ-TEST-01',exact=True)).to_be_visible();expect(pdf.get_by_text('رقم المراجعة / Revise no',exact=True)).to_be_visible();pdf.pdf(path=str(out/'quote-short.pdf'),prefer_css_page_size=True,print_background=False);pdf.close()
  info=subprocess.check_output(['pdfinfo',str(out/'quote-short.pdf')],text=True);assert 'Pages:           1' in info,info
- shortpdf=fitz.open(out/'quote-short.pdf');assert qid in shortpdf[0].get_text() and '1 / 1' in shortpdf[0].get_text();shortpdf.close()
+ shortpdf=fitz.open(out/'quote-short.pdf');assert qid in shortpdf[0].get_text() and '1 / 1' in shortpdf[0].get_text();assert len(shortpdf[0].get_image_info())==3,'letterhead images must print even without background graphics';shortpdf[0].get_pixmap().save(str(out/'quote-short-printed.png'));shortpdf.close()
  page.locator('[name=customerPO]').fill('CUSTOMER-PO-77');page.once('dialog',lambda d:d.accept());page.get_by_role('button',name='تحويل إلى أمر بيع',exact=True).click()
  order=wb.locator('.document-related tbody tr').filter(has_text='أمر بيع');expect(order).to_have_count(1);expect(page.get_by_role('button',name='تعديل عرض السعر',exact=True)).to_have_count(0);oid=order.locator('[data-preview-record]').inner_text();order.locator('[data-preview-record]').click()
  expect(wb.locator('.document-preview-name')).to_have_text(oid);expect(wb).to_have_attribute('data-document-id',qid)
@@ -85,6 +94,8 @@ with sync_playwright() as pw:
  inv=wb.locator('.document-related tbody tr').filter(has_text='فاتورة مبيعات');expect(inv).to_have_count(1);iid=inv.locator('[data-preview-record]').inner_text();inv.locator('[data-preview-record]').click()
  expect(page.frame_locator('.document-preview-area iframe').get_by_text('NOT A TAX INVOICE',exact=False)).to_be_visible();expect(page.frame_locator('.document-preview-area iframe').get_by_text('45 يومًا من تاريخ الفاتورة',exact=True)).to_be_visible();expect(page.frame_locator('.document-preview-area iframe').get_by_text('شرط تجريبي 1:',exact=False)).to_have_count(0)
  expect(wb.locator('.document-history')).to_contain_text('تحويل إلى فاتورة')
+ expect(page.frame_locator('.document-preview-area iframe').locator('.next-sheet-tax-ids')).to_contain_text('7001112223')
+ expect(page.frame_locator('.document-preview-area iframe').locator('.next-sheet-tax-ids')).to_contain_text('7000123456')
  page.set_viewport_size({'width':390,'height':844});assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')
  expect(page.frame_locator('.document-preview-area iframe').get_by_text('NOT A TAX INVOICE',exact=False)).to_be_visible()
  assert page.locator('.document-related tbody td:nth-child(2)').first.evaluate('(e)=>e.getBoundingClientRect().width>90')
@@ -107,5 +118,14 @@ with sync_playwright() as pw:
  longpdf=fitz.open(out/'quote-long.pdf');assert len(longpdf)==pg
  for i,pdfpage in enumerate(longpdf,1):
   txt=pdfpage.get_text();assert long in txt and f'{pg} / {i}' in txt,(i,pg,txt[:100])
+  imgs=pdfpage.get_image_info();assert len(imgs)==3,(i,imgs);assert min(im['bbox'][1] for im in imgs)<100 and max(im['bbox'][3] for im in imgs)>pdfpage.rect.height-80
  longpdf.close()
+ # Authoritative report route (not a mock). Verify identity and no tax-ID
+ # heading for ordinary reports, with all raster layers in native PDF print.
+ report=ctx.new_page();q={'id':'trial','from':date[:4]+'-01-01','to':date,'query':'','selector':'','month':'','status':'All','page':1}
+ response=report.goto(url+'/api/reports-document?'+urllib.parse.urlencode(q));assert response.status==200
+ expect(report.locator('.next-sheet-header-image')).to_be_visible();expect(report.locator('.next-sheet-brand-footer img')).to_be_visible();expect(report.locator('.next-sheet-tax-ids')).to_have_count(0)
+ report.pdf(path=str(out/'trial-letterhead.pdf'),prefer_css_page_size=True,print_background=False);report.close()
+ rd=fitz.open(out/'trial-letterhead.pdf');assert all(len(p.get_image_info())>=3 for p in rd);rd[0].get_pixmap().save(str(out/'trial-letterhead.png'));rd.close()
+
  assert not errors,errors;browser.close();print('CHROMIUM PASS: domain rail, row open, scoped CSV download, same-number quotation revision and conversion lock, list preview/zoom/expanded view; actual company form + logo + 45 payment days + five selectable units, 5 lines and 11 terms one A4 page, 50 lines paginate, linked order/invoice same workspace, mobile without overflow')
