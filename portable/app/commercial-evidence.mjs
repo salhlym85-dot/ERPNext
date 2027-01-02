@@ -1,3 +1,4 @@
+import {ARCHIVE_TABLE_ROWS,StagedRows,groupedRows} from './archive-replay-rows.mjs';
 import {BUSINESS_BUDGET} from './archive-capacity.mjs';
 
 // Customer purchase orders are opaque original evidence, not executable or
@@ -65,15 +66,18 @@ const proofs=new WeakMap();
 export async function verifyCommercialEvidenceArchive(archive){
  const rows=archive?.data?.w_commercial_evidence,c=archive?.data?.w_commercial_evidence_chunk,rq=archive?.data?.w_commercial_evidence_request;
  if(rows===undefined&&c===undefined&&rq===undefined)return;
- ok(Array.isArray(rows)&&Array.isArray(c)&&Array.isArray(rq)&&rows.length<=100000&&c.length<=100000&&rq.length<=100000,'Invalid commercial evidence archive');
- const by=new Map(),ids=new Set();for(const r of rows){ok(r&&r.tenant===archive.tenant&&!ids.has(r.id),'Invalid commercial evidence archive metadata');ids.add(r.id);by.set(r.id,[]);}
- for(const r of c){ok(r&&r.tenant===archive.tenant&&by.has(r.id)&&exact(r,['tenant','id','part','data']),'Invalid commercial evidence archive chunk');by.get(r.id).push(r);}
+ ok([rows,c,rq].every(v=>(Array.isArray(v)||v instanceof StagedRows)&&v.length<=ARCHIVE_TABLE_ROWS),'Invalid commercial evidence archive');
+ const ids=new Set();for(const r of rows){ok(r&&r.tenant===archive.tenant&&!ids.has(r.id),'Invalid commercial evidence archive metadata');ids.add(r.id);}
+ for(const r of c){ok(r&&r.tenant===archive.tenant&&ids.has(r.id)&&exact(r,['tenant','id','part','data']),'Invalid commercial evidence archive chunk');}
+ // Only one file's chunks are held in memory at a time.
+ const by=groupedRows(c,r=>r.id);
  for(const r of rows){ok(exact(r,['tenant','id','order_id','purpose','request','name','bytes','sha256','chunks','actor','created']),'Invalid commercial evidence archive metadata');await checkedBytes(r,by.get(r.id).sort((a,b)=>a.part-b.part));}
  const requests=new Map();for(const r of rq){ok(exact(r,['tenant','request','id','name'])&&r.tenant===archive.tenant&&code(r.request)&&ids.has(r.id)&&filename(r.name)&&!requests.has(r.request),'Invalid commercial evidence archived request');requests.set(r.request,r);}
  for(const r of rows){const request=requests.get(r.request);ok(request&&request.id===r.id&&request.name===r.name,'Invalid commercial evidence original request');}
- proofs.set(archive,[rows.map(r=>({...r})),c.map(r=>({...r})),rq.map(r=>({...r}))]);
+ // Staged rows cannot change after this check, so the same view is its own proof.
+ proofs.set(archive,[rows,c,rq].map(v=>v instanceof StagedRows?v:v.map(r=>({...r}))));
 }
 export function requireCommercialEvidenceProof(archive){
  const rows=archive?.data?.w_commercial_evidence,c=archive?.data?.w_commercial_evidence_chunk,rq=archive?.data?.w_commercial_evidence_request;if(!rows?.length&&!c?.length&&!rq?.length)return;
- const proof=proofs.get(archive);ok(proof&&[rows,c,rq].every((v,i)=>Array.isArray(v)&&v.length===proof[i].length&&v.every((r,j)=>exact(r,Object.keys(proof[i][j]))&&Object.keys(r).every(k=>r[k]===proof[i][j][k]))),'Invalid or unverified commercial evidence archive');
+ const proof=proofs.get(archive);ok(proof&&[rows,c,rq].every((v,i)=>v instanceof StagedRows?proof[i]===v:Array.isArray(v)&&Array.isArray(proof[i])&&v.length===proof[i].length&&v.every((r,j)=>exact(r,Object.keys(proof[i][j]))&&Object.keys(r).every(k=>r[k]===proof[i][j][k]))),'Invalid or unverified commercial evidence archive');
 }

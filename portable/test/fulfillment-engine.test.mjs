@@ -155,13 +155,13 @@ test('physical and billing steps roll back journal, FIFO, allocation, sequence a
   assert.deepEqual(workspaceExport(db,owner).data,prior);assert.equal(issueFulfillment(db,owner,dn).id,'DL-2026-000001');
  }finally{db.close();}
 });
-test('VAT on individual partial invoices is computed independently, without fictitious balancing tax or stock',()=>{
+test('VAT of partial invoices adds up to the VAT of the order, without touching stock value',()=>{
  const db=nodeStore();try{
   setupWorkspace(db);const po=issueTrade(db,owner,orderInput('po','Purchase Order','S',[10],0.01)).id;
   const pr=issueFulfillment(db,owner,f('pr',po,'Receive',[[0,10]]));assert.equal(pr.valueMinor,10);
   const bills=Array.from({length:10},(_,i)=>issueFulfillment(db,owner,f('pi-'+i,po,'Bill',[[0,1]])));
-  assert.ok(bills.every(b=>b.calculation.netMinor===1&&b.calculation.taxMinor===0&&b.calculation.totalMinor===1));
-  const state=workspaceState(db,owner);assert.equal(state.stocks[0].qty,10);assert.equal(state.stocks[0].value,10);assert.equal(ledgerNet(state,'219999999'),0);assert.equal(ledgerNet(state,'2101'),-10);
+  assert.ok(bills.every(b=>b.calculation.netMinor===1&&[0,1].includes(b.calculation.taxMinor)));assert.equal(bills.reduce((n,b)=>n+b.calculation.taxMinor,0),2);
+  const state=workspaceState(db,owner);assert.equal(state.stocks[0].qty,10);assert.equal(state.stocks[0].value,10);assert.equal(ledgerNet(state,'219999999'),0);assert.equal(ledgerNet(state,'2101'),-12);
  }finally{db.close();}
 });
 

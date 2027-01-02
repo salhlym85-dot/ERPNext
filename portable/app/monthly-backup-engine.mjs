@@ -1,6 +1,6 @@
 import {nextFiscalPreparationTime} from './fiscal-preparation.mjs';
 import {publicBackupKey,encryptMonthlyArchive,parseMonthlyEnvelope,digest,slotOK,MONTHLY_MAX} from './web/monthly-backup-crypto.mjs';
-import {monthlyStreamHeader,STREAM_MONTHLY_FORMAT} from './web/archive-stream-crypto.mjs';
+import {monthlyStreamHeader,STREAM_PACKED_BYTES} from './web/archive-stream-crypto.mjs';
 import {decodeArchiveFrames,STREAM_REPLAY_LIMIT} from './web/archive-stream-file.mjs';
 // Backup keys and schedule metadata are operational, not part of fiscal
 // snapshots. Archived business tables are exported by the existing engine.
@@ -14,8 +14,9 @@ const dayAt=ms=>new Date(ms+10800000).toISOString().slice(0,10);
 const nextMonth=m=>{const [y,n]=m.split('-').map(Number);return new Date(Date.UTC(y,n,1)).toISOString().slice(0,7);};
 const previousMonth=m=>{const [y,n]=m.split('-').map(Number);return new Date(Date.UTC(y,n-2,1)).toISOString().slice(0,7);};
 const due=m=>Date.parse(nextMonth(m)+'-01T00:00:00+03:00');
-// A full year of maximum-size 30 MiB business archives fits within one
-// free SQLite Durable Object, with working space for one staged copy.
+// Streamed archives are compressed before encryption. A year of full-size
+// bookkeeping archives fits; attachments that are already compressed need more
+// room, and the vault then reports that it is full instead of deleting copies.
 // Account-wide free quotas still apply; never delete fiscal backups.
 const RETRY_MS=30*60000,CHUNK=192*1024;
 export const VAULT_BUDGET=576*1024*1024;
@@ -105,7 +106,7 @@ export async function runMonthlyBackup(db,tenant,vault,exportRaw,now=Date.now(),
 // the recovery key; the vault server never has a private key.
 const STREAM_VAULT_MAX=Math.ceil((STREAM_REPLAY_LIMIT+65536)*4/3)+1024*1024;
 async function* bodyBytes(body){const r=body.getReader();try{for(;;){const p=await r.read();if(p.done)break;yield p.value;}}finally{try{await r.cancel();}catch{}r.releaseLock();}}
-const checkEncryptedFrame=(f,part)=>{ok(exact(f,['kind','index','data'])&&f.index===part-1&&['data','final'].includes(f.kind)&&typeof f.data==='string'&&f.data.length>0&&f.data.length<=Math.ceil((CHUNK+16)/3)*4&&/^[A-Za-z0-9+/]*={0,2}$/.test(f.data),'Invalid backup stream frame');if(f.kind==='final')ok(f.data.length<=172,'Invalid backup terminator');};
+const checkEncryptedFrame=(f,part)=>{ok(exact(f,['kind','index','data'])&&f.index===part-1&&['data','final'].includes(f.kind)&&typeof f.data==='string'&&f.data.length>0&&f.data.length<=Math.ceil((STREAM_PACKED_BYTES+16)/3)*4&&/^[A-Za-z0-9+/]*={0,2}$/.test(f.data),'Invalid backup stream frame');if(f.kind==='final')ok(f.data.length<=172,'Invalid backup terminator');};
 const chainDigest=(prior,line)=>digest(prior+'\n'+line);
 function clearStreamStage(db,slot){db.run('DELETE FROM backup_vault_stream_part WHERE slot=?',slot);db.run('DELETE FROM backup_vault_stream_stage WHERE slot=?',slot);}
 export async function storeVaultStream(db,tenant,body,now=Date.now()){

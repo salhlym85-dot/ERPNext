@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {nodeStore} from '../src/node-store.mjs';
 import {initializeWorkspace,saveCompany,saveParty,saveItem,issueTrade,invoiceTrade,issueServiceProgress,issueFulfillment,issueInvoice,validateCustomerEvidence,attachCommercialEvidence,readCommercialEvidence,workspaceSalesTradeDetailSource,workspaceSalesDetailSource,workspaceExport,restoreWorkspace} from '../app/workspace.mjs';
 import {verifyExpenseArchiveAttachments} from '../app/expense-attachments.mjs';
+import {BUSINESS_BUDGET} from '../app/archive-capacity.mjs';
 const d='2027-01-02',a={tenant:'WS-00000001-0000-4000-8000-000000000000',login:'owner',role:'owner'},b={...a,tenant:'WS-00000002-0000-4000-8000-000000000000'};
 function setup(db){
  initializeWorkspace(db);saveCompany(db,a,{name:'Test',legalName:'Test legal',vat:'',city:'',openFrom:'2027-01-01',openTo:'2027-12-31',taxRateBps:1500});saveParty(db,a,{code:'C',kind:'Customer',name:'Customer',vat:'',city:''});saveItem(db,a,{code:'S',name:'Service',stock:false,wholeUnit:false,warehouse:''});
@@ -53,7 +54,7 @@ test('evidence is reusable for actual service progress and delivered stock billi
  assert.throws(()=>issueFulfillment(db,a,{requestId:'wrong-bill',order:stock,date:d,event:'Bill',lines:[{lineIndex:0,quantity:1}],evidenceId:first.id}),/Invalid customer PO evidence/);
  const sale=issueFulfillment(db,a,{requestId:'bill',order:stock,date:d,event:'Bill',lines:[{lineIndex:0,quantity:1}],evidenceId:e.id});assert.equal(sale.calculation.totalMinor,11500);assert.equal(workspaceSalesDetailSource(db,a,{id:sale.id}).documents[0].customerPOEvidence[0].id,e.id);
  const arc=workspaceExport(db,a);await verifyExpenseArchiveAttachments(arc);restoreWorkspace(db,b,arc);assert.equal(workspaceSalesDetailSource(db,b,{id:sale.id}).documents[0].customerPOEvidence[0].id,e.id);
- const used=db.rows('SELECT stream_used FROM w_archive_capacity WHERE tenant=?',a.tenant)[0].stream_used;db.run('UPDATE w_archive_capacity SET stream_used=? WHERE tenant=?',30*1024*1024-100,a.tenant);
+ const used=db.rows('SELECT stream_used FROM w_archive_capacity WHERE tenant=?',a.tenant)[0].stream_used;db.run('UPDATE w_archive_capacity SET stream_used=? WHERE tenant=?',BUSINESS_BUDGET-100,a.tenant);
  await assert.rejects(attachCommercialEvidence(db,a,{requestId:'capacity-reject',order:stock,flow:'fulfillment',name:'another',data:'Yw=='}),/capacity/);db.run('UPDATE w_archive_capacity SET stream_used=? WHERE tenant=?',used,a.tenant);
  }finally{db.close();}
 });

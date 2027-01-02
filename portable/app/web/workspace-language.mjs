@@ -26,10 +26,13 @@ export function translate(text,lang=activeLanguage){
  if(isUiMessage(text)){const template=lang==='en'?(translations[text.source]??text.source):text.source;return renderParts(template,text.values,lang);}
  return lang==='en'&&typeof text==='string'&&Object.hasOwn(translations,text)?translations[text]:text;
 }
+// An ISO date after Arabic words is laid out day first by the bidi rules. A
+// left-to-right mark keeps the year first, as in tables and printed documents.
+export const readable=v=>typeof v==='string'&&/[\u0600-\u06ff]/.test(v)?v.replace(/(^|[^\d-])(\d{4}-\d\d(?:-\d\d)?)(?![\d-])/g,'$1\u200e$2'):v;
 const textBindings=new WeakMap(),attrBindings=new WeakMap();
-function bindText(text,value,lang=activeLanguage){const rendered=String(translate(value,lang));text.nodeValue=rendered;textBindings.set(text,{value,last:rendered});}
-export function uiTextNode(value,doc=globalThis.document){const node=doc.createTextNode(String(translate(value)));if(isUiMessage(value))bindText(node,value);return node;}
-export function setUiText(el,value){el.textContent=value??'';if(isUiMessage(value)&&el.firstChild?.nodeType===3)bindText(el.firstChild,value);return value;}
+function bindText(text,value,lang=activeLanguage){const rendered=readable(String(translate(value,lang)));text.nodeValue=rendered;textBindings.set(text,{value,last:rendered});}
+export function uiTextNode(value,doc=globalThis.document){const node=doc.createTextNode(readable(String(translate(value))));if(isUiMessage(value))bindText(node,value);return node;}
+export function setUiText(el,value){el.textContent=readable(value??'');if(isUiMessage(value)&&el.firstChild?.nodeType===3)bindText(el.firstChild,value);return value;}
 const attrPairs=[['aria-label','nextI18nAria'],['title','nextI18nTitle'],['placeholder','nextI18nPlaceholder'],['label','nextI18nLabel'],['data-label','nextI18nMobileLabel'],['aria-description','nextI18nDescription'],['alt','nextI18nAlt']];
 const attrTargets=attrPairs.map(([_,key])=>'[data-'+key.replace(/[A-Z]/g,x=>'-'+x.toLowerCase())+']').join(',');
 const uiTags=new Set(['button','label','h1','h2','h3','h4','th','summary']);
@@ -58,7 +61,7 @@ export function switchLanguageNodes(root,lang){
  // Walk only nodes explicitly bound by authored UI messages. Dynamic business
  // data and form values have no binding and are never inspected for translation.
  const doc=root.ownerDocument??root,walker=doc.createTreeWalker(root,4);let node;
- while((node=walker.nextNode())){const b=textBindings.get(node);if(b&&node.nodeValue===b.last){const rendered=String(translate(b.value,lang));node.nodeValue=rendered;b.last=rendered;}}
+ while((node=walker.nextNode())){const b=textBindings.get(node);if(b&&node.nodeValue===b.last){const rendered=readable(String(translate(b.value,lang)));node.nodeValue=rendered;b.last=rendered;}}
  // Static HTML text is explicitly annotated at source, not guessed from DOM.
  for(const el of root.querySelectorAll('[data-next-i18n]')){const source=el.dataset.nextI18n;if(!source||!Object.hasOwn(translations,source))continue;const text=[...el.childNodes].find(n=>n.nodeType===3&&!textBindings.has(n)&&(n.nodeValue===source||n.nodeValue===translations[source]));if(text)bindText(text,uiMessage(source),lang);}
  for(const el of root.querySelectorAll(attrTargets))for(const [attr,key] of attrPairs){const b=attrBindings.get(el)?.[attr];if(b&&el.getAttribute(attr)===b.last){const rendered=String(translate(b.value,lang));el.setAttribute(attr,rendered);b.last=rendered;}else if(!b&&el.dataset[key])markLanguageAttribute(el,attr,uiMessage(el.dataset[key]),lang);}

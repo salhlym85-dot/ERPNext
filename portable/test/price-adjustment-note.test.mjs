@@ -35,11 +35,14 @@ test('zero tax, duplicate lines, missing reason, invalid date, non-integers and 
  const prior={original:original.id,date:args.date,lines:[{originalLineIndex:0,netMinor:-85000}],taxMinor:-12750};
  assert.throws(()=>planPriceAdjustment({...args,direction:'Debit',previous:[prior]}),/cancelled/);
 });
-test('small repeated credits never fabricate a VAT amount to force cancellation',()=>{
+test('small repeated credits share the VAT and close the invoice exactly',()=>{
  const p={...original,policy:{...policy,items:[{stock:false}]},calculation:{netMinor:10,taxMinor:2,totalMinor:12,lines:[{netMinor:10}]}};
  const previous=[];
  for(let i=0;i<9;i++)previous.push(planPriceAdjustment({...args,original:p,direction:'Credit',lines:[{originalLineIndex:0,netMinor:1}],previous}));
- assert.throws(()=>planPriceAdjustment({...args,original:p,direction:'Credit',lines:[{originalLineIndex:0,netMinor:1}],previous}),/rounding/);
+ const last={...args,original:p,direction:'Credit',lines:[{originalLineIndex:0,netMinor:1}],previous},notes=[...previous,planPriceAdjustment(last)];
+ assert.equal(notes.reduce((n,x)=>n+x.totalMinor,0),-12);assert.ok(notes.every(x=>x.taxMinor<=0&&x.taxMinor>=-1));assert.throws(()=>planPriceAdjustment({...last,previous:notes}),/exceeds/);
+ // Archives of the former release are still read by its own rule.
+ assert.throws(()=>planPriceAdjustment({...last,previous:previous.map(x=>({...x,taxMinor:0})),legacyRounding:true}),/rounding/);
  assert.equal(planPriceAdjustment({...args,original:p,direction:'Credit',lines:[{originalLineIndex:0,netMinor:10}]}).totalMinor,-12);
 });
 

@@ -59,12 +59,16 @@ function calculateReferenceDocument({lines,wholeUnit,taxRateBps,discount,include
   const netRate=roundLegacy(net*r.q.d,r.q.n);
   return {amountMinor:safe(r.gross),netMinor:safe(net),netRateMinor:safe(netRate),unitMinor:safe(r.rate)};
  });
- const tax=roundLegacy(target*bp,10000n,negativeAmounts),grand=target+tax;
- // ERPNext adjust_grand_total_for_inclusive_tax preserves the inclusive
- // consideration for a difference of at most five currency minor units.
- // The VAT remains computed on the net base; the separate difference must
- // be posted to an explicitly authorized rounding account, never VAT.
- const difference=included?subtotal-grand:0n;
- guard(difference===0n||allowInclusiveRounding===true&&difference>=-5n&&difference<=5n,"Inclusive rounding adjustment requires native contract");
- return {subtotalMinor:safe(subtotal),discountMinor:safe(discountMinor),netMinor:safe(target),taxMinor:safe(tax),totalMinor:safe(grand+difference),...(difference?{roundingMinor:Number(difference)}:{}),lines:output};
+ if(allowInclusiveRounding){
+  // Only documents already posted with a separate rounding account, and their
+  // returns, are still calculated this way (ERPNext's own treatment).
+  const tax=roundLegacy(target*bp,10000n,negativeAmounts),grand=target+tax,difference=included?subtotal-grand:0n;
+  guard(difference>=-5n&&difference<=5n,"Inclusive rounding adjustment requires native contract");
+  return {subtotalMinor:safe(subtotal),discountMinor:safe(discountMinor),netMinor:safe(target),taxMinor:safe(tax),totalMinor:safe(grand+difference),...(difference?{roundingMinor:Number(difference)}:{}),lines:output};
+ }
+ // The agreed tax-inclusive price is never changed. Where net plus rounded tax
+ // misses it by one halala, that halala belongs to the tax (owner's decision;
+ // native ERPNext posts it to a separate rounding account).
+ const tax=included?subtotal-target:roundLegacy(target*bp,10000n,negativeAmounts),grand=target+tax;
+ return {subtotalMinor:safe(subtotal),discountMinor:safe(discountMinor),netMinor:safe(target),taxMinor:safe(tax),totalMinor:safe(grand),lines:output};
 }

@@ -2,12 +2,15 @@ import {digest} from './monthly-backup-crypto.mjs?v=73';
 // Self-contained encrypted NDJSON file, manifest itself authenticated and
 // encrypted as the first chunk. The restore callbacks only access isolated
 // stages; no commit until authenticated terminator plus physical file EOF.
-import {STREAM_CHUNK_BYTES,STREAM_FORMAT,STREAM_MONTHLY_FORMAT,encryptArchiveChunks,encryptMonthlyArchiveChunks,restoreArchiveChunks,restoreMonthlyArchiveChunks,monthlyStreamHeader} from './archive-stream-crypto.mjs?v=73';
+import {STREAM_CHUNK_BYTES,isManualStream,isMonthlyStream,encryptArchiveChunks,encryptMonthlyArchiveChunks,restoreArchiveChunks,restoreMonthlyArchiveChunks,monthlyStreamHeader} from './archive-stream-crypto.mjs?v=73';
 const ok=(v,m)=>{if(!v)throw Error(m);};
 const encoder=new TextEncoder(),MAX_LINE=300*1024,MANIFEST_MAX=32768;
-export const STREAM_REPLAY_LIMIT=32*1024*1024;
+// Measured limit, not a format limit: restoring this much keeps its stage, the
+// rebuilt rows and their indexes below the 1 GB a Durable Object may store on
+// the free plan, and every request below 30 seconds of CPU time.
+export const STREAM_REPLAY_LIMIT=192*1024*1024;
 const exact=(v,k)=>v&&typeof v==='object'&&!Array.isArray(v)&&Object.keys(v).length===k.length&&k.every(x=>Object.hasOwn(v,x));
-function manifestOK(m){ok(exact(m,['format','schemaVersion','tenant','captured','counts','bytes'])&&m.format==='NEXT-workspace-ndjson-v2'&&Number.isSafeInteger(m.schemaVersion)&&m.schemaVersion>=3&&m.schemaVersion<=89&&/^WS-[a-f0-9-]{36}$/.test(m.tenant)&&typeof m.captured==='string'&&Number.isFinite(Date.parse(m.captured))&&new Date(m.captured).toISOString()===m.captured&&m.counts&&typeof m.counts==='object'&&!Array.isArray(m.counts)&&Object.keys(m.counts).length<=200&&Object.values(m.counts).every(n=>Number.isSafeInteger(n)&&n>=0&&n<=100000)&&Number.isSafeInteger(m.bytes)&&m.bytes>0&&m.bytes<=STREAM_REPLAY_LIMIT,'Invalid archive manifest');}
+function manifestOK(m){ok(exact(m,['format','schemaVersion','tenant','captured','counts','bytes'])&&m.format==='NEXT-workspace-ndjson-v2'&&Number.isSafeInteger(m.schemaVersion)&&m.schemaVersion>=3&&m.schemaVersion<=90&&/^WS-[a-f0-9-]{36}$/.test(m.tenant)&&typeof m.captured==='string'&&Number.isFinite(Date.parse(m.captured))&&new Date(m.captured).toISOString()===m.captured&&m.counts&&typeof m.counts==='object'&&!Array.isArray(m.counts)&&Object.keys(m.counts).length<=200&&Object.values(m.counts).every(n=>Number.isSafeInteger(n)&&n>=0&&n<=5000000)&&Number.isSafeInteger(m.bytes)&&m.bytes>0&&m.bytes<=STREAM_REPLAY_LIMIT,'Invalid archive manifest');}
 async function* withManifest(manifest,source){manifestOK(manifest);const raw=encoder.encode(JSON.stringify(manifest));ok(raw.length<=MANIFEST_MAX,'Invalid archive manifest size');yield raw;let n=0;for await(const p of source){ok(p instanceof Uint8Array&&p.length===Math.min(STREAM_CHUNK_BYTES,manifest.bytes-n)&&p.length>0,'Invalid snapshot chunk length');n+=p.length;yield p;}ok(n===manifest.bytes,'Incomplete snapshot');}
 export function workspaceArchiveFrames(manifest,source,pass){return encryptArchiveChunks(withManifest(manifest,source),pass,{maxBytes:STREAM_REPLAY_LIMIT+MANIFEST_MAX});}
 export function monthlyArchiveFrames(manifest,source,spki,meta){ok(manifest.tenant===meta.tenant,'Invalid monthly archive tenant');return encryptMonthlyArchiveChunks(withManifest(manifest,source),spki,meta,{maxBytes:STREAM_REPLAY_LIMIT+MANIFEST_MAX});}
@@ -15,7 +18,7 @@ export async function* encodeArchiveFrames(frames){for await(const f of frames){
 export async function* decodeArchiveFrames(source,{canonical=false}={}){const d=new TextDecoder('utf-8',{fatal:true});let partial='';for await(const b of source){ok(b instanceof Uint8Array,'Invalid file bytes');const text=partial+d.decode(b,{stream:true}),lines=text.split('\n');partial=lines.pop();ok(partial.length<=MAX_LINE,'Invalid encrypted frame size');for(const line of lines){ok(line.length>0&&line.length<=MAX_LINE,'Invalid encrypted frame size');const frame=JSON.parse(line);ok(!canonical||JSON.stringify(frame)===line,'Noncanonical encrypted frame');yield frame;}}partial+=d.decode();ok(partial==='','Incomplete encrypted archive file');}
 export async function* readFileBytes(file){const r=file.stream().getReader();try{for(;;){const v=await r.read();if(v.done)break;yield v.value;}}finally{try{await r.cancel();}catch{}r.releaseLock();}}
 export async function restoreArchiveFile(frames,{pass,recoveryFile},callbacks){
- const iter=frames[Symbol.asyncIterator](),first=await iter.next();ok(!first.done&&first.value?.kind==='header','Invalid encrypted archive header');const h=first.value.meta,monthly=h?.format===STREAM_MONTHLY_FORMAT;ok(monthly||h?.format===STREAM_FORMAT,'Unsupported encrypted archive format');
+ const iter=frames[Symbol.asyncIterator](),first=await iter.next();ok(!first.done&&first.value?.kind==='header','Invalid encrypted archive header');const h=first.value.meta,monthly=isMonthlyStream(h?.format);ok(monthly||isManualStream(h?.format),'Unsupported encrypted archive format');
  async function* all(){yield first.value;for(;;){const v=await iter.next();if(v.done)break;yield v.value;}}
  let manifest=null,manifestBytes=0,received=0,parts=0,began=false;
  const options={maxBytes:STREAM_REPLAY_LIMIT+MANIFEST_MAX,

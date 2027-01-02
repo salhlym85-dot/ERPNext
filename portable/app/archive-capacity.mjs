@@ -1,7 +1,7 @@
 import {ARCHIVE_MAX_BYTES} from './web/archive-crypto.mjs';
 import {STREAM_REPLAY_LIMIT} from './web/archive-stream-file.mjs';
 // Track both legacy JSON and exact NDJSON row bytes; the latter governs the
-// v2 recoverable limit. Leave 2 MiB replay headroom below tested 32 MiB bound.
+// streamed recoverable limit. Leave 2 MiB headroom below the replay limit.
 export const ARCHIVE_HEADROOM=64*1024,LEGACY_BUSINESS_BUDGET=ARCHIVE_MAX_BYTES-ARCHIVE_HEADROOM,BUSINESS_BUDGET=STREAM_REPLAY_LIMIT-2*1024*1024;
 const ident=s=>{if(!/^[A-Za-z_][A-Za-z0-9_]*$/.test(s))throw Error('Invalid capacity schema');return '"'+s+'"';};
 const rowExpr=(cols,prefix='')=>'length(CAST(json_object('+cols.flatMap(c=>["'"+c+"'",prefix+ident(c)]).join(',')+') AS BLOB))+1';

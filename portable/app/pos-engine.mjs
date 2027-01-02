@@ -3,6 +3,7 @@
 // workspace posting services inside one store transaction.
 import {calculateReferenceInvoice,calculateReferenceReturn} from '../src/exact-invoice-calculation.mjs';
 import {calculatePOSInclusiveReturn} from '../src/pos-inclusive-return.mjs';
+import {exactReturnCalculation,usesRoundingAccount} from '../src/reference-posting.mjs';
 import {minorPrice,planPOSTenders,planPOSRefund,planPOSClose} from './pos-calculation.mjs';
 const ok=(v,m)=>{if(!v)throw Error(m);};
 const key=v=>typeof v==='string'&&/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,95}$/.test(v);
@@ -101,7 +102,7 @@ export function openPOSShift(db,a,v,created=new Date().toISOString()){
   const id=next(db,a,'ps_shift','POS-S-');db.run('INSERT INTO ps_shift VALUES(?,?,?,?,?,?,?,?,?)',a.tenant,id,t.row.id,a.login,v.date,v.requestId,canonical(v),a.login,created);return {...read(db,a,'ps_shift','id',id),replayed:false};
  });
 }
-function quoteCartInput(db,a,s,t,chosen,requested){
+function quoteCartInput(db,a,s,t,chosen,requested,roundingAccount=false){
  const party=chosen??t.input.customer;customer(db,a,party);
  ok(Array.isArray(requested)&&requested.length>0&&requested.length<=100,'Invalid POS lines');
  const seen=new Set(),priceRefs=[],policies=[],lines=requested.map(l=>{
@@ -111,7 +112,8 @@ function quoteCartInput(db,a,s,t,chosen,requested){
  });
  const c=read(db,a,'w_company','tenant',a.tenant); // ensure current tenant policy
  ok(c,'Complete company setup first');
- const calculation=calculateReferenceInvoice({lines:lines.map((l,i)=>({...l,wholeUnit:policies[i]})),wholeUnit:false,taxRateBps:c.tax_bps,discount:'0',included:t.input.taxInclusive,allowInclusiveRounding:true});
+ const command={lines:lines.map((l,i)=>({...l,wholeUnit:policies[i]})),wholeUnit:false,taxRateBps:c.tax_bps,discount:'0',included:t.input.taxInclusive};
+ const calculation=calculateReferenceInvoice(roundingAccount?{...command,allowInclusiveRounding:true}:command);
  return {party,lines,priceRefs,calculation,date:s.day,terminal:t.row.id};
 }
 export function quotePOSCart(db,a,v){
@@ -126,7 +128,11 @@ export function postPOSSale(db,a,v,postInvoice,postPayment,created=new Date().to
  return db.transaction(()=>{const old=replay(db,a,'ps_sale',v);if(old){activeShift(db,a,old.shift,{closed:true});return old;}
   const {s,t}=activeShift(db,a,v.shift),{party,priceRefs,lines,calculation}=quoteCartInput(db,a,s,t,v.customer,v.lines);
   const id=next(db,a,'ps_sale','POS-X-'),command={requestId:'pos-sale:'+id,kind:'Sales Invoice',date:s.day,party,lines,discount:'0',included:t.input.taxInclusive};
-  const invoice=postInvoice(command);ok(canonical(invoice.calculation)===canonical(calculation),'POS authoritative quote mismatch');existingSource(db,a,invoice.id,command.requestId);
+  const invoice=postInvoice(command);
+  // Only a restored sale can carry a separate rounding amount; it is checked by
+  // the treatment it was posted with.
+  const expected=invoice.calculation.roundingMinor===undefined?calculation:quoteCartInput(db,a,s,t,v.customer,v.lines,true).calculation;
+  ok(canonical(invoice.calculation)===canonical(expected),'POS authoritative quote mismatch');existingSource(db,a,invoice.id,command.requestId);
   const plan=planPOSTenders(t.input.methods,v.payments,invoice.calculation.totalMinor);
   ok(!plan.rows.some(p=>p.kind==='Credit')||(v.customer!==null&&party!==t.input.customer),'Credit requires a named customer');
   const refs=plan.rows.map((p,i)=>{if(p.kind==='Credit')return {...p,id:null};const cmd={requestId:'pos-pay:'+id+':'+(i+1),date:s.day,direction:'Receive',party,account:p.account,amountMinor:p.amountMinor,allocations:[{invoice:invoice.id,amountMinor:p.amountMinor}]},pay=postPayment(cmd);existingSource(db,a,pay.id,cmd.requestId);
@@ -145,7 +151,8 @@ export function POSRefundQuote(db,a,v){
  const micros=x=>{ok(typeof x==='string'&&/^\d{1,9}(\.\d{1,6})?$/.test(x),'Invalid return quantity');const [q,r='']=x.split('.');return Number(BigInt(q)*1000000n+BigInt(r.padEnd(6,'0')));};
  const returned=new Map(db.rows('SELECT l.line_idx,SUM(l.qty_micros) qty FROM p_return_line l JOIN p_return h ON h.tenant=l.tenant AND h.id=l.id WHERE h.tenant=? AND h.original=? GROUP BY l.line_idx',a.tenant,sale.invoice).map(r=>[r.line_idx,r.qty]));
  const lines=v.lines.slice().sort((a,b)=>a.originalLineIndex-b.originalLineIndex).map(r=>{ok(exact(r,['originalLineIndex','quantity'])&&Number.isSafeInteger(r.originalLineIndex)&&!seen.has(r.originalLineIndex),'Invalid return line');const i=r.originalLineIndex,l=original.command.lines[i],policy=original.policy.items[i];ok(l&&policy,'Invalid return line');seen.add(i);const qty=micros(r.quantity);ok(qty>0&&qty+(returned.get(i)??0)<=micros(l.quantity),'Return exceeds original line quantity');return {quantity:r.quantity,unitPrice:l.unitPrice,wholeUnit:!!policy.wholeUnit};});
- const calc=original.command.included?calculatePOSInclusiveReturn(db,a,sale.invoice,v.lines).calculation:calculateReferenceReturn({lines,wholeUnit:false,taxRateBps:original.policy.taxRate,discount:original.command.discount,included:false});
+ const rows=v.lines.slice().sort((a,b)=>a.originalLineIndex-b.originalLineIndex).map(r=>({originalLineIndex:r.originalLineIndex,quantityMicros:micros(r.quantity)}));
+ const calc=original.command.included&&usesRoundingAccount(db,a.tenant,sale.invoice)?calculatePOSInclusiveReturn(db,a,sale.invoice,v.lines).calculation:exactReturnCalculation(db,a.tenant,sale.invoice,{calculation},original.command,rows,calculateReferenceReturn({lines,wholeUnit:false,taxRateBps:original.policy.taxRate,discount:original.command.discount,included:original.command.included})).calc;
  const before=db.rows('SELECT COALESCE(SUM(total),0) n FROM p_return WHERE tenant=? AND original=?',a.tenant,sale.invoice)[0].n;
  ok(calc.totalMinor>0&&before+calc.totalMinor<=calculation.totalMinor,'Return exceeds original value');
  const prior=new Map();for(const r of db.rows('SELECT result FROM ps_refund WHERE tenant=? AND sale=?',a.tenant,sale.id))for(const p of JSON.parse(r.result).payments)prior.set(p.method,(prior.get(p.method)??0)+p.amountMinor);

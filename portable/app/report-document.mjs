@@ -36,6 +36,8 @@ export function reportDocument(db,a,html,preview=false,query={},options={}){
  if(/<body(?:\s[^>]*)?>/i.test(rendered))rendered=rendered.replace(/<body(?:\s[^>]*)?>/i,m=>m+band);
  else if(/<header(?:\s[^>]*)?>/i.test(rendered))rendered=rendered.replace(/<header(?:\s[^>]*)?>/i,m=>band+m);
  else {const end=rendered.lastIndexOf('</style>');if(end>=0)rendered=rendered.slice(0,end+8)+band+rendered.slice(end+8);}
+ // Keep the minus sign in front of the number inside right-to-left text.
+ rendered=rendered.replace(/>(-\d[\d,]*(?:\.\d+)?)</g,(all,n)=>'><bdi dir="ltr">'+n+'</bdi><');
  if(footer)rendered=/<\/body>/i.test(rendered)?rendered.replace(/<\/body>/i,()=>footer+'</body>'):rendered.replace(/<\/html>/i,()=>footer+'</html>');
  return applyCompanyLetterhead(rendered,profile);
 }

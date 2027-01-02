@@ -98,7 +98,7 @@ export async function createPostgresRuntime({connectionString,space,classes,env,
  }
  async function persist(client,e,h){
   const image=Buffer.from(e.storage.db.serialize()),page=shape(image);
-  if(image.length>maxImageBytes)throw Error('Runtime image capacity exceeded; operation not committed');
+  if(image.length>maxImageBytes)throw Error('Workspace archive capacity reached; operation not committed');
   const hash=sha(image),due=await e.storage.getAlarm();
   if(h&&e.hash===hash)return {image:e.image,generation:e.generation,hash,due};
   const generation=h?BigInt(h.generation)+1n:1n;
